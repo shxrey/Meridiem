@@ -1,4 +1,5 @@
 import { findDate, longTitle } from './dates';
+import { readHabitMap, readMood } from './habits';
 import type { DailyFrontmatter, IsoDate, NumberField } from '../types';
 
 export const NOTE_TYPE = 'meridiem-daily';
@@ -22,6 +23,8 @@ export function readDaily(raw: Record<string, unknown> | null | undefined): Dail
     weight: readNumber(source.weight),
     steps: readNumber(source.steps),
     habit: readBoolean(source.habit),
+    habits: readHabitMap(source.habits),
+    mood: readMood(source.mood),
     caloriesIn: readNumber(source.caloriesIn),
     caloriesTarget: readNumber(source.caloriesTarget),
     proteinG: readNumber(source.proteinG),

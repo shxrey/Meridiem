@@ -1,8 +1,9 @@
 import { debounce, MarkdownView, Notice, Plugin, TFile, type Modal } from 'obsidian';
+import { fitField, readDaily } from './core/daily';
 import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
-import { readDaily } from './core/daily';
+import { PRIMARY_HABIT_ID, buildHabitPatch, moodLabel, sanitizeHabitId } from './core/habits';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { periodSlug, type DayRecord } from './core/rollups';
@@ -14,6 +15,7 @@ import {
   type FocusResult,
   type TimerSnapshot,
 } from './core/timer';
+import { parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, sectionDecorations } from './editor/sections';
 import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
@@ -104,6 +106,7 @@ export default class MeridiemPlugin extends Plugin {
     });
     this.addSettingTab(new MeridiemSettingTab(this.app, this));
     this.addCommands();
+    this.registerObsidianProtocolHandler('meridiem', (params) => void this.handleUri(params));
     this.watchVault();
 
     this.app.workspace.onLayoutReady(() => {
@@ -260,6 +263,88 @@ export default class MeridiemPlugin extends Plugin {
   dismissRollover(date: IsoDate): void {
     this.device.set('rollover-handled', date);
     this.refresh();
+  }
+
+  /** Updates the primary or an extra habit without overwriting sibling entries. */
+  async setHabit(file: TFile, id: string, value: boolean | null): Promise<void> {
+    if (id !== PRIMARY_HABIT_ID && !sanitizeHabitId(id)) return;
+    await this.store.amend(file, (raw) => buildHabitPatch(raw, id, value));
+    this.refresh();
+  }
+
+  /** Handles `obsidian://meridiem?...` deep links for phone widgets and launchers. */
+  async handleUri(params: Record<string, string | undefined>): Promise<void> {
+    const action = parseMeridiemUri(params);
+    if ('error' in action) {
+      new Notice(action.error);
+      return;
+    }
+    const today = localDay(new Date());
+    try {
+      switch (action.kind) {
+        case 'open-today':
+          await this.openDay(today);
+          return;
+        case 'add-todo':
+          await this.notes.appendTodos(today, [action.text]);
+          new Notice('Added to today’s to-do list.');
+          return;
+        case 'add-note': {
+          const time = clockTime(new Date());
+          await this.notes.appendScratchpad(today, action.text, time);
+          new Notice(`Added note at ${time}.`);
+          return;
+        }
+        case 'log-metric': {
+          const file = await this.notes.ensure(today);
+          const saved = await this.store.amend(file, (raw) => {
+            const current = readDaily(raw)[action.field];
+            const next = action.mode === 'add' ? (current ?? 0) + action.value : action.value;
+            const fitted = fitField(next, action.field);
+            return fitted === null ? {} : { [action.field]: fitted };
+          });
+          this.refresh();
+          const updated = saved[action.field];
+          new Notice(
+            typeof updated === 'number'
+              ? `Logged ${action.field}: ${formatNumber(updated)}.`
+              : `Couldn't log ${action.field}: value out of range.`,
+          );
+          return;
+        }
+        case 'set-habit': {
+          const isPrimary = action.id === PRIMARY_HABIT_ID;
+          const extra = this.settings.extraHabits.find((item) => item.id === action.id);
+          if (!isPrimary && !extra) {
+            new Notice(`Unknown habit "${action.id}". Add it in Meridiem settings first.`);
+            return;
+          }
+          const file = await this.notes.ensure(today);
+          await this.setHabit(file, action.id, action.state);
+          const label = isPrimary ? this.settings.habitLabel : extra!.label;
+          const stateText =
+            action.state === true ? 'clean' : action.state === false ? 'reset' : 'cleared';
+          new Notice(`${label}: ${stateText}.`);
+          return;
+        }
+        case 'set-mood': {
+          const file = await this.notes.ensure(today);
+          await this.store.amend(file, () => ({ mood: action.value }));
+          this.refresh();
+          new Notice(action.value ? `Mood: ${moodLabel(action.value)}.` : 'Mood cleared.');
+          return;
+        }
+        case 'start-focus': {
+          const minutes = action.minutes ?? this.settings.defaultFocusMinutes;
+          this.timer.start(minutes);
+          new Notice(`Focus timer started (${minutes} min).`);
+          return;
+        }
+      }
+    } catch (error) {
+      console.error('Meridiem: URI action failed', action, error);
+      new Notice("Meridiem couldn't run that link. Check today's note and try again.");
+    }
   }
 
   actionsFor(file: TFile): FieldActions {
@@ -462,6 +547,25 @@ export default class MeridiemPlugin extends Plugin {
       id: 'log-meal',
       name: 'Log a meal',
       callback: () => this.openMealModal(),
+    });
+    this.addCommand({
+      id: 'seed-recurring',
+      name: 'Seed recurring tasks',
+      callback: () => {
+        void (async () => {
+          try {
+            const added = await this.notes.seedRecurring(today());
+            new Notice(
+              added === 0
+                ? 'No missing recurring tasks for today.'
+                : `Added ${added === 1 ? '1 recurring task' : `${added} recurring tasks`}.`,
+            );
+          } catch (error) {
+            console.error('Meridiem: could not seed recurring tasks', error);
+            new Notice("Meridiem couldn't add recurring tasks. Try again.");
+          }
+        })();
+      },
     });
     this.addCommand({
       id: 'open-review-week',

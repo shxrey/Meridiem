@@ -20,6 +20,8 @@ const CSV_HEADERS = [
   'big3Total',
   'win',
   'tomorrow',
+  'mood',
+  'habits',
 ] as const;
 
 /** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
@@ -54,6 +56,8 @@ function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], st
     big3Total: record.big3Total,
     win: record.win,
     tomorrow: record.tomorrow,
+    mood: record.data.mood,
+    habits: Object.keys(record.data.habits).length > 0 ? JSON.stringify(record.data.habits) : null,
   };
 }
 
