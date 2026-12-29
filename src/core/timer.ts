@@ -5,6 +5,22 @@ export interface TimerSnapshot {
   elapsedSeconds: number;
 }
 
+/** A focus session, saved on this device so it outlives a restart. Times are clock milliseconds. */
+export interface FocusSession {
+  durationMs: number;
+  /** Time already focused before `since`. */
+  elapsedMs: number;
+  running: boolean;
+  /** When the current run started or, while paused, when the pause began. */
+  since: number;
+}
+
+export interface FocusResult {
+  seconds: number;
+  /** The moment the focus really ended, which decides the day it belongs to. */
+  endedAt: number;
+}
+
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 240;
 const DEFAULT_MINUTES = 25;
@@ -22,6 +38,52 @@ export function createTimerState(minutes: number): TimerSnapshot {
     remainingSeconds: durationSeconds,
     elapsedSeconds: 0,
   };
+}
+
+export function startSession(minutes: number, now: number): FocusSession {
+  const durationMs = createTimerState(minutes).durationSeconds * 1000;
+  return { durationMs, elapsedMs: 0, running: true, since: now };
+}
+
+/** Time focused so far. The clock may have been set back, and nobody focuses past the end. */
+export function focusedMs(session: FocusSession, now: number): number {
+  const run = session.running ? Math.max(0, now - session.since) : 0;
+  return Math.min(session.durationMs, session.elapsedMs + run);
+}
+
+export function pauseSession(session: FocusSession, now: number): FocusSession {
+  return { ...session, elapsedMs: focusedMs(session, now), running: false, since: now };
+}
+
+export function resumeSession(session: FocusSession, now: number): FocusSession {
+  return { ...session, running: true, since: now };
+}
+
+export function sessionResult(session: FocusSession, now: number): FocusResult {
+  const focused = focusedMs(session, now);
+  return {
+    seconds: Math.floor(focused / 1000),
+    endedAt: session.since + focused - session.elapsedMs,
+  };
+}
+
+export function sessionSnapshot(session: FocusSession, now: number): TimerSnapshot {
+  const focused = focusedMs(session, now);
+  return {
+    status: session.running ? 'running' : 'paused',
+    durationSeconds: session.durationMs / 1000,
+    remainingSeconds: Math.ceil((session.durationMs - focused) / 1000),
+    elapsedSeconds: Math.floor(focused / 1000),
+  };
+}
+
+/** Reads a saved session back, or returns `null` for anything that isn't one. */
+export function readSession(saved: unknown): FocusSession | null {
+  const { durationMs, elapsedMs, running, since } = (saved ?? {}) as Partial<FocusSession>;
+  if (![durationMs, elapsedMs, since].every(Number.isFinite)) return null;
+  const session = { durationMs, elapsedMs, running: running === true, since } as FocusSession;
+  const inRange = session.durationMs > 0 && session.durationMs <= MAX_MINUTES * 60_000;
+  return inRange && session.elapsedMs >= 0 ? session : null;
 }
 
 export function formatCountdown(seconds: number): string {

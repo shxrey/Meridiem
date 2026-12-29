@@ -1,6 +1,6 @@
-import { parseInput } from '../core/daily';
+import { isDecimalField, parseInput } from '../core/daily';
 import { formatNumber } from '../core/metrics';
-import type { NumberField } from '../types';
+import type { AccentPalette, NumberField } from '../types';
 
 let names = 0;
 
@@ -14,6 +14,30 @@ export function nameControl(control: HTMLElement, name: string): HTMLElement {
   control.setAttribute('aria-labelledby', id);
   control.before(text);
   return text;
+}
+
+const PALETTE = ['--mr-accent', '--mr-accent-glow', '--mr-accent-rgb', '--mr-paper-rgb'] as const;
+
+/** Gives everything inside an element the day's accent. */
+export function applyPalette(el: HTMLElement, palette: AccentPalette): void {
+  const { accent, glow, rgb, paperRgb } = palette;
+  const values = [accent, glow, rgb, paperRgb];
+  el.setCssProps(Object.fromEntries(PALETTE.map((name, index) => [name, values[index]!])));
+}
+
+export function clearPalette(el: HTMLElement): void {
+  for (const name of PALETTE) el.style.removeProperty(name);
+}
+
+/** Rebuilds an element's contents, keeping the keyboard on the same button and the page in place. */
+export function redraw(el: HTMLElement, draw: () => void): void {
+  const { scrollTop, doc } = el;
+  const buttons = (): HTMLElement[] => el.findAll('button');
+  const focused = buttons().findIndex((button) => button === doc.activeElement);
+  el.empty();
+  draw();
+  if (focused >= 0) buttons()[focused]?.focus({ preventScroll: true });
+  el.scrollTop = scrollTop;
 }
 
 interface NumberInputOptions {
@@ -41,7 +65,7 @@ export class NumberInput {
       type: 'text',
       placeholder,
       attr: {
-        inputmode: field === 'weight' || field === 'deepWorkHours' ? 'decimal' : 'numeric',
+        inputmode: isDecimalField(field) ? 'decimal' : 'numeric',
         autocomplete: 'off',
         enterkeyhint: 'done',
         spellcheck: 'false',

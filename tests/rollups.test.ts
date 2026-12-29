@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeRollup,
+  hasEntry,
   heatmapLevel,
   linearWeightTrend,
   monthGrid,
   periodRange,
+  periodSlug,
   renderReviewMarkdown,
   shiftPeriod,
+  updateReview,
   type DayRecord,
 } from '../src/core/rollups';
 import type { DailyFrontmatter } from '../src/types';
@@ -162,6 +165,29 @@ describe('linearWeightTrend', () => {
   });
 });
 
+describe('hasEntry', () => {
+  it('does not count an untouched note, even with a default calorie target', () => {
+    expect(hasEntry(makeRecord('2027-01-04'))).toBe(false);
+    expect(hasEntry(makeRecord('2027-01-04', { caloriesTarget: 2200 }))).toBe(false);
+    expect(hasEntry(makeRecord('2027-01-04', { habit: false }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', { steps: 0 }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', { alias: 'Named' }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', {}, { tomorrow: 'Rest' }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', {}, { big3Total: 1 }))).toBe(true);
+  });
+
+  it('keeps untouched notes out of a summary', () => {
+    const summary = computeRollup(
+      '2027-01-04',
+      'week',
+      (date) => makeRecord(date, date === '2027-01-05' ? { steps: 10 } : { caloriesTarget: 2200 }),
+      { weightGoal: null, stepGoal: null },
+    );
+    expect(summary.loggedDays).toBe(1);
+    expect(summary.days.map((day) => day.date)).toEqual(['2027-01-05']);
+  });
+});
+
 describe('computeRollup', () => {
   it('returns honest nulls for an entirely unlogged period', () => {
     const summary = computeRollup('2027-01-06', 'week', () => null, {
@@ -277,13 +303,12 @@ describe('computeRollup', () => {
       stepGoal: 15_000,
     });
 
-    expect(summary.loggedDays).toBe(5);
+    expect(summary.loggedDays).toBe(4); // The 9th has a note, but nothing in it.
     expect(summary.days.map((d) => d.date)).toEqual([
       '2027-01-04',
       '2027-01-05',
       '2027-01-06',
       '2027-01-08',
-      '2027-01-09',
     ]);
     expect(summary.startWeight).toBe(76.0);
     expect(summary.endWeight).toBe(75.2);
@@ -493,5 +518,77 @@ describe('renderReviewMarkdown', () => {
     const md = renderReviewMarkdown(gain, 'Habit');
     expect(md).toContain('70 → 70.2 (+0.2)');
     expect(md).toContain('+1.4/wk');
+  });
+});
+
+describe('saved reviews', () => {
+  const settings = { weightGoal: null, stepGoal: null };
+  const review = (wins: Record<string, string>, tomorrow: Record<string, string> = {}): string =>
+    renderReviewMarkdown(
+      computeRollup(
+        '2027-01-04',
+        'week',
+        (date) => makeRecord(date, {}, { win: wins[date] ?? '', tomorrow: tomorrow[date] ?? '' }),
+        settings,
+      ),
+      'Habit',
+    );
+
+  it('names files after their period', () => {
+    const slug = (period: 'week' | 'month'): string =>
+      periodSlug(computeRollup('2027-01-06', period, () => null, settings));
+    expect(slug('week')).toBe('week-2027-01-04-to-2027-01-10');
+    expect(slug('month')).toBe('month-2027-01-01');
+  });
+
+  it('keeps a pipe in the habit name from breaking the table', () => {
+    const summary = computeRollup('2027-01-04', 'week', () => null, settings);
+    expect(renderReviewMarkdown(summary, 'No sugar | soda')).toContain('| No sugar \\| soda | — |');
+  });
+
+  it('is unchanged by saving the same numbers again', () => {
+    const text = review({ '2027-01-04': 'One' });
+    expect(updateReview(text, text)).toBe(text);
+    expect(updateReview(text.replace(/\n/g, '\r\n'), text)).toBe(text);
+  });
+
+  it('replaces the numbers and keeps everything someone added', () => {
+    const edited = review({ '2027-01-04': 'One' })
+      .replace('period: week', 'period: week\ntags: [good]')
+      .replace('\n| Metric', '\nA calm week.\n\n| Metric')
+      .replace('\n## Wins', '\nSlept well after Tuesday.\n\n## Wins')
+      .replace('** One', '** One\n  - took all morning')
+      .replace('\n## Tomorrow notes', '\nMore of this.\n\n## Tomorrow notes')
+      .concat('\n## My notes\n- **2027-01-04:** mine\n| my | table |\n');
+    const next = updateReview(edited, review({ '2027-01-04': 'One', '2027-01-05': 'Two' }));
+    expect(next).toContain('period: week\ntags: [good]\n');
+    expect(next).toContain('\nA calm week.\n\n| Metric | Value |\n| :--- | :--- |\n| Logged days | 2/7 |');
+    expect(next).not.toContain('| Logged days | 1/7 |');
+    expect(next).toContain('\n\nSlept well after Tuesday.\n\n## Wins\n');
+    expect(next).toContain(
+      '## Wins\n- **2027-01-04:** One\n  - took all morning\n- **2027-01-05:** Two\n\nMore of this.\n\n## Tomorrow notes\n_No notes logged._\n',
+    );
+    expect(next.endsWith('\n\n## My notes\n- **2027-01-04:** mine\n| my | table |\n')).toBe(true);
+    expect(updateReview(next, review({ '2027-01-04': 'One', '2027-01-05': 'Two' }))).toBe(next);
+  });
+
+  it('keeps notes under a day whose win is gone', () => {
+    const edited = review({ '2027-01-04': 'One' }).replace(
+      '** One',
+      '** One\n  - first thought\n  - second thought',
+    );
+    expect(updateReview(edited, review({}))).toContain(
+      '## Wins\n_No wins logged._\n\n  - first thought\n  - second thought\n\n## Tomorrow',
+    );
+  });
+
+  it('adds back parts that are missing, and survives a file that was emptied or cut short', () => {
+    const fresh = review({ '2027-01-04': 'One' });
+    const table = fresh.slice(fresh.indexOf('| Metric'), fresh.indexOf('\n\n## Wins'));
+    expect(updateReview('Only my words', fresh)).toBe(
+      `Only my words\n\n${table}\n\n## Wins\n- **2027-01-04:** One\n\n## Tomorrow notes\n_No notes logged._\n`,
+    );
+    expect(updateReview('', fresh)).toContain('| Logged days | 1/7 |');
+    expect(updateReview('| Metric | Value |\n| old | 1 |', fresh).startsWith(`${table}\n`)).toBe(true);
   });
 });

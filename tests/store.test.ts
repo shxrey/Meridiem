@@ -143,4 +143,52 @@ describe('FrontmatterStore', () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(write).toHaveBeenCalledOnce();
   });
+
+  it('adds to what the file holds now, after anything already typed', async () => {
+    const { file, store, calls } = setup();
+    const add = (amount: number) =>
+      store.amend(file, (now) => ({ caloriesIn: Number(now.caloriesIn ?? 0) + amount }));
+    file.disk.caloriesIn = 1800; // Synced in from a phone; no cache knows about it yet.
+    store.set(file, { steps: 5 });
+    const both = Promise.all([add(450), add(200)]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await both).toEqual([{ caloriesIn: 2250 }, { caloriesIn: 2450 }]);
+    expect(file.disk).toMatchObject({ steps: 5, caloriesIn: 2450 });
+    expect(calls).toHaveLength(3);
+    expect(store.overlay(file)).toEqual({ steps: 5, caloriesIn: 2450 });
+  });
+
+  it('says so when an addition could not be saved, and does not retry it later', async () => {
+    const { file, store, errors, fail } = setup();
+    fail();
+    const failed = expect(store.amend(file, () => ({ caloriesIn: 1 }))).rejects.toThrow('disk busy');
+    await vi.advanceTimersByTimeAsync(100);
+    await failed;
+    expect(errors).toHaveLength(0); // The caller reports it.
+    await store.flush(file);
+    expect(file.disk).not.toHaveProperty('caloriesIn');
+  });
+
+  it('gives up on an addition when the typing before it cannot be saved', async () => {
+    const { file, store, fail } = setup();
+    fail();
+    store.set(file, { steps: 5 });
+    const failed = expect(store.amend(file, () => ({ caloriesIn: 1 }))).rejects.toThrow('disk busy');
+    await vi.advanceTimersByTimeAsync(100);
+    await failed;
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+  });
+
+  it('tells the caller whether a flush saved everything', async () => {
+    const { file, store, fail } = setup();
+    expect(await store.flush(file)).toBe(true);
+    fail();
+    store.set(file, { steps: 5 });
+    const first = store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await first).toBe(false);
+    const second = store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await second).toBe(true);
+  });
 });

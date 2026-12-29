@@ -189,6 +189,13 @@ export function linearWeightTrend(
   return { slopePerDay, slopePerWeek, intercept, projectedGoalDate };
 }
 
+/** Whether a day says anything. A new note doesn't, even with its default calorie target. */
+export function hasEntry({ data, win, tomorrow, big3Total }: DayRecord): boolean {
+  const { date: _date, caloriesTarget: _target, alias, ...logged } = data;
+  const text = [win, tomorrow, alias].some((value) => value !== '');
+  return text || big3Total > 0 || Object.values(logged).some((value) => value !== null);
+}
+
 export function computeRollup(
   anchor: IsoDate,
   period: ReviewPeriod,
@@ -221,7 +228,7 @@ export function computeRollup(
 
   for (const date of range.dates) {
     const record = lookup(date);
-    if (!record) {
+    if (!record || !hasEntry(record)) {
       currentStreak = 0;
       continue;
     }
@@ -396,6 +403,11 @@ const fmtSigned = (value: number | null, suffix = ''): string => {
   return `${value > 0 ? '+' : ''}${value}${suffix}`;
 };
 
+/** Names a period in file names: `week-2026-12-28-to-2027-01-03`, `month-2026-12-01`. */
+export function periodSlug({ period, start, end }: PeriodSummary): string {
+  return `${period}-${start}${period === 'week' ? `-to-${end}` : ''}`;
+}
+
 export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string): string {
   const weightRange =
     summary.startWeight !== null && summary.endWeight !== null
@@ -430,7 +442,7 @@ export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string)
     `| Weight range | ${weightRange} |`,
     `| Weight trend | ${trendText} |`,
     `| Avg steps | ${fmt(summary.avgSteps)} (total ${summary.totalSteps}, goal days ${summary.stepGoalDays}) |`,
-    `| ${habitLabel} | ${habitText} |`,
+    `| ${habitLabel.replace(/\|/g, '\\|')} | ${habitText} |`,
     `| Avg calories | ${fmt(summary.avgCaloriesIn)} |`,
     `| Calorie gap | avg ${fmtSigned(summary.avgCaloriesGap)} · total ${fmtSigned(summary.totalCaloriesGap)} |`,
     `| Avg protein | ${fmt(summary.avgProteinG, 'g')} |`,
@@ -459,4 +471,84 @@ export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string)
 
   lines.push('');
   return lines.join('\n');
+}
+
+interface ReviewBlock {
+  heading: string | null;
+  lines: string[];
+}
+
+const TABLE_START = /^\|\s*Metric\s*\|\s*Value\s*\|\s*$/;
+const DATED_ITEM = /^- \*\*(\d{4}-\d{2}-\d{2}):\*\* /;
+const EMPTY_LIST = /^_No \w+ logged\._$/;
+
+/** Splits a review at its `##` headings. The first block holds everything above them. */
+function reviewBlocks(text: string): ReviewBlock[] {
+  let block: ReviewBlock = { heading: null, lines: [] };
+  const blocks = [block];
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('## ')) {
+      block = { heading: line.trim(), lines: [] };
+      blocks.push(block);
+    } else {
+      block.lines.push(line);
+    }
+  }
+  return blocks;
+}
+
+function trimBlank(lines: readonly string[]): string[] {
+  const filled = lines.map((line) => line.trim() !== '');
+  return lines.slice(Math.max(0, filled.indexOf(true)), filled.lastIndexOf(true) + 1);
+}
+
+/** Swaps in the new table and leaves the lines around it alone. */
+function updateTable(lines: readonly string[], fresh: readonly string[]): string[] {
+  const table = fresh.slice(fresh.findIndex((line) => TABLE_START.test(line)));
+  const start = lines.findIndex((line) => TABLE_START.test(line));
+  if (start < 0) return [...trimBlank(lines), '', ...table];
+  const after = lines.slice(start);
+  const end = after.findIndex((line) => !line.startsWith('|'));
+  return [...lines.slice(0, start), ...table, ...(end < 0 ? [] : after.slice(end))];
+}
+
+/** Swaps in the new list. A line nested under a day stays with that day; other text follows. */
+function updateList(lines: readonly string[], fresh: readonly string[]): string[] {
+  const nested = new Map<string, string[]>();
+  const rest: string[] = [];
+  let day = '';
+  for (const line of lines) {
+    const dated = DATED_ITEM.exec(line);
+    if (dated) day = dated[1]!;
+    else if (day !== '' && /^\s+\S/.test(line)) nested.set(day, [...(nested.get(day) ?? []), line]);
+    else if (!EMPTY_LIST.test(line)) rest.push(line);
+  }
+  const list = fresh.flatMap((line) => {
+    const date = DATED_ITEM.exec(line)?.[1] ?? '';
+    const own = nested.get(date) ?? [];
+    nested.delete(date);
+    return [line, ...own];
+  });
+  const own = trimBlank([...[...nested.values()].flat(), ...rest]);
+  return own.length > 0 ? [...list, '', ...own] : list;
+}
+
+/**
+ * Brings a saved review up to date: its numbers and lists are replaced, and everything someone
+ * added (properties, text, whole sections) is kept.
+ */
+export function updateReview(existing: string, fresh: string): string {
+  const next = new Map(reviewBlocks(fresh).map(({ heading, lines }) => [heading, trimBlank(lines)]));
+  const blocks = reviewBlocks(existing).map(({ heading, lines }): ReviewBlock => {
+    const generated = next.get(heading);
+    next.delete(heading);
+    if (!generated) return { heading, lines };
+    const update = heading === null ? updateTable : updateList;
+    return { heading, lines: update(lines, generated) };
+  });
+  for (const [heading, lines] of next) blocks.push({ heading, lines });
+  const text = blocks.map(({ heading, lines }) =>
+    [...(heading === null ? [] : [heading]), ...trimBlank(lines)].join('\n'),
+  );
+  return `${text.join('\n\n')}\n`;
 }

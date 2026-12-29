@@ -1,173 +1,115 @@
-import { createTimerState, elapsedToHours, type TimerSnapshot } from '../core/timer';
+import {
+  createTimerState,
+  elapsedToHours,
+  focusedMs,
+  pauseSession,
+  readSession,
+  resumeSession,
+  sessionResult,
+  sessionSnapshot,
+  startSession,
+  type FocusResult,
+  type FocusSession,
+  type TimerSnapshot,
+} from '../core/timer';
 
 const TICK_INTERVAL_MS = 250;
-const MIN_LOG_SECONDS = 60;
+
+export interface FocusTimerHost {
+  defaultMinutes: () => number;
+  /** Keeps the session on this device, or clears it with `null`. */
+  save: (session: FocusSession | null) => void;
+  onTick: (state: TimerSnapshot) => void;
+  onComplete: (result: FocusResult) => void;
+}
 
 /**
- * Drift-resistant in-session Pomodoro / Deep Work countdown.
- * Uses `window.setInterval` / `window.clearInterval` and wall-clock `Date.now()`.
+ * A countdown measured against the clock rather than counted in ticks, so a sleeping phone, a
+ * background tab or a restart can't make it drift.
  */
 export class FocusTimer {
-  private intervalId: number | null = null;
-  private state: TimerSnapshot;
-  private startedAtMs: number | null = null;
-  private elapsedBeforeSegmentMs = 0;
-  private completed = false;
-  private destroyed = false;
+  private session: FocusSession | null = null;
+  private interval: number | null = null;
+  private shown = '';
 
-  constructor(
-    private readonly defaultMinutes: () => number,
-    private readonly onTick: (state: TimerSnapshot) => void,
-    private readonly onComplete: (addedHours: number, elapsedSeconds: number) => void,
-  ) {
-    this.state = createTimerState(this.defaultMinutes());
+  constructor(private readonly host: FocusTimerHost) {}
+
+  /** Picks up a session from before a restart. One that ran out meanwhile completes right away. */
+  restore(saved: unknown): void {
+    const session = readSession(saved);
+    if (session) this.set(session);
   }
 
-  start(minutes?: number): void {
-    if (this.destroyed) return;
-    this.clearTimer();
-    this.completed = false;
-    this.elapsedBeforeSegmentMs = 0;
-
-    const initial = createTimerState(minutes ?? this.defaultMinutes());
-    if (initial.durationSeconds <= 0) {
-      this.startedAtMs = null;
-      this.state = { ...initial, status: 'idle', remainingSeconds: 0, elapsedSeconds: 0 };
-      this.onTick(this.getState());
-      return;
-    }
-
-    this.startedAtMs = Date.now();
-    this.state = { ...initial, status: 'running' };
-    this.intervalId = window.setInterval(() => this.tick(), TICK_INTERVAL_MS);
-    this.onTick(this.getState());
+  start(minutes = this.host.defaultMinutes()): void {
+    this.set(startSession(minutes, Date.now()));
   }
 
   pause(): void {
-    if (this.destroyed || this.state.status !== 'running') return;
-    const elapsedMs = this.currentElapsedMs();
-    const durationMs = this.state.durationSeconds * 1000;
-    if (elapsedMs >= durationMs) {
-      this.complete(this.state.durationSeconds);
-      return;
-    }
-
-    this.clearTimer();
-    this.elapsedBeforeSegmentMs = elapsedMs;
-    this.startedAtMs = null;
-    this.state = this.snapshotFromElapsed('paused', elapsedMs);
-    this.onTick(this.getState());
+    if (!this.session?.running || this.completeIfDue()) return;
+    this.set(pauseSession(this.session, Date.now()));
   }
 
   resume(): void {
-    if (this.destroyed || this.state.status !== 'paused') return;
-    this.startedAtMs = Date.now();
-    this.state = { ...this.state, status: 'running' };
-    this.intervalId = window.setInterval(() => this.tick(), TICK_INTERVAL_MS);
-    this.onTick(this.getState());
+    if (this.session && !this.session.running) this.set(resumeSession(this.session, Date.now()));
   }
 
   cancel(): void {
-    if (this.destroyed) return;
-    this.resetToIdle();
-    this.onTick(this.getState());
+    this.set(null);
   }
 
-  finishEarly(): void {
-    if (this.destroyed || this.state.status === 'idle') return;
-    const elapsedSeconds = Math.min(
-      this.state.durationSeconds,
-      Math.floor(this.currentElapsedMs() / 1000),
-    );
-    if (elapsedSeconds >= MIN_LOG_SECONDS) {
-      this.complete(elapsedSeconds);
-    } else {
-      this.resetToIdle();
-      this.onTick(this.getState());
-    }
+  /** Logs the time so far. Returns `false` when there isn't a full minute to log. */
+  finishEarly(): boolean {
+    if (!this.session) return true;
+    const result = sessionResult(this.session, Date.now());
+    this.set(null);
+    if (elapsedToHours(result.seconds) === 0) return false;
+    this.host.onComplete(result);
+    return true;
   }
 
   getState(): TimerSnapshot {
-    if (this.state.status === 'running') {
-      return this.snapshotFromElapsed('running', this.currentElapsedMs());
-    }
-    return { ...this.state };
+    return this.session
+      ? sessionSnapshot(this.session, Date.now())
+      : createTimerState(this.host.defaultMinutes());
   }
 
+  /** Stops ticking. The saved session stays, so turning the plugin back on continues it. */
   destroy(): void {
-    this.destroyed = true;
-    this.completed = true;
-    this.clearTimer();
-    this.startedAtMs = null;
-    this.elapsedBeforeSegmentMs = 0;
+    this.stopTicking();
+    this.session = null;
+  }
+
+  private set(session: FocusSession | null): void {
+    this.stopTicking();
+    this.session = session;
+    this.host.save(session);
+    if (session?.running) {
+      this.interval = window.setInterval(() => this.tick(), TICK_INTERVAL_MS);
+    }
+    this.shown = '';
+    this.tick();
   }
 
   private tick(): void {
-    if (this.destroyed || this.state.status !== 'running') return;
-    const elapsedMs = this.currentElapsedMs();
-    const durationMs = this.state.durationSeconds * 1000;
-    if (elapsedMs >= durationMs) {
-      this.complete(this.state.durationSeconds);
-      return;
-    }
-
-    const next = this.snapshotFromElapsed('running', elapsedMs);
-    if (
-      next.remainingSeconds !== this.state.remainingSeconds ||
-      next.elapsedSeconds !== this.state.elapsedSeconds
-    ) {
-      this.state = next;
-      this.onTick(this.getState());
-    }
+    if (this.completeIfDue()) return;
+    const state = this.getState();
+    const shown = `${state.status} ${state.remainingSeconds}`;
+    if (shown === this.shown) return;
+    this.shown = shown;
+    this.host.onTick(state);
   }
 
-  private complete(elapsedSeconds: number): void {
-    if (this.completed || this.destroyed) return;
-    this.completed = true;
-    this.clearTimer();
-    this.startedAtMs = null;
-    this.elapsedBeforeSegmentMs = 0;
-    this.state = createTimerState(this.defaultMinutes());
-    this.onTick(this.getState());
-    this.onComplete(elapsedToHours(elapsedSeconds), elapsedSeconds);
+  private completeIfDue(): boolean {
+    const { session } = this;
+    const now = Date.now();
+    if (!session?.running || focusedMs(session, now) < session.durationMs) return false;
+    this.set(null);
+    this.host.onComplete(sessionResult(session, now));
+    return true;
   }
 
-  private resetToIdle(): void {
-    this.clearTimer();
-    this.startedAtMs = null;
-    this.elapsedBeforeSegmentMs = 0;
-    this.completed = false;
-    this.state = createTimerState(this.defaultMinutes());
-  }
-
-  private currentElapsedMs(): number {
-    if (this.state.status !== 'running' || this.startedAtMs === null) {
-      return this.elapsedBeforeSegmentMs;
-    }
-    return this.elapsedBeforeSegmentMs + Math.max(0, Date.now() - this.startedAtMs);
-  }
-
-  private snapshotFromElapsed(status: TimerSnapshot['status'], elapsedMs: number): TimerSnapshot {
-    const durationSeconds = this.state.durationSeconds;
-    const durationMs = durationSeconds * 1000;
-    const clampedElapsedMs = Math.min(durationMs, Math.max(0, elapsedMs));
-    const elapsedSeconds = Math.min(durationSeconds, Math.floor(clampedElapsedMs / 1000));
-    const remainingSeconds =
-      clampedElapsedMs >= durationMs
-        ? 0
-        : Math.max(0, Math.ceil((durationMs - clampedElapsedMs) / 1000));
-    return {
-      status,
-      durationSeconds,
-      remainingSeconds,
-      elapsedSeconds,
-    };
-  }
-
-  private clearTimer(): void {
-    if (this.intervalId !== null) {
-      window.clearInterval(this.intervalId);
-      this.intervalId = null;
-    }
+  private stopTicking(): void {
+    if (this.interval !== null) window.clearInterval(this.interval);
+    this.interval = null;
   }
 }

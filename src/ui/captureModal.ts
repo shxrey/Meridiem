@@ -1,15 +1,16 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { parseInput } from '../core/daily';
+import { isDecimalField, parseInput } from '../core/daily';
 import { formatNumber } from '../core/metrics';
 import type { DailyFrontmatter, DailyPatch, MeridiemSettings, NumberField } from '../types';
 import { ChoiceRow, nameControl } from './dom';
 
 export interface CaptureHost {
   getSettings(): MeridiemSettings;
-  getTodayData(): Promise<DailyFrontmatter>;
+  getTodayData(): DailyFrontmatter;
   addTodo(item: string): Promise<void>;
   addScratchpad(note: string, timestamp: string): Promise<void>;
-  saveTodayPatch(patch: DailyPatch): Promise<void>;
+  /** Resolves with `false` when the values are kept but could not be written yet. */
+  saveTodayPatch(patch: DailyPatch): Promise<boolean>;
   openMealModal(): void;
   openToday(): Promise<void>;
 }
@@ -20,18 +21,16 @@ interface NumericMetricDef {
   field: Exclude<NumberField, 'caloriesTarget'>;
   label: string;
   unit?: string;
-  decimal: boolean;
-  placeholder?: string;
 }
 
 const NUMERIC_METRICS: readonly NumericMetricDef[] = [
-  { field: 'weight', label: 'Weight', decimal: true },
-  { field: 'steps', label: 'Steps', decimal: false },
-  { field: 'caloriesIn', label: 'Calories', decimal: false },
-  { field: 'proteinG', label: 'Protein', unit: 'g', decimal: false },
-  { field: 'waterL', label: 'Water (L)', unit: 'L', decimal: true },
-  { field: 'sleepHours', label: 'Sleep (h)', unit: 'h', decimal: true },
-  { field: 'deepWorkHours', label: 'Deep work (h)', unit: 'h', decimal: true },
+  { field: 'weight', label: 'Weight' },
+  { field: 'steps', label: 'Steps' },
+  { field: 'caloriesIn', label: 'Calories', unit: 'kcal' },
+  { field: 'proteinG', label: 'Protein', unit: 'g' },
+  { field: 'waterL', label: 'Water', unit: 'L' },
+  { field: 'sleepHours', label: 'Sleep', unit: 'h' },
+  { field: 'deepWorkHours', label: 'Deep work', unit: 'h' },
 ];
 
 const RATINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -52,8 +51,8 @@ export class QuickCaptureModal extends Modal {
   private bodyEl: HTMLElement | null = null;
   private readonly tabButtons = new Map<CaptureTab, HTMLButtonElement>();
   private closed = false;
-  private submitting = false;
-  private metricsLoaded = false;
+  private captures: Promise<unknown> = Promise.resolve();
+  private keyHint: HTMLElement | null = null;
   private daily: DailyFrontmatter | null = null;
   private pendingPatch: DailyPatch = {};
   private flushTimer: number | null = null;
@@ -127,10 +126,7 @@ export class QuickCaptureModal extends Modal {
     openTodayBtn.addEventListener('click', () => {
       void this.handleOpenToday();
     });
-    footer.createSpan({
-      cls: 'mr-modal-hint',
-      text: 'Shift+Enter or Esc to close',
-    });
+    this.keyHint = footer.createSpan({ cls: 'mr-modal-hint mr-key-hint' });
 
     this.renderBody();
   }
@@ -156,6 +152,7 @@ export class QuickCaptureModal extends Modal {
     if (!this.bodyEl) return;
     this.bodyEl.empty();
     this.metricsStatusEl = null;
+    this.keyHint?.setText(this.activeTab === 'todo' ? 'Shift+Enter adds and closes' : 'Esc closes');
 
     if (this.activeTab === 'todo') {
       this.renderTodoTab(this.bodyEl);
@@ -173,180 +170,93 @@ export class QuickCaptureModal extends Modal {
       cls: 'mr-capture-input',
       type: 'text',
       placeholder: 'Add a to-do item…',
-      attr: { autocomplete: 'off', enterkeyhint: 'done' },
+      attr: { id: 'mr-capture-todo-input', autocomplete: 'off', enterkeyhint: 'done' },
     });
-    label.htmlFor = 'mr-capture-todo-input';
-    input.id = 'mr-capture-todo-input';
-
-    const actions = form.createDiv({ cls: 'mr-capture-actions' });
-    const hint = actions.createSpan({ cls: 'mr-modal-hint', text: 'Enter adds and stays open' });
-    const submitBtn = actions.createEl('button', {
-      cls: 'mr-btn mr-btn-primary',
-      text: 'Add',
-      attr: { type: 'button' },
-    });
-
-    const submit = async (closeAfter: boolean): Promise<void> => {
-      if (this.submitting) return;
-      const text = collapseLines(input.value);
-      if (text === '') {
-        if (closeAfter) this.close();
-        return;
-      }
-
-      this.submitting = true;
-      submitBtn.disabled = true;
-      hint.setText('Adding…');
-      try {
+    label.htmlFor = input.id;
+    const submit = (): Promise<boolean> =>
+      this.submit(input, async (text) => {
         await this.host.addTodo(text);
-        new Notice('Added to today’s to-do list.');
-        if (this.closed) return;
-        input.value = '';
-        if (closeAfter) {
-          this.close();
-          return;
-        }
-        hint.setText('Enter adds and stays open');
-        input.focus();
-      } catch (error) {
-        console.error('Meridiem: quick capture to-do failed', error);
-        new Notice('Could not add that to-do item. Try again.');
-        if (!this.closed) {
-          hint.setText('Enter adds and stays open');
-          input.focus();
-        }
-      } finally {
-        this.submitting = false;
-        if (!this.closed) submitBtn.disabled = false;
-      }
-    };
-
+        return 'Added to today’s to-do list.';
+      });
     input.addEventListener('keydown', (event) => {
       if (event.isComposing || event.key !== 'Enter') return;
       event.preventDefault();
-      void submit(event.shiftKey);
+      if (event.shiftKey) void submit().then((added) => added && this.close());
+      else void submit();
     });
-    submitBtn.addEventListener('click', () => {
-      void submit(false);
-    });
-
-    window.setTimeout(() => {
-      if (!this.closed) input.focus();
-    }, 0);
+    this.renderSubmit(form, 'Enter adds and stays open', 'Add', () => void submit());
+    window.setTimeout(() => input.focus(), 0);
   }
 
   private renderNoteTab(parent: HTMLElement): void {
     const form = parent.createDiv({ cls: 'mr-capture-form' });
     const head = form.createDiv({ cls: 'mr-capture-head' });
     const label = head.createEl('label', { cls: 'mr-label', text: 'Scratchpad note' });
-    const stampEl = head.createSpan({ cls: 'mr-capture-stamp', text: formatClock(new Date()) });
-
+    const stamp = head.createSpan({ cls: 'mr-capture-stamp', text: formatClock(new Date()) });
     const area = form.createEl('textarea', {
       cls: 'mr-capture-textarea',
       placeholder: 'Quick thought for today’s scratchpad…',
-      attr: { rows: '4', enterkeyhint: 'done' },
+      attr: { id: 'mr-capture-note-input', rows: '4', enterkeyhint: 'done' },
     });
-    label.htmlFor = 'mr-capture-note-input';
-    area.id = 'mr-capture-note-input';
+    label.htmlFor = area.id;
+    const submit = (): Promise<boolean> => {
+      const time = formatClock(new Date());
+      return this.submit(area, async (text) => {
+        await this.host.addScratchpad(text, time);
+        return `Added note at ${time}.`;
+      });
+    };
+    area.addEventListener('input', () => stamp.setText(formatClock(new Date())));
+    area.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.key !== 'Enter' || event.shiftKey) return;
+      event.preventDefault();
+      void submit();
+    });
+    this.renderSubmit(form, 'Enter adds it with the time', 'Add note', () => void submit());
+    window.setTimeout(() => area.focus(), 0);
+  }
 
+  private renderSubmit(form: HTMLElement, hint: string, text: string, submit: () => void): void {
     const actions = form.createDiv({ cls: 'mr-capture-actions' });
-    const hint = actions.createSpan({
-      cls: 'mr-modal-hint',
-      text: 'Enter adds with timestamp',
-    });
-    const submitBtn = actions.createEl('button', {
+    actions.createSpan({ cls: 'mr-modal-hint mr-key-hint', text: hint });
+    const button = actions.createEl('button', {
       cls: 'mr-btn mr-btn-primary',
-      text: 'Add note',
+      text,
       attr: { type: 'button' },
     });
+    button.addEventListener('click', submit);
+  }
 
-    const submit = async (closeAfter: boolean): Promise<void> => {
-      if (this.submitting) return;
-      const text = collapseLines(area.value);
-      if (text === '') {
-        if (closeAfter) this.close();
-        return;
-      }
-
-      const timestamp = formatClock(new Date());
-      this.submitting = true;
-      submitBtn.disabled = true;
-      hint.setText('Adding…');
+  /**
+   * Clears the field at once, so the next thought can be typed while this one is saved, and puts
+   * the text back if saving fails. Resolves with whether it was saved.
+   */
+  private submit(
+    field: HTMLInputElement | HTMLTextAreaElement,
+    add: (text: string) => Promise<string>,
+  ): Promise<boolean> {
+    const text = collapseLines(field.value);
+    field.value = '';
+    field.focus();
+    if (text === '') return Promise.resolve(true);
+    const saved = this.captures.then(async () => {
       try {
-        await this.host.addScratchpad(text, timestamp);
-        new Notice(`Added note at ${timestamp}.`);
-        if (this.closed) return;
-        area.value = '';
-        stampEl.setText(formatClock(new Date()));
-        if (closeAfter) {
-          this.close();
-          return;
-        }
-        hint.setText('Enter adds with timestamp');
-        area.focus();
+        new Notice(await add(text));
+        return true;
       } catch (error) {
-        console.error('Meridiem: quick capture note failed', error);
-        new Notice('Could not add that note. Try again.');
-        if (!this.closed) {
-          hint.setText('Enter adds with timestamp');
-          area.focus();
-        }
-      } finally {
-        this.submitting = false;
-        if (!this.closed) submitBtn.disabled = false;
+        console.error('Meridiem: quick capture failed', error);
+        new Notice(`Meridiem couldn't add “${text}”. Try again.`, 0);
+        field.value = [text, field.value].filter(Boolean).join(' ');
+        return false;
       }
-    };
-
-    area.addEventListener('keydown', (event) => {
-      if (event.isComposing || event.key !== 'Enter') return;
-      if (event.shiftKey) {
-        // Shift+Enter closes only when empty; otherwise inserts a line break naturally.
-        if (area.value.trim() === '') {
-          event.preventDefault();
-          this.close();
-        }
-        return;
-      }
-      event.preventDefault();
-      void submit(false);
     });
-    submitBtn.addEventListener('click', () => {
-      void submit(false);
-    });
-
-    window.setTimeout(() => {
-      if (!this.closed) area.focus();
-    }, 0);
+    this.captures = saved;
+    return saved;
   }
 
   private renderMetricsTab(parent: HTMLElement): void {
-    const status = parent.createDiv({ cls: 'mr-modal-hint mr-metrics-status' });
-    this.metricsStatusEl = status;
-
-    if (!this.metricsLoaded) {
-      status.setText('Loading today’s metrics…');
-      void this.loadMetrics(parent);
-      return;
-    }
-
-    if (this.daily) {
-      this.buildMetricsForm(parent, this.daily);
-    }
-  }
-
-  private async loadMetrics(parent: HTMLElement): Promise<void> {
-    try {
-      const data = await this.host.getTodayData();
-      this.daily = { ...data };
-      this.metricsLoaded = true;
-      if (this.closed || this.activeTab !== 'metrics' || this.bodyEl !== parent) return;
-      parent.empty();
-      this.buildMetricsForm(parent, this.daily);
-    } catch (error) {
-      console.error('Meridiem: failed to load today metrics', error);
-      if (this.closed || this.activeTab !== 'metrics') return;
-      this.metricsStatusEl?.setText('Could not load today’s metrics. Close and try again.');
-    }
+    this.daily ??= { ...this.host.getTodayData() };
+    this.buildMetricsForm(parent, this.daily);
   }
 
   private buildMetricsForm(parent: HTMLElement, daily: DailyFrontmatter): void {
@@ -363,9 +273,9 @@ export class QuickCaptureModal extends Modal {
       const input = row.createEl('input', {
         cls: 'mr-capture-input mr-metric-input',
         type: 'text',
-        placeholder: def.placeholder ?? '—',
+        placeholder: '—',
         attr: {
-          inputmode: def.decimal ? 'decimal' : 'numeric',
+          inputmode: isDecimalField(def.field) ? 'decimal' : 'numeric',
           autocomplete: 'off',
           enterkeyhint: 'done',
           spellcheck: 'false',
@@ -525,9 +435,9 @@ export class QuickCaptureModal extends Modal {
 
     this.saveChain = this.saveChain
       .then(async () => {
-        await this.host.saveTodayPatch(patch);
+        const saved = await this.host.saveTodayPatch(patch);
         if (!this.closed && Object.keys(this.pendingPatch).length === 0) {
-          this.metricsStatusEl?.setText('Saved.');
+          this.metricsStatusEl?.setText(saved ? 'Saved.' : 'Not saved yet. Change a value to retry.');
         }
       })
       .catch((error: unknown) => {

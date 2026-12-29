@@ -1,3 +1,4 @@
+import { formatNumber } from '../core/metrics';
 import { formatCountdown, type TimerSnapshot } from '../core/timer';
 import type { DailyFrontmatter, MeridiemSettings } from '../types';
 import { ChoiceRow, NumberInput } from './dom';
@@ -8,8 +9,7 @@ const RATINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export interface TimerControls {
   getState: () => TimerSnapshot;
-  defaultMinutes: () => number;
-  start: (minutes?: number) => void;
+  start: () => void;
   pause: () => void;
   resume: () => void;
   finishEarly: () => void;
@@ -28,19 +28,19 @@ export class CheckinPanel {
   private readonly bodyRow: HTMLElement;
   private readonly sleepInput: NumberInput;
   private readonly waterInput: NumberInput;
-  private readonly timerRow: HTMLElement | null = null;
-  private readonly timerReadout: HTMLElement | null = null;
-  private readonly timerPrimary: HTMLButtonElement | null = null;
-  private readonly timerFinish: HTMLButtonElement | null = null;
-  private readonly timerCancel: HTMLButtonElement | null = null;
-  private readonly timer: TimerControls | undefined;
+  private readonly sleepUnit: HTMLElement;
+  private readonly waterUnit: HTMLElement;
+  private readonly timerRow: HTMLElement;
+  private readonly timerReadout: HTMLElement;
+  private readonly timerPrimary: HTMLButtonElement;
+  private readonly timerFinish: HTMLButtonElement;
+  private readonly timerCancel: HTMLButtonElement;
 
   constructor(
     parent: HTMLElement | DocumentFragment,
     actions: FieldActions,
-    timer?: TimerControls,
+    private readonly timer: TimerControls,
   ) {
-    this.timer = timer;
     const choose = (patch: Parameters<FieldActions['save']>[0]): void => {
       actions.save(patch);
       actions.commit();
@@ -66,43 +66,41 @@ export class CheckinPanel {
       (value) => choose({ deepWorkHours: value }),
     );
 
-    if (timer) {
-      this.timerRow = work.el.createDiv({ cls: 'mr-timer-row' });
-      this.timerReadout = this.timerRow.createSpan({ cls: 'mr-timer-readout' });
-      this.timerPrimary = this.timerRow.createEl('button', {
-        cls: 'mr-timer-btn is-primary',
-        attr: { type: 'button' },
-      });
-      this.timerFinish = this.timerRow.createEl('button', {
-        cls: 'mr-timer-btn',
-        text: 'Log',
-        attr: { type: 'button' },
-      });
-      this.timerCancel = this.timerRow.createEl('button', {
-        cls: 'mr-timer-btn',
-        text: 'Reset',
-        attr: { type: 'button' },
-      });
-      this.timerPrimary.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const state = timer.getState();
-        if (state.status === 'idle') timer.start();
-        else if (state.status === 'running') timer.pause();
-        else timer.resume();
-      });
-      this.timerFinish.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        timer.finishEarly();
-      });
-      this.timerCancel.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        timer.cancel();
-      });
-      this.updateTimer(timer.getState());
-    }
+    this.timerRow = work.el.createDiv({ cls: 'mr-timer-row' });
+    this.timerReadout = this.timerRow.createSpan({ cls: 'mr-timer-readout' });
+    this.timerPrimary = this.timerRow.createEl('button', {
+      cls: 'mr-timer-btn is-primary',
+      attr: { type: 'button' },
+    });
+    this.timerFinish = this.timerRow.createEl('button', {
+      cls: 'mr-timer-btn',
+      text: 'Log',
+      attr: { type: 'button' },
+    });
+    this.timerCancel = this.timerRow.createEl('button', {
+      cls: 'mr-timer-btn',
+      text: 'Reset',
+      attr: { type: 'button' },
+    });
+    this.timerPrimary.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const state = timer.getState();
+      if (state.status === 'idle') timer.start();
+      else if (state.status === 'running') timer.pause();
+      else timer.resume();
+    });
+    this.timerFinish.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      timer.finishEarly();
+    });
+    this.timerCancel.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      timer.cancel();
+    });
+    this.updateTimer(timer.getState());
 
     const workout = this.group('Workout', 'mr-workout');
     this.workout = new ChoiceRow<boolean>(
@@ -136,7 +134,7 @@ export class CheckinPanel {
       onChange: (value) => actions.save({ sleepHours: value }),
       onCommit: actions.commit,
     });
-    sleep.createSpan({ cls: 'mr-unit', text: 'h' });
+    this.sleepUnit = sleep.createSpan({ cls: 'mr-unit' });
 
     const water = this.bodyRow.createEl('label', { cls: 'mr-mini-field' });
     water.createSpan({ cls: 'mr-label', text: 'Water' });
@@ -147,10 +145,10 @@ export class CheckinPanel {
       onChange: (value) => actions.save({ waterL: value }),
       onCommit: actions.commit,
     });
-    water.createSpan({ cls: 'mr-unit', text: 'L' });
+    this.waterUnit = water.createSpan({ cls: 'mr-unit' });
   }
 
-  update(daily: DailyFrontmatter, settings?: MeridiemSettings): void {
+  update(daily: DailyFrontmatter, settings: MeridiemSettings): void {
     this.hours.set(daily.deepWorkHours);
     this.picks.set(daily.deepWorkHours);
     this.workout.set(daily.workoutDone);
@@ -160,27 +158,27 @@ export class CheckinPanel {
     this.rating.set(dayRating, (option) => dayRating !== null && option <= dayRating);
     this.ratingText.setText(dayRating === null ? '— not rated' : `${dayRating} / 10`);
     this.ratingText.toggleClass('is-blank', dayRating === null);
-    if (settings) {
-      this.bodyRow.toggle(settings.showSleepAndWater);
-      this.el.toggleClass('is-body-hidden', !settings.showSleepAndWater);
-    }
-    if (this.timer) this.updateTimer(this.timer.getState());
+    this.goal(this.sleepUnit, daily.sleepHours, settings.sleepGoalH, 'h');
+    this.goal(this.waterUnit, daily.waterL, settings.waterGoalL, 'L');
+    this.bodyRow.toggle(settings.showSleepAndWater);
+    this.el.toggleClass('is-body-hidden', !settings.showSleepAndWater);
+    this.updateTimer(this.timer.getState());
   }
 
   updateTimer(state: TimerSnapshot): void {
-    if (!this.timerRow || !this.timerReadout || !this.timerPrimary || !this.timerFinish || !this.timerCancel) {
-      return;
-    }
     const active = state.status !== 'idle';
     this.timerRow.dataset.status = state.status;
-    this.timerReadout.setText(
-      active ? formatCountdown(state.remainingSeconds) : `${this.timer?.defaultMinutes() ?? 50}:00`,
-    );
+    this.timerReadout.setText(formatCountdown(state.remainingSeconds));
     this.timerPrimary.setText(
       state.status === 'idle' ? 'Start focus' : state.status === 'running' ? 'Pause' : 'Resume',
     );
     this.timerFinish.toggle(active);
     this.timerCancel.toggle(active);
+  }
+
+  private goal(el: HTMLElement, value: number | null, goal: number | null, unit: string): void {
+    el.setText(goal === null ? unit : `/ ${formatNumber(goal)} ${unit}`);
+    el.toggleClass('is-good', value !== null && goal !== null && value >= goal);
   }
 
   private group(

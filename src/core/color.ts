@@ -4,6 +4,8 @@ export type Rgb = readonly [red: number, green: number, blue: number];
 
 /** The card surface that accent text and controls sit on. */
 export const CARD_SURFACE = '#181A15';
+/** The darkest paper that light-theme accent text sits on: a hovered row under an accent tint. */
+export const PAPER_SURFACE = '#D6D5CE';
 export const FALLBACK_ACCENT = '#D3AD58';
 export const MIN_CONTRAST = 4.5;
 
@@ -88,14 +90,15 @@ function fromLch(l: number, chroma: number, hue: number): Rgb {
   return [channel(r), channel(g), channel(b)];
 }
 
-/** Lightens a colour, keeping its hue, until it is readable on the card surface. */
+/** Moves a colour's lightness away from the surface, keeping its hue, until it is readable there. */
 export function ensureReadable(rgb: Rgb, surface: Rgb, minimum = MIN_CONTRAST): Rgb {
+  const [step, limit] = luminance(surface) > 0.18 ? [-0.01, 0] : [0.01, 1];
   const { l, a, b } = toOklab(rgb);
   const chroma = Math.hypot(a, b);
   const hue = Math.atan2(b, a);
   let result = rgb;
-  for (let light = l; contrastRatio(result, surface) < minimum && light < 1; ) {
-    light = Math.min(1, light + 0.01);
+  for (let light = l; contrastRatio(result, surface) < minimum && light !== limit; ) {
+    light = clamp(light + step, 0, 1);
     result = fromLch(light, chroma, hue);
   }
   return result;
@@ -144,10 +147,15 @@ export function dominantColor(pixels: ArrayLike<number>): Rgb | null {
   return fromLch(lightness, chroma, Math.atan2(b, a));
 }
 
-/** Turns a colour into the accent pair, always readable on the card surface. */
+/** Turns a colour into the day's accents: one readable on charcoal and one readable on paper. */
 export function toPalette(color: Rgb): AccentPalette {
   const accent = ensureReadable(color, parseHex(CARD_SURFACE)!);
-  return { accent: toHex(accent), glow: `rgba(${accent.join(', ')}, 0.15)` };
+  return {
+    accent: toHex(accent),
+    glow: `rgba(${accent.join(', ')}, 0.15)`,
+    rgb: accent.join(', '),
+    paperRgb: ensureReadable(accent, parseHex(PAPER_SURFACE)!).join(', '),
+  };
 }
 
 /** The palette for an image, or for the fallback colour when the image can't decide. */

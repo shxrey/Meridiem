@@ -53,6 +53,7 @@ describe('toCsv', () => {
   it('writes RFC-4180 escaped CSV with the documented header order and honest blanks', () => {
     const csv = toCsv(SAMPLE);
     expect(csv).toBe(
+      '\uFEFF' +
       [
         'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
         '2027-01-04,"Day ""One"", Start",76,15000,true,2100,2200,160,5,7.5,4.25,true,8,2,3,"Line 1\nLine 2",Ship it',
@@ -63,8 +64,21 @@ describe('toCsv', () => {
 
   it('writes only the header row when given no records', () => {
     expect(toCsv([])).toBe(
-      'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
+      '\uFEFFdate,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
     );
+  });
+});
+
+describe('spreadsheet safety', () => {
+  it('stops text from running as a formula, and leaves numbers alone', () => {
+    const [record] = SAMPLE as [DayRecord];
+    const cells = (win: string): string => toCsv([{ ...record, win }]).split('8,2,3,')[1]!;
+    expect(cells('=HYPERLINK("http://x","y")')).toBe(`"'=HYPERLINK(""http://x"",""y"")",Ship it`);
+    for (const start of ['+', '-', '@', '\t']) expect(cells(`${start}1`)).toBe(`'${start}1,Ship it`);
+    expect(cells('\r1')).toBe(`"'\r1",Ship it`);
+    expect(cells('5 - 3')).toBe('5 - 3,Ship it');
+    const data = { ...record.data, weight: -1 };
+    expect(toCsv([{ ...record, data }])).toContain(',-1,15000,');
   });
 });
 

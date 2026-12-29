@@ -6,7 +6,7 @@ import { ChoiceRow, NumberInput, nameControl } from './dom';
 export interface FieldActions {
   save: (patch: DailyPatch) => void;
   commit: () => void;
-  openMeals?: () => void;
+  openMeals: () => void;
 }
 
 const NOT_LOGGED = 'Not logged';
@@ -58,17 +58,15 @@ export class HeroHud {
     protein.createSpan({ text: 'Protein' });
     this.protein = this.number(protein, 'proteinG', 'Protein in grams', 'mr-small');
     protein.createSpan({ text: 'g' });
-    if (actions.openMeals) {
-      const addMeal = proteinRow.createEl('button', {
-        cls: 'mr-meal-trigger',
-        text: '+ Meal',
-        attr: { type: 'button', 'aria-label': 'Log a meal' },
-      });
-      addMeal.addEventListener('click', (event) => {
-        event.stopPropagation();
-        actions.openMeals?.();
-      });
-    }
+    const addMeal = proteinRow.createEl('button', {
+      cls: 'mr-meal-trigger',
+      text: '+ Meal',
+      attr: { type: 'button' },
+    });
+    addMeal.addEventListener('click', (event) => {
+      event.stopPropagation();
+      actions.openMeals();
+    });
 
     this.habitLabel = habit.el.querySelector<HTMLElement>('.mr-label')!;
     this.habitDays = habit.value.createSpan({ cls: 'mr-figure' });

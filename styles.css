@@ -4,6 +4,8 @@
 body {
   --mr-accent: #d3ad58;
   --mr-accent-glow: rgba(211, 173, 88, 0.15);
+  --mr-accent-rgb: 211, 173, 88;
+  --mr-paper-rgb: 112, 84, 32;
 }
 
 .mr-scope {
@@ -19,10 +21,19 @@ body {
   --mr-moss: #369973;
   --mr-moss-ink: #6fc9a4;
   --mr-danger: #e45228;
+  --mr-danger-ink: #ef7a56; /* Lifted to stay readable as small text. */
+  /* The accent wherever it is text, a line or a tint. Light Paper swaps in a darker one. */
+  --mr-accent-ink: var(--mr-accent);
+  --mr-tint: var(--mr-accent-glow);
+  --mr-heat-rgb: var(--mr-accent-rgb);
+  /* Text on top of a solid accent or moss. */
+  --mr-on-accent: #0a0b08;
+  --mr-on-strong: #0a0b08;
   --mr-sans: 'Inter', var(--font-interface-theme, ''), ui-sans-serif, system-ui, sans-serif;
   --mr-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, 'SF Mono', monospace;
   --mr-banner: clamp(190px, 36cqw, 320px);
   --mr-tap: 32px;
+  --mr-tap-s: 28px;
 
   /* A text font chosen in Obsidian's settings still wins. */
   --font-text: var(--font-text-override, 'Inter'), 'Inter', ui-sans-serif, system-ui, sans-serif;
@@ -33,18 +44,18 @@ body {
   --background-secondary: var(--mr-elevated);
   --background-modifier-hover: var(--mr-hover);
   --background-modifier-border: var(--mr-line-strong);
-  --background-modifier-active-hover: var(--mr-accent-glow);
+  --background-modifier-active-hover: var(--mr-tint);
   --text-normal: var(--mr-ink);
   --text-muted: var(--mr-muted);
   --text-faint: var(--mr-dim);
-  --text-selection: var(--mr-accent-glow);
-  --text-accent: var(--mr-accent);
+  --text-selection: var(--mr-tint);
+  --text-accent: var(--mr-accent-ink);
   --text-accent-hover: var(--mr-ink);
-  --link-color: var(--mr-accent);
+  --link-color: var(--mr-accent-ink);
   --link-color-hover: var(--mr-ink);
-  --link-external-color: var(--mr-accent);
+  --link-external-color: var(--mr-accent-ink);
   --bold-color: var(--mr-ink);
-  --caret-color: var(--mr-accent);
+  --caret-color: var(--mr-accent-ink);
   --list-marker-color: var(--mr-dim);
   --icon-color: var(--mr-muted);
   --code-background: var(--mr-card);
@@ -119,7 +130,7 @@ body {
   overflow: hidden;
   pointer-events: none;
   background:
-    radial-gradient(90% 120% at 72% 0%, var(--mr-accent-glow), transparent 70%),
+    radial-gradient(90% 120% at 72% 0%, var(--mr-tint), transparent 70%),
     linear-gradient(to bottom, #20231c, #0a0b08);
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -210,7 +221,7 @@ body {
 .mr-scope button.mr-nav-button:hover,
 .mr-scope button.mr-nav-button[aria-expanded='true'] {
   background: rgba(10, 11, 8, 0.55);
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
 }
 
 .mr-week {
@@ -242,7 +253,7 @@ body {
 
 .mr-scope button.mr-day.is-today .mr-day-number {
   text-decoration: underline;
-  text-decoration-color: var(--mr-accent);
+  text-decoration-color: var(--mr-accent-ink);
   text-underline-offset: 4px;
 }
 
@@ -251,14 +262,14 @@ body {
 }
 
 .mr-scope button.mr-day.is-current {
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-scope button.mr-weekly-note {
   grid-column: 1 / -1;
   padding: 4px 10px;
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
 }
 
 .mr-scope input.mr-alias {
@@ -292,7 +303,7 @@ body {
 }
 
 .mr-scope input.mr-alias:focus {
-  box-shadow: 0 1px 0 var(--mr-accent);
+  box-shadow: 0 1px 0 var(--mr-accent-ink);
 }
 
 /* ---------- Hero HUD: one strip, four instruments ---------- */
@@ -375,7 +386,7 @@ body {
 }
 
 .mr-cell[data-tone='reset'] .mr-note {
-  color: #ef7a56; /* The reset flame, lifted to stay readable as small text. */
+  color: var(--mr-danger-ink);
 }
 
 .mr-scope input.mr-input {
@@ -403,7 +414,7 @@ body {
 }
 
 .mr-scope input.mr-input:focus {
-  box-shadow: 0 2px 0 var(--mr-accent);
+  box-shadow: 0 2px 0 var(--mr-accent-ink);
 }
 
 .mr-scope input.mr-input.is-invalid {
@@ -461,7 +472,7 @@ body {
 .mr-progress::after {
   display: block;
   height: 100%;
-  background: var(--mr-accent);
+  background: var(--mr-accent-ink);
   content: '';
   transform: scaleX(var(--mr-fill, 0));
   transform-origin: left;
@@ -499,9 +510,9 @@ body {
 }
 
 .mr-scope button.mr-choice.is-lit {
-  background: var(--mr-accent-glow);
-  box-shadow: inset 0 0 0 1px var(--mr-accent);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  box-shadow: inset 0 0 0 1px var(--mr-accent-ink);
+  color: var(--mr-accent-ink);
 }
 
 .mr-scope button.mr-choice.is-lit[data-tone='good'] {
@@ -513,7 +524,7 @@ body {
 .mr-scope button.mr-choice.is-lit[data-tone='reset'] {
   background: rgba(228, 82, 40, 0.16);
   box-shadow: inset 0 0 0 1px var(--mr-danger);
-  color: #ef7a56;
+  color: var(--mr-danger-ink);
 }
 
 /* ---------- On this day ---------- */
@@ -584,7 +595,7 @@ body {
 }
 
 .mr-memory-when {
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-weight: 500;
 }
 
@@ -657,7 +668,7 @@ body {
 }
 
 .mr-rating-text {
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-family: var(--mr-mono);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
@@ -690,7 +701,7 @@ body {
 
 .mr-scope .mr-scale button.mr-choice[aria-pressed='true'] {
   background: var(--mr-accent);
-  color: var(--mr-bg);
+  color: var(--mr-on-accent);
 }
 
 /* ---------- Big 3 and To-Do ---------- */
@@ -701,7 +712,7 @@ body {
   display: inline-block;
   min-width: 2ch;
   margin-right: 10px;
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-family: var(--mr-mono);
   font-size: 0.85em;
   font-weight: 600;
@@ -717,7 +728,7 @@ body {
 .mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-big3-line.mr-big3-line {
   padding-top: 9px;
   padding-bottom: 9px;
-  border-left: 2px solid var(--mr-accent);
+  border-left: 2px solid var(--mr-accent-ink);
   background: var(--mr-elevated);
 }
 
@@ -746,7 +757,7 @@ body {
 
 .mr-scope ul.mr-big3-list {
   overflow: hidden;
-  border-left: 2px solid var(--mr-accent);
+  border-left: 2px solid var(--mr-accent-ink);
   border-radius: 0 10px 10px 0;
   background: var(--mr-elevated);
 }
@@ -768,14 +779,15 @@ body {
 
 /* ---------- Focus, touch, narrow panes, motion ---------- */
 
-.mr-scope button:is(.mr-nav-button, .mr-day, .mr-weekly-note, .mr-choice, .mr-throwback-toggle, .mr-memory):focus-visible {
-  outline: 2px solid var(--mr-accent);
+.mr-scope button[class*='mr-']:focus-visible {
+  outline: 2px solid var(--mr-accent-ink);
   outline-offset: -2px;
   box-shadow: none;
 }
 
 .is-mobile .mr-scope {
   --mr-tap: 44px;
+  --mr-tap-s: 44px;
 }
 
 @container mr-pane (max-width: 600px) {
@@ -883,10 +895,6 @@ input.mr-setting-invalid {
    Meridiem v0.2.0 — Light Paper, Rollover, Timer, Modals, Almanac & Sidebar
    ========================================================================== */
 
-.is-hidden {
-  display: none !important;
-}
-
 /* Optional Light Paper theme (Museum / editorial warm alabaster) */
 .mr-scope.mr-theme-light {
   --mr-bg: #ecebe5;
@@ -897,14 +905,20 @@ input.mr-setting-invalid {
   --mr-line-strong: rgba(17, 18, 16, 0.18);
   --mr-ink: #141512;
   --mr-muted: #52564d;
-  --mr-dim: #6f7468;
+  --mr-dim: #5d6257;
   --mr-moss: #1e7a56;
-  --mr-moss-ink: #176244;
+  --mr-moss-ink: #125638;
   --mr-danger: #c8431b;
+  --mr-danger-ink: #9c3210;
+  --mr-accent-ink: rgb(var(--mr-paper-rgb));
+  --mr-tint: rgba(var(--mr-paper-rgb), 0.1);
+  --mr-heat-rgb: var(--mr-paper-rgb);
+  --mr-on-strong: #ffffff;
   color-scheme: light;
 }
 
-.workspace-leaf-content:has(> .mr-scope.mr-theme-light) {
+.workspace-leaf-content:has(> .mr-scope.mr-theme-light),
+.is-phone .workspace:has(.mod-root .workspace-leaf.mod-active .mr-scope.mr-theme-light) {
   background-color: #ecebe5;
 }
 
@@ -914,24 +928,13 @@ input.mr-setting-invalid {
     linear-gradient(to bottom, #dddad0, #ecebe5);
 }
 
-/* Lift contrast slightly on warm paper so pale sky accents still pop sharply. */
-.mr-scope.mr-theme-light button.mr-choice.is-lit,
-.mr-scope.mr-theme-light .mr-memory-when,
-.mr-scope.mr-theme-light .mr-chip,
-.mr-scope.mr-theme-light .mr-rollover-btn.is-primary,
-.mr-scope.mr-theme-light .mr-timer-btn.is-primary,
-.mr-scope.mr-theme-light .mr-sb-action.is-primary,
-.mr-scope.mr-theme-light .mr-sb-day.is-today {
-  color: color-mix(in srgb, var(--mr-accent) 62%, #111210);
-}
-
 .mr-scope.mr-theme-light button.mr-nav-button {
   text-shadow: 0 1px 6px rgba(236, 235, 229, 0.9);
 }
 
 .mr-scope.mr-theme-light button.mr-nav-button:hover,
 .mr-scope.mr-theme-light button.mr-nav-button[aria-expanded='true'] {
-  background: rgba(236, 235, 229, 0.72);
+  background: rgba(236, 235, 229, 0.82);
 }
 
 /* Status bar summary pill */
@@ -949,13 +952,14 @@ input.mr-setting-invalid {
 }
 
 .mr-status-item.is-timer {
-  color: var(--mr-accent);
+  color: var(--text-accent); /* The bar belongs to Obsidian's theme, not to a daily note. */
   font-weight: 600;
 }
 
 /* Inline + Meal trigger inside Calories HUD cell */
 .mr-calories-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -968,7 +972,7 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-meal-trigger {
   height: auto;
-  min-height: 22px;
+  min-height: var(--mr-tap-s);
   padding: 2px 7px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 5px;
@@ -983,9 +987,9 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-meal-trigger:hover {
-  border-color: var(--mr-accent);
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 /* Yesterday rollover prompt */
@@ -999,7 +1003,7 @@ input.mr-setting-invalid {
   margin-top: 8px;
   padding: 8px 12px;
   border: 1px solid var(--mr-line-strong);
-  border-left: 2px solid var(--mr-accent);
+  border-left: 2px solid var(--mr-accent-ink);
   border-radius: 8px;
   background: var(--mr-elevated);
 }
@@ -1015,7 +1019,8 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-rollover-btn {
-  min-height: 28px;
+  height: auto;
+  min-height: var(--mr-tap-s);
   padding: 4px 10px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 6px;
@@ -1028,14 +1033,15 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-rollover-btn.is-primary {
-  border-color: var(--mr-accent);
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 /* Focus timer inside Check-in panel */
 .mr-timer-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 8px;
@@ -1052,12 +1058,14 @@ input.mr-setting-invalid {
 }
 
 .mr-timer-row[data-status='running'] .mr-timer-readout {
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-weight: 600;
 }
 
 .mr-scope button.mr-timer-btn {
-  min-height: 28px;
+  min-width: var(--mr-tap-s);
+  height: auto;
+  min-height: var(--mr-tap-s);
   padding: 3px 10px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 6px;
@@ -1070,9 +1078,9 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-timer-btn.is-primary {
-  border-color: var(--mr-accent);
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 /* Compact Sleep + Water row inside Check-in panel */
@@ -1101,13 +1109,18 @@ input.mr-setting-invalid {
   margin-right: 4px;
 }
 
+.mr-unit.is-good {
+  color: var(--mr-moss-ink);
+}
+
 /* ---------- Shared Buttons ---------- */
 .mr-scope button.mr-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
+  height: auto;
+  min-height: max(32px, var(--mr-tap-s));
   padding: 5px 12px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 7px;
@@ -1122,7 +1135,7 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-btn:hover:not(:disabled) {
   background: var(--mr-hover);
-  border-color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
 }
 
 .mr-scope button.mr-btn:disabled {
@@ -1131,9 +1144,9 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-btn-primary {
-  border-color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
   background: var(--mr-accent);
-  color: #0a0b08;
+  color: var(--mr-on-accent);
 }
 
 .mr-scope button.mr-btn-primary:hover:not(:disabled) {
@@ -1188,14 +1201,17 @@ input.mr-setting-invalid {
   flex-direction: column;
   gap: 14px;
   font-family: var(--mr-sans);
+  /* The frame clips its corners, so on a short screen the content has to scroll itself. */
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .mr-modal-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
-  padding-right: 28px;
 }
 
 .mr-modal-tabs {
@@ -1208,7 +1224,8 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-tab {
-  min-height: 28px;
+  height: auto;
+  min-height: var(--mr-tap-s);
   padding: 4px 12px;
   border: 0;
   border-radius: 6px;
@@ -1221,8 +1238,8 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-tab.is-active {
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-modal-body {
@@ -1248,11 +1265,14 @@ input.mr-setting-invalid {
 .mr-capture-stamp {
   font-family: var(--mr-mono);
   font-size: 12px;
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
 }
 
-.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea, input.mr-metric-input, input.mr-meal-quick-input, input.mr-preset-name, input.mr-preset-num, input.mr-meal-estimate-input) {
+.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea) {
   width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: max(38px, var(--mr-tap-s));
   padding: 10px 12px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 8px;
@@ -1268,15 +1288,35 @@ input.mr-setting-invalid {
   resize: vertical;
 }
 
-.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea, input.mr-metric-input, input.mr-meal-quick-input):focus {
-  border-color: var(--mr-accent);
+.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea)::placeholder {
+  color: var(--mr-dim);
+  opacity: 1;
+}
+
+.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea):focus {
+  border-color: var(--mr-accent-ink);
+  box-shadow: 0 0 0 1px var(--mr-accent-ink);
   outline: none;
+}
+
+.mr-scope input.mr-capture-input.is-invalid {
+  border-color: var(--mr-danger);
 }
 
 .mr-capture-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.mr-capture-actions .mr-modal-hint {
+  margin-right: auto;
+}
+
+/* Phones have no Shift+Enter or Esc to hint at. */
+.is-mobile .mr-key-hint {
+  display: none;
 }
 
 .mr-modal-footer {
@@ -1336,6 +1376,10 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
+.mr-metric-rating {
+  grid-column: 1 / -1;
+}
+
 .mr-metrics-status {
   min-height: 16px;
   color: var(--mr-muted);
@@ -1352,8 +1396,8 @@ input.mr-setting-invalid {
 
 .mr-meal-totals {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: 1.7fr 1fr;
+  gap: 8px;
 }
 
 .mr-meal-stat {
@@ -1374,9 +1418,13 @@ input.mr-setting-invalid {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--mr-line);
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-family: var(--mr-mono);
   font-size: 12px;
+}
+
+.mr-meal-preview.is-idle {
+  color: var(--mr-dim);
 }
 
 .mr-meal-section {
@@ -1397,29 +1445,26 @@ input.mr-setting-invalid {
 }
 
 .mr-preset-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1.8fr 1fr 1fr;
+  gap: 6px;
   padding: 10px;
   border: 1px solid var(--mr-line);
   border-radius: 8px;
   background: var(--mr-elevated);
 }
 
-.mr-preset-fields {
-  display: grid;
-  grid-template-columns: 1.8fr 1fr 1fr;
-  gap: 6px;
-}
-
 .mr-preset-actions {
   display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
 
 .mr-preset-error {
-  color: var(--mr-danger);
+  margin-right: auto;
+  color: var(--mr-danger-ink);
   font-size: 12px;
 }
 
@@ -1429,13 +1474,9 @@ input.mr-setting-invalid {
   gap: 6px;
 }
 
-.mr-preset-empty {
-  color: var(--mr-dim);
-  font-size: 13px;
-}
-
 .mr-preset-chip {
   display: inline-flex;
+  max-width: 100%;
   align-items: stretch;
   overflow: hidden;
   border: 1px solid var(--mr-line-strong);
@@ -1444,24 +1485,47 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-preset-apply {
-  min-height: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0 8px;
+  min-width: 0;
+  height: auto;
+  min-height: max(30px, var(--mr-tap-s));
   padding: 4px 10px;
   border: 0;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--mr-ink);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  align-content: center;
   cursor: pointer;
 }
 
+.mr-preset-numbers {
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .mr-scope button.mr-preset-apply:hover {
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-scope button.mr-preset-remove {
-  min-height: 30px;
+  min-width: var(--mr-tap-s);
+  height: auto;
+  min-height: max(30px, var(--mr-tap-s));
   padding: 4px 8px;
+  border-radius: 0;
   border: 0;
   border-left: 1px solid var(--mr-line);
   background: transparent;
@@ -1471,7 +1535,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-preset-remove:hover {
-  color: var(--mr-danger);
+  color: var(--mr-danger-ink);
 }
 
 .mr-meal-estimator {
@@ -1482,10 +1546,33 @@ input.mr-setting-invalid {
   border-top: 1px solid var(--mr-line);
 }
 
+/* Phones: room for Obsidian's larger close button, and ratings wide enough to hit. */
+.is-mobile .modal.mr-modal .modal-header {
+  min-height: 60px;
+  padding-right: 68px;
+}
+
+@media (max-width: 520px) {
+  .mr-modal .mr-scale {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  .mr-preset-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mr-scope .mr-preset-name {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ---------- Review Almanac View ---------- */
 .mr-review-view {
   padding: 24px clamp(16px, 4vw, 40px) 48px;
   overflow-y: auto;
+  /* The charts are drawn to fit the width, so a scrollbar must not change it. */
+  scrollbar-gutter: stable;
   font-family: var(--mr-sans);
   container: mr-review / inline-size;
 }
@@ -1511,7 +1598,8 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-segment {
-  min-height: 30px;
+  height: auto;
+  min-height: max(30px, var(--mr-tap-s));
   padding: 4px 12px;
   border: 0;
   border-radius: 6px;
@@ -1525,8 +1613,8 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-segment[aria-pressed='true'],
 .mr-scope button.mr-segment.is-active {
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-review-nav {
@@ -1562,7 +1650,7 @@ input.mr-setting-invalid {
 }
 
 .mr-review-empty-icon {
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   --icon-size: 28px;
 }
 
@@ -1595,6 +1683,7 @@ input.mr-setting-invalid {
 
 .mr-kpi-head {
   display: flex;
+  min-height: 22px; /* The sparkline's height, so figures line up across cards. */
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1628,9 +1717,9 @@ input.mr-setting-invalid {
   font-variant-numeric: tabular-nums;
 }
 
-.mr-kpi-meta-line.is-accent { color: var(--mr-accent); }
+.mr-kpi-meta-line.is-accent { color: var(--mr-accent-ink); }
 .mr-kpi-meta-line.is-good { color: var(--mr-moss-ink); }
-.mr-kpi-meta-line.is-reset { color: #ef7a56; }
+.mr-kpi-meta-line.is-reset { color: var(--mr-danger-ink); }
 
 /* Charts & Heatmaps */
 .mr-review-charts {
@@ -1663,7 +1752,8 @@ input.mr-setting-invalid {
   gap: 8px;
 }
 
-.mr-chart-title {
+.mr-scope .mr-chart-title {
+  margin: 0;
   color: var(--mr-ink);
   font-size: 14px;
   font-weight: 600;
@@ -1706,7 +1796,8 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-pill-btn {
-  min-height: 26px;
+  height: auto;
+  min-height: var(--mr-tap-s);
   padding: 3px 9px;
   border: 1px solid var(--mr-line);
   border-radius: 999px;
@@ -1724,16 +1815,24 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-pill-btn[aria-pressed='true'],
 .mr-scope button.mr-pill-btn.is-active {
-  border-color: var(--mr-accent);
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-heatmap-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.mr-heatmap-scroll {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   overflow-x: auto;
+  padding: 2px 2px 6px;
 }
 
 .mr-heatmap-weekdays {
@@ -1803,28 +1902,30 @@ input.mr-setting-invalid {
   gap: 3px;
 }
 
-.mr-heat-cell,
-.mr-heat-swatch {
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch) {
   border: 0;
   padding: 0;
   border-radius: 3px;
   background: var(--mr-hover);
+  box-shadow: none;
   cursor: pointer;
 }
 
-.mr-heatmap-month .mr-heat-cell {
-  min-height: 28px;
+.mr-scope .mr-heatmap-month .mr-heat-cell {
+  height: auto;
+  min-height: var(--mr-tap-s);
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-size: 11px;
 }
 
-.mr-heatmap-year .mr-heat-cell {
+.mr-scope .mr-heatmap-year .mr-heat-cell {
   width: 100%;
+  min-width: 0;
   height: 12px;
 }
 
-.mr-heat-cell.is-spacer {
+.mr-scope .mr-heat-cell.is-spacer {
   background: transparent;
   cursor: default;
   pointer-events: none;
@@ -1835,29 +1936,30 @@ input.mr-setting-invalid {
   outline-offset: -1px;
 }
 
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='-1'] {
-  background: rgba(228, 82, 40, 0.55);
+/* Strengths chosen so the day number stays readable on each, whatever the accent. */
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='-1'] {
+  background: rgba(228, 82, 40, 0.5);
+  color: var(--mr-ink);
 }
 
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='0'] {
-  background: var(--mr-hover);
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='1'] {
+  background: rgba(var(--mr-heat-rgb), 0.24);
+  color: var(--mr-ink);
 }
 
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='1'] {
-  background: color-mix(in srgb, var(--mr-accent) 28%, var(--mr-elevated));
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='2'] {
+  background: rgba(var(--mr-heat-rgb), 0.44);
+  color: var(--mr-ink);
 }
 
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='2'] {
-  background: color-mix(in srgb, var(--mr-accent) 52%, var(--mr-elevated));
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='3'] {
+  background: rgba(var(--mr-heat-rgb), 0.95);
+  color: var(--mr-on-strong);
 }
 
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='3'] {
-  background: color-mix(in srgb, var(--mr-accent) 76%, var(--mr-elevated));
-}
-
-:is(.mr-heat-cell, .mr-heat-swatch)[data-level='4'] {
+.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='4'] {
   background: var(--mr-moss);
-  color: #0a0b08;
+  color: var(--mr-on-strong);
 }
 
 .mr-heatmap-legend {
@@ -1868,7 +1970,7 @@ input.mr-setting-invalid {
   margin-top: 2px;
 }
 
-.mr-heat-swatch {
+.mr-scope .mr-heat-swatch {
   width: 11px;
   height: 11px;
   cursor: default;
@@ -1905,8 +2007,12 @@ input.mr-setting-invalid {
 .mr-scope button.mr-feed-item {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   gap: 4px;
   width: 100%;
+  height: auto; /* Obsidian gives every button one line's height; these hold several. */
+  white-space: normal;
   padding: 12px 14px;
   border: 1px solid var(--mr-line);
   border-radius: 10px;
@@ -1918,7 +2024,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-feed-item:hover {
-  border-color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
@@ -1932,7 +2038,7 @@ input.mr-setting-invalid {
 .mr-feed-date {
   font-family: var(--mr-mono);
   font-size: 12px;
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
 }
 
 .mr-feed-alias {
@@ -1962,8 +2068,8 @@ input.mr-setting-invalid {
 }
 
 .mr-badge.is-rating {
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-feed-line {
@@ -1994,8 +2100,45 @@ input.mr-setting-invalid {
 }
 
 @container mr-review (max-width: 480px) {
-  .mr-kpi-grid {
+  .mr-review-topbar,
+  .mr-review-topbar > * {
+    display: grid;
+  }
+
+  .mr-review-topbar {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mr-segmented,
+  .mr-review-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mr-review-actions {
+    grid-template-columns: 2fr 1fr 1fr;
+  }
+
+  .mr-review-period-label {
+    grid-column: 1 / -1;
+    order: -1;
+    padding-top: 4px;
+  }
+
+  .mr-kpi-grid {
+    gap: 8px;
+  }
+
+  .mr-kpi-card {
+    padding: 12px;
+  }
+
+  /* The full charts are right below; here the figures need the room. */
+  .mr-kpi-card .mr-sparkline {
+    display: none;
+  }
+
+  .mr-chart-card {
+    padding: 12px;
   }
 }
 
@@ -2007,6 +2150,7 @@ input.mr-setting-invalid {
   padding: 14px 12px 24px;
   font-family: var(--mr-sans);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .mr-sb-head {
@@ -2026,8 +2170,8 @@ input.mr-setting-invalid {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: max(26px, var(--mr-tap-s));
+  height: max(26px, var(--mr-tap-s));
   padding: 0;
   border: 1px solid var(--mr-line);
   border-radius: 6px;
@@ -2039,7 +2183,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-sb-icon-btn:hover {
-  border-color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
   color: var(--mr-ink);
 }
 
@@ -2078,7 +2222,7 @@ input.mr-setting-invalid {
 
 .mr-sb-streak[data-tone='reset'] {
   background: rgba(228, 82, 40, 0.16);
-  color: #ef7a56;
+  color: var(--mr-danger-ink);
 }
 
 .mr-sb-cal {
@@ -2117,7 +2261,7 @@ input.mr-setting-invalid {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  height: 34px;
+  height: max(34px, var(--mr-tap-s));
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -2136,9 +2280,9 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-sb-day.is-today {
-  outline: 1.5px solid var(--mr-accent);
+  outline: 1.5px solid var(--mr-accent-ink);
   outline-offset: -1px;
-  color: var(--mr-accent);
+  color: var(--mr-accent-ink);
   font-weight: 700;
 }
 
@@ -2161,7 +2305,7 @@ input.mr-setting-invalid {
 
 .mr-sb-dot.is-clean { background: var(--mr-moss-ink); }
 .mr-sb-dot.is-reset { background: var(--mr-danger); }
-.mr-sb-dot.is-rated[data-tier='high'] { background: var(--mr-accent); }
+.mr-sb-dot.is-rated[data-tier='high'] { background: var(--mr-accent-ink); }
 .mr-sb-dot.is-rated[data-tier='mid'] { background: var(--mr-muted); }
 .mr-sb-dot.is-rated[data-tier='low'] { background: var(--mr-dim); }
 
@@ -2184,7 +2328,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-sb-today:hover {
-  border-color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
@@ -2247,7 +2391,8 @@ input.mr-setting-invalid {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 34px;
+  height: auto;
+  min-height: max(34px, var(--mr-tap-s));
   padding: 4px 6px;
   border: 1px solid var(--mr-line-strong);
   border-radius: 7px;
@@ -2262,9 +2407,9 @@ input.mr-setting-invalid {
 }
 
 .mr-scope button.mr-sb-action.is-primary {
-  border-color: var(--mr-accent);
-  background: var(--mr-accent-glow);
-  color: var(--mr-accent);
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
 }
 
 .mr-scope button.mr-sb-action:hover {

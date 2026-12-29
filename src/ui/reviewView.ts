@@ -1,6 +1,6 @@
-import { ItemView, Keymap, setIcon, type WorkspaceLeaf } from 'obsidian';
-import { dayNumber, formatDate, localDay } from '../core/dates';
-import { formatNumber, type HabitStreak } from '../core/metrics';
+import { Keymap, setIcon, type ViewStateResult } from 'obsidian';
+import { findDate, formatDate, localDay } from '../core/dates';
+import { formatNumber } from '../core/metrics';
 import {
   computeRollup,
   periodRange,
@@ -9,22 +9,10 @@ import {
   type PeriodSummary,
 } from '../core/rollups';
 import type { HeatmapMetric, IsoDate, MeridiemSettings, ReviewPeriod } from '../types';
+import { AlmanacView, type Page } from './almanacView';
 import { createHeatmapGrid, createSparkline, createStepsChart, createWeightChart } from './charts';
 
 export const REVIEW_VIEW_TYPE = 'meridiem-review';
-
-export interface AlmanacHost {
-  getSettings(): MeridiemSettings;
-  openDay(date: IsoDate, newTab?: boolean): Promise<void>;
-  readRecord(date: IsoDate): Promise<DayRecord | null>;
-  loadRange(dates: readonly IsoDate[]): Promise<Map<IsoDate, DayRecord>>;
-  getStreak(date: IsoDate): HabitStreak;
-  openCapture(): void;
-  openReview(period?: ReviewPeriod, anchor?: IsoDate): Promise<void>;
-  saveSnapshot(summary: PeriodSummary): Promise<void>;
-  exportData(format: 'csv' | 'json', records: readonly DayRecord[]): Promise<void>;
-  getAccentFor(date: IsoDate): Promise<{ accent: string; glow: string }>;
-}
 
 const PERIOD_TABS: readonly { value: ReviewPeriod; label: string }[] = [
   { value: 'week', label: 'Week' },
@@ -52,46 +40,22 @@ function formatRounded(value: number, decimals = 1): string {
   return formatNumber(Math.round(value * factor) / factor);
 }
 
-function hasAnyEntry(record: DayRecord): boolean {
-  const { data } = record;
-  return (
-    record.win !== '' ||
-    record.tomorrow !== '' ||
-    record.big3Total > 0 ||
-    record.big3Done > 0 ||
-    data.alias !== '' ||
-    data.weight !== null ||
-    data.steps !== null ||
-    data.habit !== null ||
-    data.caloriesIn !== null ||
-    data.caloriesTarget !== null ||
-    data.proteinG !== null ||
-    data.waterL !== null ||
-    data.sleepHours !== null ||
-    data.deepWorkHours !== null ||
-    data.workoutDone !== null ||
-    data.dayRating !== null
-  );
+/** What a review tab remembers across restarts, and what a command asks it to show. */
+export interface ReviewState extends Record<string, unknown> {
+  period?: ReviewPeriod;
+  metric?: HeatmapMetric;
+  anchor?: IsoDate | null;
 }
 
 /**
  * Almanac review view across Week, Month, and Year periods with KPI cards,
  * inline SVG trajectory/bar charts, interactive heatmap, and chronological journal feed.
  */
-export class MeridiemReviewView extends ItemView {
+export class MeridiemReviewView extends AlmanacView {
   private period: ReviewPeriod = 'month';
-  private anchor: IsoDate = localDay(new Date());
+  /** A day in the period on screen, or `null` to follow today. */
+  private anchor: IsoDate | null = null;
   private metric: HeatmapMetric = 'rating';
-  private dates: IsoDate[] = [];
-  private records: Map<IsoDate, DayRecord> = new Map();
-  private refreshSeq = 0;
-
-  constructor(
-    leaf: WorkspaceLeaf,
-    private readonly host: AlmanacHost,
-  ) {
-    super(leaf);
-  }
 
   override getViewType(): string {
     return REVIEW_VIEW_TYPE;
@@ -106,60 +70,58 @@ export class MeridiemReviewView extends ItemView {
   }
 
   override async onOpen(): Promise<void> {
-    this.contentEl.addClass('mr-scope', 'mr-review-view');
-    await this.refresh();
+    this.contentEl.addClass('mr-review-view');
+    await super.onOpen();
   }
 
-  override onClose(): Promise<void> {
-    this.refreshSeq += 1;
-    this.contentEl.empty();
-    return Promise.resolve();
+  override getState(): Record<string, unknown> {
+    const { period, metric, anchor } = this;
+    return { ...super.getState(), period, metric, anchor };
   }
 
-  setPeriod(period: ReviewPeriod, anchor?: IsoDate): void {
-    this.period = period;
-    if (anchor) this.anchor = anchor;
-    void this.refresh();
+  override async setState(state: unknown, result: ViewStateResult): Promise<void> {
+    const { period, metric, anchor } = (state ?? {}) as ReviewState;
+    if (PERIOD_TABS.some((tab) => tab.value === period)) this.period = period!;
+    if (METRIC_TABS.some((tab) => tab.value === metric)) this.metric = metric!;
+    if (anchor !== undefined) this.anchor = this.pin(findDate(anchor));
+    await super.setState(state, result);
+    await this.refresh(true);
   }
 
-  async refresh(): Promise<void> {
-    const seq = (this.refreshSeq += 1);
+  protected override async page(): Promise<Page> {
     const settings = this.host.getSettings();
-    const range = periodRange(this.anchor, this.period);
-    const [records, palette] = await Promise.all([
-      this.host.loadRange(range.dates),
-      this.host.getAccentFor(this.anchor),
-    ]);
-    if (seq !== this.refreshSeq) return;
-
-    this.dates = range.dates;
-    this.records = records;
-    const summary = computeRollup(
-      this.anchor,
-      this.period,
-      (date) => records.get(date) ?? null,
-      { weightGoal: settings.weightGoal, stepGoal: settings.stepGoal },
-    );
-
-    this.contentEl.setCssProps({
-      '--mr-accent': palette.accent,
-      '--mr-accent-glow': palette.glow,
-    });
-    this.render(summary, settings);
+    const today = localDay(new Date());
+    const day = this.anchor ?? today;
+    const { dates } = periodRange(day, this.period);
+    const records = await this.host.loadRange(dates);
+    const summary = computeRollup(day, this.period, (date) => records.get(date) ?? null, settings);
+    return {
+      day,
+      content: [today, this.period, day, settings, summary],
+      draw: () => {
+        this.renderTopBar(summary);
+        if (summary.loggedDays === 0) {
+          this.renderEmptyState(summary);
+          return;
+        }
+        this.renderKpiGrid(summary, settings);
+        this.renderCharts(summary, settings, dates, records);
+        this.renderFeed(summary);
+      },
+    };
   }
 
-  private render(summary: PeriodSummary, settings: MeridiemSettings): void {
-    this.contentEl.empty();
-    this.renderTopBar(summary);
+  /** The current period follows today, so a tab left open turns the page by itself. */
+  private pin(date: IsoDate | null): IsoDate | null {
+    const start = (day: IsoDate): IsoDate => periodRange(day, this.period).start;
+    return date && start(date) !== start(localDay(new Date())) ? date : null;
+  }
 
-    if (summary.loggedDays === 0) {
-      this.renderEmptyState(summary);
-      return;
-    }
-
-    this.renderKpiGrid(summary, settings);
-    this.renderCharts(summary, settings);
-    this.renderFeed(summary);
+  private show(period: ReviewPeriod, date: IsoDate | null): void {
+    this.period = period;
+    this.anchor = this.pin(date);
+    this.app.workspace.requestSaveLayout();
+    void this.refresh();
   }
 
   private renderTopBar(summary: PeriodSummary): void {
@@ -176,9 +138,7 @@ export class MeridiemReviewView extends ItemView {
         },
       });
       btn.addEventListener('click', () => {
-        if (this.period === tab.value) return;
-        this.period = tab.value;
-        void this.refresh();
+        if (this.period !== tab.value) this.show(tab.value, this.anchor);
       });
     }
 
@@ -187,8 +147,7 @@ export class MeridiemReviewView extends ItemView {
     setIcon(prevBtn.createSpan({ cls: 'mr-icon' }), 'arrow-left');
     prevBtn.createSpan({ text: 'Prev' });
     prevBtn.addEventListener('click', () => {
-      this.anchor = shiftPeriod(this.anchor, this.period, -1);
-      void this.refresh();
+      this.show(this.period, shiftPeriod(summary.start, this.period, -1));
     });
 
     nav.createSpan({ cls: 'mr-review-period-label', text: summary.label });
@@ -199,16 +158,14 @@ export class MeridiemReviewView extends ItemView {
       attr: { type: 'button' },
     });
     todayBtn.addEventListener('click', () => {
-      this.anchor = localDay(new Date());
-      void this.refresh();
+      this.show(this.period, null);
     });
 
     const nextBtn = nav.createEl('button', { cls: 'mr-btn mr-btn-ghost', attr: { type: 'button' } });
     nextBtn.createSpan({ text: 'Next' });
     setIcon(nextBtn.createSpan({ cls: 'mr-icon' }), 'arrow-right');
     nextBtn.addEventListener('click', () => {
-      this.anchor = shiftPeriod(this.anchor, this.period, 1);
-      void this.refresh();
+      this.show(this.period, shiftPeriod(summary.start, this.period, 1));
     });
 
     const actions = bar.createDiv({ cls: 'mr-review-actions' });
@@ -219,7 +176,8 @@ export class MeridiemReviewView extends ItemView {
     setIcon(snapshotBtn.createSpan({ cls: 'mr-icon' }), 'bookmark-plus');
     snapshotBtn.createSpan({ text: 'Save snapshot' });
     snapshotBtn.addEventListener('click', () => {
-      void this.host.saveSnapshot(summary);
+      snapshotBtn.disabled = true; // A second click would race the first for the same file.
+      void this.host.saveSnapshot(summary).finally(() => (snapshotBtn.disabled = false));
     });
 
     const csvBtn = actions.createEl('button', {
@@ -229,7 +187,7 @@ export class MeridiemReviewView extends ItemView {
     });
     csvBtn.disabled = summary.days.length === 0;
     csvBtn.addEventListener('click', () => {
-      void this.host.exportData('csv', summary.days);
+      void this.host.exportData('csv', summary);
     });
 
     const jsonBtn = actions.createEl('button', {
@@ -239,7 +197,7 @@ export class MeridiemReviewView extends ItemView {
     });
     jsonBtn.disabled = summary.days.length === 0;
     jsonBtn.addEventListener('click', () => {
-      void this.host.exportData('json', summary.days);
+      void this.host.exportData('json', summary);
     });
   }
 
@@ -264,7 +222,7 @@ export class MeridiemReviewView extends ItemView {
 
   private renderKpiGrid(summary: PeriodSummary, settings: MeridiemSettings): void {
     const grid = this.contentEl.createDiv({ cls: 'mr-kpi-grid' });
-    const sorted = [...summary.days].sort((a, b) => dayNumber(a.date) - dayNumber(b.date));
+    const { days } = summary; // Oldest first.
 
     // 1. Weight
     const weightCard = this.kpiCard(grid, 'Weight');
@@ -279,18 +237,20 @@ export class MeridiemReviewView extends ItemView {
     }
     if (summary.weightTrend !== null) {
       const slopeLine = weightCard.meta.createDiv({ cls: 'mr-kpi-meta-line' });
-      slopeLine.setText(`${formatSigned(summary.weightTrend.slopePerWeek)} kg/wk`);
-      if (summary.weightTrend.projectedGoalDate !== null) {
+      slopeLine.setText(`${formatSigned(summary.weightTrend.slopePerWeek)} a week`);
+      const goalDate = summary.weightTrend.projectedGoalDate;
+      // Looking back, a projection that has already passed says nothing useful.
+      if (goalDate !== null && goalDate >= localDay(new Date())) {
         weightCard.meta.createDiv({
           cls: 'mr-kpi-meta-line is-accent',
-          text: `Goal ~${formatDate(summary.weightTrend.projectedGoalDate, 'MMM D, YYYY')}`,
+          text: `Goal ~${formatDate(goalDate, 'MMM D, YYYY')}`,
         });
       }
     }
     createSparkline(
       weightCard.head,
-      sorted.map((d) => d.data.weight),
-      'var(--mr-accent)',
+      days.map((d) => d.data.weight),
+      'var(--mr-accent-ink)',
     );
 
     // 2. Steps
@@ -308,7 +268,7 @@ export class MeridiemReviewView extends ItemView {
     }
     createSparkline(
       stepsCard.head,
-      sorted.map((d) => d.data.steps),
+      days.map((d) => d.data.steps),
       'var(--mr-moss)',
     );
 
@@ -362,9 +322,9 @@ export class MeridiemReviewView extends ItemView {
     // 5. Focus & body
     const focusCard = this.kpiCard(grid, 'Focus & body');
     focusCard.value.setText(
-      summary.totalDeepWork > 0 ? `${formatRounded(summary.totalDeepWork, 1)} h` : '—',
+      summary.avgDeepWork !== null ? `${formatRounded(summary.totalDeepWork, 1)} h` : '—',
     );
-    focusCard.value.toggleClass('is-blank', summary.totalDeepWork === 0);
+    focusCard.value.toggleClass('is-blank', summary.avgDeepWork === null);
     focusCard.sub.createSpan({
       text: `${summary.workoutDays} workout day${summary.workoutDays === 1 ? '' : 's'}`,
     });
@@ -391,8 +351,8 @@ export class MeridiemReviewView extends ItemView {
     }
     createSparkline(
       ratingCard.head,
-      sorted.map((d) => d.data.dayRating),
-      'var(--mr-accent)',
+      days.map((d) => d.data.dayRating),
+      'var(--mr-accent-ink)',
     );
   }
 
@@ -415,19 +375,26 @@ export class MeridiemReviewView extends ItemView {
     return { el, head, value, sub, meta };
   }
 
-  private renderCharts(summary: PeriodSummary, settings: MeridiemSettings): void {
+  private renderCharts(
+    summary: PeriodSummary,
+    settings: MeridiemSettings,
+    dates: readonly IsoDate[],
+    records: ReadonlyMap<IsoDate, DayRecord>,
+  ): void {
     const section = this.contentEl.createDiv({ cls: 'mr-review-charts' });
     const openDay = (date: IsoDate): void => {
       void this.host.openDay(date);
     };
 
     const weightPanel = section.createDiv({ cls: 'mr-chart-card' });
+    // The year has no steps chart beside it.
+    weightPanel.toggleClass('mr-chart-card-wide', this.period === 'year');
     const weightHead = weightPanel.createDiv({ cls: 'mr-chart-head' });
     weightHead.createEl('h3', { cls: 'mr-chart-title', text: 'Weight trajectory' });
     if (summary.weightTrend !== null) {
       weightHead.createSpan({
         cls: 'mr-muted mr-mono',
-        text: `${formatSigned(summary.weightTrend.slopePerWeek)} kg/wk`,
+        text: `${formatSigned(summary.weightTrend.slopePerWeek)} a week`,
       });
     }
     createWeightChart(weightPanel, summary.days, settings.weightGoal, summary.weightTrend);
@@ -442,7 +409,7 @@ export class MeridiemReviewView extends ItemView {
           text: `Goal ${formatNumber(settings.stepGoal)}`,
         });
       }
-      createStepsChart(stepsPanel, summary.days, settings.stepGoal, this.dates, openDay);
+      createStepsChart(stepsPanel, summary.days, settings.stepGoal, dates, openDay);
     }
 
     const heatPanel = section.createDiv({ cls: 'mr-chart-card mr-chart-card-wide' });
@@ -456,8 +423,8 @@ export class MeridiemReviewView extends ItemView {
       heatBody.empty();
       createHeatmapGrid(
         heatBody,
-        this.dates,
-        this.records,
+        dates,
+        records,
         this.metric,
         { stepGoal: settings.stepGoal },
         this.period === 'year' ? 'year' : 'month',
@@ -477,6 +444,7 @@ export class MeridiemReviewView extends ItemView {
       btn.addEventListener('click', () => {
         if (this.metric === option.value) return;
         this.metric = option.value;
+        this.app.workspace.requestSaveLayout();
         for (const sibling of Array.from(switcher.querySelectorAll('button'))) {
           const active = sibling === btn;
           sibling.toggleClass('is-active', active);
@@ -490,10 +458,7 @@ export class MeridiemReviewView extends ItemView {
   }
 
   private renderFeed(summary: PeriodSummary): void {
-    const entries = [...summary.days]
-      .filter(hasAnyEntry)
-      .sort((a, b) => dayNumber(a.date) - dayNumber(b.date));
-
+    const entries = summary.days;
     const section = this.contentEl.createEl('section', { cls: 'mr-feed' });
     const head = section.createDiv({ cls: 'mr-feed-head' });
     head.createEl('h3', { cls: 'mr-chart-title', text: 'Highlights & journal feed' });
@@ -501,11 +466,6 @@ export class MeridiemReviewView extends ItemView {
       cls: 'mr-muted mr-mono',
       text: `${entries.length} day${entries.length === 1 ? '' : 's'}`,
     });
-
-    if (entries.length === 0) {
-      section.createDiv({ cls: 'mr-muted', text: 'No logged entries in this period.' });
-      return;
-    }
 
     const list = section.createDiv({ cls: 'mr-feed-list' });
     for (const record of entries) {

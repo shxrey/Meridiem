@@ -69,11 +69,13 @@ export interface MeridiemSettings {
   reviewFolder: string;
   defaultFocusMinutes: number;
   mealPresets: MealPreset[];
-  /** Optional BYO free-tier API key for natural-language meal estimation. Blank = disabled. */
-  geminiApiKey: string;
 }
 
 export interface AccentPalette {
   accent: string;
   glow: string;
+  /** The accent as `r, g, b`, for tints of any strength. */
+  rgb: string;
+  /** The same hue, dark enough to read on light paper, as `r, g, b`. */
+  paperRgb: string;
 }

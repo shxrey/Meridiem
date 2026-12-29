@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { addMealToDaily, extractMealJson, parseQuickMeal } from '../src/core/nutrition';
+import {
+  addMealToDaily,
+  extractMealJson,
+  parseQuickMeal,
+  readGeminiMeal,
+  readPresets,
+} from '../src/core/nutrition';
 
 describe('parseQuickMeal', () => {
   it('parses valid meal formats', () => {
@@ -8,6 +14,14 @@ describe('parseQuickMeal', () => {
     expect(parseQuickMeal('450kcal 32p')).toEqual({ calories: 450, proteinG: 32 });
     expect(parseQuickMeal('450')).toEqual({ calories: 450, proteinG: 0 });
     expect(parseQuickMeal(' 450.4 cal; 32.6 protein ')).toEqual({ calories: 450, proteinG: 33 });
+  });
+
+  it('tells a thousands separator from a comma between two numbers', () => {
+    expect(parseQuickMeal('1,200')).toEqual({ calories: 1200, proteinG: 0 });
+    expect(parseQuickMeal('1,200 45')).toEqual({ calories: 1200, proteinG: 45 });
+    expect(parseQuickMeal('12,500, 300')).toEqual({ calories: 12_500, proteinG: 300 });
+    expect(parseQuickMeal('450,32')).toEqual({ calories: 450, proteinG: 32 });
+    expect(parseQuickMeal('800,120')).toEqual({ calories: 800, proteinG: 120 });
   });
 
   it('returns null for blank, malformed, negative, or out-of-bounds inputs', () => {
@@ -19,6 +33,7 @@ describe('parseQuickMeal', () => {
     expect(parseQuickMeal('NaN 10')).toBeNull();
     expect(parseQuickMeal('20001 10')).toBeNull();
     expect(parseQuickMeal('450 1001')).toBeNull();
+    expect(parseQuickMeal('0')).toBeNull();
   });
 });
 
@@ -32,6 +47,60 @@ describe('addMealToDaily', () => {
       caloriesIn: 1650,
       proteinG: 122,
     });
+  });
+});
+
+describe('honest blanks', () => {
+  it('leaves a total that was never logged blank when a meal adds nothing to it', () => {
+    const blank = { caloriesIn: null, proteinG: null };
+    expect(addMealToDaily(blank, { calories: 380, proteinG: 0 })).toEqual({
+      caloriesIn: 380,
+      proteinG: null,
+    });
+    expect(addMealToDaily(blank, { calories: 0, proteinG: 30 })).toEqual({
+      caloriesIn: null,
+      proteinG: 30,
+    });
+  });
+});
+
+describe('readPresets', () => {
+  it('keeps usable presets and drops damaged ones', () => {
+    expect(readPresets(undefined)).toEqual([]);
+    expect(
+      readPresets([
+        { name: ' Whey ', calories: 120, proteinG: 24 },
+        { name: 'Text', calories: '300', proteinG: 10.4 },
+        { name: '', calories: 1, proteinG: 1 },
+        { name: 'No numbers' },
+        { calories: 1, proteinG: 1 },
+        null,
+      ]),
+    ).toEqual([
+      { name: 'Whey', calories: 120, proteinG: 24 },
+      { name: 'Text', calories: 300, proteinG: 10 },
+    ]);
+  });
+});
+
+describe('readGeminiMeal', () => {
+  const reply = (...parts: unknown[]): string =>
+    JSON.stringify({ candidates: [{ content: { parts } }] });
+
+  it('joins the text parts of the first candidate', () => {
+    expect(readGeminiMeal(reply({ text: '{"calories": 520,' }, {}, { text: '"proteinG": 31}' }))).toEqual({
+      calories: 520,
+      proteinG: 31,
+    });
+  });
+
+  it('returns null for error pages, blocked replies and prose', () => {
+    expect(readGeminiMeal('<html>502</html>')).toBeNull();
+    expect(readGeminiMeal('{}')).toBeNull();
+    expect(readGeminiMeal('{"candidates":[]}')).toBeNull();
+    expect(readGeminiMeal('{"candidates":[{"finishReason":"SAFETY"}]}')).toBeNull();
+    expect(readGeminiMeal('{"candidates":[{"content":{}}]}')).toBeNull();
+    expect(readGeminiMeal(reply({ text: 'About 500.' }))).toBeNull();
   });
 });
 

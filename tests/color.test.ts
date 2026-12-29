@@ -3,6 +3,7 @@ import {
   CARD_SURFACE,
   FALLBACK_ACCENT,
   MIN_CONTRAST,
+  PAPER_SURFACE,
   accentPalette,
   contrastRatio,
   dominantColor,
@@ -44,9 +45,27 @@ describe('contrastRatio', () => {
   });
 });
 
+describe('light paper', () => {
+  it('keeps the fixed text colours readable on every surface', () => {
+    for (const surface of ['#ECEBE5', '#F5F4F0', '#FFFFFF', '#E3E1D9']) {
+      for (const text of ['#141512', '#52564D', '#5D6257', '#125638', '#9C3210']) {
+        expect(contrastRatio(parseHex(text)!, parseHex(surface)!)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
+
 describe('ensureReadable', () => {
   it('leaves readable colours alone', () => {
     expect(ensureReadable([211, 173, 88], card)).toEqual([211, 173, 88]);
+  });
+
+  it('darkens colours for paper, and gives up at black when nothing can be readable', () => {
+    const paper = parseHex(PAPER_SURFACE)!;
+    const ink = ensureReadable([211, 173, 88], paper);
+    expect(contrastRatio(ink, paper)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    expect(ink[0]).toBeGreaterThan(ink[2]); // Still gold.
+    expect(ensureReadable([211, 173, 88], paper, 30)).toEqual([0, 0, 0]);
   });
 
   it('lifts dark colours just far enough', () => {
@@ -97,8 +116,13 @@ describe('accentPalette', () => {
         const color: Rgb = [0, 2.0944, 4.1888].map((offset) =>
           Math.round(depth + (depth - 5) * Math.cos(turn - offset)),
         ) as unknown as Rgb;
-        const { accent, glow } = accentPalette(pixels([color, 50]), FALLBACK_ACCENT);
+        const { accent, glow, rgb, paperRgb } = accentPalette(pixels([color, 50]), FALLBACK_ACCENT);
         expect(contrastOf(accent)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+        expect(toHex(rgb.split(', ').map(Number) as unknown as Rgb)).toBe(accent);
+        const ink = paperRgb.split(', ').map(Number) as unknown as Rgb;
+        for (const paper of [PAPER_SURFACE, '#ECEBE5', '#F5F4F0', '#E3E1D9', '#FFFFFF']) {
+          expect(contrastRatio(ink, parseHex(paper)!)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+        }
         expect(glow).toMatch(/^rgba\(\d+, \d+, \d+, 0\.15\)$/);
       }
     }
