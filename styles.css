@@ -2128,6 +2128,16 @@ input.mr-setting-invalid {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  max-width: 100%;
+}
+
+/* A habit's name can be long; as a block its end can turn into dots. */
+.mr-scope .mr-metric-switcher button.mr-pill-btn {
+  display: block;
+  min-width: var(--mr-tap-s);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mr-scope button.mr-pill-btn {
@@ -2765,6 +2775,7 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-habit-pill {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 7px;
   height: auto;
@@ -2795,7 +2806,13 @@ input.mr-setting-invalid {
   flex-shrink: 0;
 }
 
+.mr-habit-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .mr-habit-streak {
+  flex-shrink: 0;
   color: var(--mr-dim);
   font-family: var(--mr-mono);
   font-size: 11px;
@@ -2859,6 +2876,7 @@ input.mr-setting-invalid {
 
 .mr-setting-row-main {
   display: flex;
+  flex: 1;
   min-width: 0;
   flex-direction: column;
   gap: 2px;
@@ -2871,16 +2889,16 @@ input.mr-setting-invalid {
   overflow-wrap: anywhere;
 }
 
-.mr-setting-row-id {
+.mr-setting-row-detail {
   font-family: var(--font-monospace);
   font-size: 11px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
-.mr-setting-remove {
+.mr-setting-row button {
   flex-shrink: 0;
-  cursor: pointer;
 }
 
 @container mr-pane (max-width: 600px) {
@@ -2891,6 +2909,5 @@ input.mr-setting-invalid {
 
   .mr-mood-choices button.mr-choice {
     flex: 1 1 calc(33% - 4px);
-    min-height: 44px;
   }
 }

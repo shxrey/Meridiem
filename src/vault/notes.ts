@@ -5,7 +5,7 @@ import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
 import type { MealEntry } from '../core/nutrition';
-import { recurringTasksForDate } from '../core/recurring';
+import { recurringTasksForDate, seedTasks } from '../core/recurring';
 import {
   extractSectionDetails,
   insertScratchpadLine,
@@ -119,22 +119,26 @@ export class DailyNotes {
     const to = this.find(date);
     if (!from || !to) return [];
     const [before, now] = await Promise.all([this.details(from), this.details(to)]);
-    return tasksToPull(before.unchecked, now.tasks);
+    return tasksToPull(before.unchecked.map(({ text }) => text), now.tasks);
   }
 
-  /** Adds any matching recurring tasks missing from the note. */
+  /** Adds the day's recurring tasks its note doesn't have, and says how many that was. */
   async seedRecurring(date: IsoDate): Promise<number> {
     const items = recurringTasksForDate(this.settings().recurringTasks, date);
     if (items.length === 0) return 0;
-    const file = await this.ensure(date);
-    const now = await this.details(file);
-    const missing = tasksToPull(
-      items.map((text) => ({ section: 'todo', text, raw: '' })),
-      now.tasks,
-    );
-    if (missing.length === 0) return 0;
-    await this.app.vault.process(file, (text) => insertTodoLines(text, missing));
-    return missing.length;
+    const file = this.find(date);
+    if (!file) {
+      await this.ensure(date); // A new note starts with them.
+      return items.length;
+    }
+    let added = 0;
+    // Compared with the file at the moment of writing: the cached copy can be behind.
+    await this.app.vault.process(file, (text) => {
+      const seeded = seedTasks(text, items);
+      added = seeded.added;
+      return seeded.text;
+    });
+    return added;
   }
 
   async ensure(date: IsoDate): Promise<TFile> {
@@ -231,10 +235,9 @@ export class DailyNotes {
 
   private async write(path: string, date: IsoDate): Promise<TFile> {
     await this.ensureFolders(path);
-    const base = noteContent(date, this.settings().defaultCalorieTarget);
-    const recurring = recurringTasksForDate(this.settings().recurringTasks, date);
-    const content = recurring.length > 0 ? insertTodoLines(base, recurring) : base;
-    return this.app.vault.create(path, content);
+    const { defaultCalorieTarget, recurringTasks } = this.settings();
+    const text = noteContent(date, defaultCalorieTarget);
+    return this.app.vault.create(path, insertTodoLines(text, recurringTasksForDate(recurringTasks, date)));
   }
 
   private async record(file: TFile, date: IsoDate): Promise<DayRecord> {

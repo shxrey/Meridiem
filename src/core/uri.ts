@@ -1,17 +1,28 @@
-import { fitField, parseInput } from './daily';
+import { fitField, parseInput, readDaily } from './daily';
 import { PRIMARY_HABIT_ID, readMood, sanitizeHabitId } from './habits';
+import { oneLine } from './markdown';
 import type { MoodValue, NumberField } from '../types';
+
+/** What every Meridiem link starts with. */
+export const LINK = 'obsidian://meridiem?do=';
 
 export type MeridiemUriAction =
   | { kind: 'open-today' }
   | { kind: 'add-todo'; text: string }
   | { kind: 'add-note'; text: string }
-  | { kind: 'log-metric'; field: NumberField; value: number; mode: 'set' | 'add' }
+  | LogMetric
   | { kind: 'set-habit'; id: string; state: boolean | null }
   | { kind: 'set-mood'; value: MoodValue | null }
   | { kind: 'start-focus'; minutes: number | null };
 
-const METRIC_FIELDS = new Set<NumberField>([
+interface LogMetric {
+  kind: 'log-metric';
+  field: NumberField;
+  value: number;
+  mode: 'set' | 'add';
+}
+
+const METRIC_FIELDS: readonly NumberField[] = [
   'weight',
   'steps',
   'waterL',
@@ -22,54 +33,67 @@ const METRIC_FIELDS = new Set<NumberField>([
   'proteinG',
   'carbsG',
   'fatG',
-]);
+];
 
+/** Everything a link can carry besides the name of what to do. */
+const DETAILS = ['text', 'field', 'value', 'mode', 'id', 'state', 'minutes'];
+
+/**
+ * Reads the parameters of an `obsidian://meridiem` link. The verb is called `do` because Obsidian
+ * fills in `action` itself, with the `meridiem` from the link, over anything written there.
+ */
 export function parseMeridiemUri(
   params: Record<string, string | undefined>,
 ): MeridiemUriAction | { error: string } {
-  const action = (params.action ?? 'open-today').trim().toLowerCase();
+  const read = (key: string): string => (params[key] ?? '').trim();
+  const action = read('do').toLowerCase();
 
-  if (action === 'open-today') return { kind: 'open-today' };
+  if (action === '' && DETAILS.some((key) => params[key] !== undefined)) {
+    return { error: 'This Meridiem link needs to say what to do, such as do=add-todo.' };
+  }
+  if (action === '' || action === 'open-today') return { kind: 'open-today' };
 
   if (action === 'add-todo' || action === 'add-note') {
-    const text = (params.text ?? '').trim();
+    const text = oneLine(read('text'));
     if (!text) return { error: 'Missing text for Meridiem link.' };
     return { kind: action, text };
   }
 
   if (action === 'log-metric') {
-    const field = (params.field ?? '').trim() as NumberField;
-    if (!METRIC_FIELDS.has(field)) return { error: `Unknown metric "${field || '(none)'}".` };
-    const rawValue = (params.value ?? '').trim();
-    const parsed = parseInput(rawValue, field);
+    const name = read('field');
+    const field = METRIC_FIELDS.find((known) => known.toLowerCase() === name.toLowerCase());
+    if (!field) return { error: `Unknown metric "${name || '(none)'}".` };
+    const mode = read('mode').toLowerCase() || 'set';
+    // Guessing "set" for a misspelled "add" would replace the day's total.
+    if (mode !== 'set' && mode !== 'add') return { error: `Unknown mode "${mode}". Use set or add.` };
+    const parsed = parseInput(read('value'), field);
     if (!parsed.valid || parsed.value === null) return { error: `Invalid value for ${field}.` };
-    const fitted = fitField(parsed.value, field);
-    if (fitted === null) return { error: `Value for ${field} must be above 0.` };
-    const mode = params.mode?.trim().toLowerCase() === 'add' ? 'add' : 'set';
-    return { kind: 'log-metric', field, value: fitted, mode };
+    const value = fitField(parsed.value, field) ?? 0;
+    if (mode === 'add' && value === 0) return { error: `Value for ${field} must be above 0.` };
+    return { kind: 'log-metric', field, value, mode };
   }
 
   if (action === 'set-habit') {
-    const rawId = (params.id ?? PRIMARY_HABIT_ID).trim();
+    const rawId = read('id') || PRIMARY_HABIT_ID;
     const id = rawId.toLowerCase() === PRIMARY_HABIT_ID ? PRIMARY_HABIT_ID : sanitizeHabitId(rawId);
     if (!id) return { error: 'Invalid habit id.' };
-    const stateRaw = (params.state ?? 'clean').trim().toLowerCase();
-    if (stateRaw === 'clean' || stateRaw === 'true') return { kind: 'set-habit', id, state: true };
-    if (stateRaw === 'reset' || stateRaw === 'false') return { kind: 'set-habit', id, state: false };
-    if (stateRaw === 'clear' || stateRaw === 'none') return { kind: 'set-habit', id, state: null };
-    return { error: `Unknown habit state "${stateRaw}".` };
+    const state = read('state').toLowerCase() || 'clean';
+    if (state === 'clean' || state === 'true') return { kind: 'set-habit', id, state: true };
+    if (state === 'reset' || state === 'false') return { kind: 'set-habit', id, state: false };
+    if (state === 'clear' || state === 'none') return { kind: 'set-habit', id, state: null };
+    return { error: `Unknown habit state "${state}".` };
   }
 
   if (action === 'set-mood') {
-    const raw = (params.value ?? '').trim().toLowerCase();
-    if (raw === '' || raw === 'clear' || raw === 'none') return { kind: 'set-mood', value: null };
+    const raw = read('value').toLowerCase();
+    if (raw === 'clear' || raw === 'none') return { kind: 'set-mood', value: null };
     const mood = readMood(raw);
-    if (!mood) return { error: `Unknown mood "${raw}".` };
+    if (!mood) return { error: `Unknown mood "${raw || '(none)'}".` };
     return { kind: 'set-mood', value: mood };
   }
 
   if (action === 'start-focus') {
-    const raw = (params.minutes ?? '').trim();
+    const raw = read('minutes');
     if (raw === '') return { kind: 'start-focus', minutes: null };
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed < 1 || parsed > 240) {
@@ -79,4 +103,14 @@ export function parseMeridiemUri(
   }
 
   return { error: `Unknown Meridiem action "${action}".` };
+}
+
+/** The property to write for a logged number, or nothing when adding it would pass the limit. */
+export function metricPatch(
+  raw: Record<string, unknown>,
+  { field, value, mode }: Pick<LogMetric, 'field' | 'value' | 'mode'>,
+): Record<string, unknown> {
+  if (mode === 'set') return { [field]: value };
+  const total = fitField((readDaily(raw)[field] ?? 0) + value, field);
+  return total === null ? {} : { [field]: total };
 }

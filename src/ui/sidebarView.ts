@@ -31,12 +31,10 @@ function dayTooltip(date: IsoDate, record: DayRecord | null, settings: MeridiemS
   if (record.data.habit !== null) {
     parts.push(`${settings.habitLabel}: ${record.data.habit ? 'Clean' : 'Reset'}`);
   }
-  if (settings.extraHabits.length > 0) {
-    const logged = settings.extraHabits.filter((h) => habitValue(record.data, h.id) !== null);
-    if (logged.length > 0) {
-      const clean = logged.filter((h) => habitValue(record.data, h.id) === true).length;
-      parts.push(`${clean}/${settings.extraHabits.length} habits`);
-    }
+  const extra = settings.extraHabits.map(({ id }) => habitValue(record.data, id));
+  if (extra.some((value) => value !== null)) {
+    const clean = extra.filter((value) => value === true).length;
+    parts.push(`${clean}/${extra.length} ${extra.length === 1 ? 'habit' : 'habits'}`);
   }
   if (record.data.dayRating !== null) parts.push(`${record.data.dayRating}/10`);
   if (record.data.steps !== null) parts.push(`${formatNumber(record.data.steps)} steps`);

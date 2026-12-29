@@ -2,11 +2,22 @@ import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import { chatEndpoint } from './core/estimate';
-import { MAX_EXTRA_HABITS, readHabitDefs, sanitizeHabitId } from './core/habits';
+import { MAX_EXTRA_HABITS, PRIMARY_HABIT_ID, readHabitDefs, sanitizeHabitId } from './core/habits';
+import { oneLine } from './core/markdown';
 import { readPresets } from './core/nutrition';
 import { readRecurringTasks, scheduleLabel } from './core/recurring';
+import { taskKey } from './core/rollover';
+import { LINK } from './core/uri';
 import type MeridiemPlugin from './main';
-import type { MeridiemSettings, MeridiemTheme, RecurringSchedule, VisionProvider } from './types';
+import type {
+  HabitDef,
+  MeridiemSettings,
+  MeridiemTheme,
+  RecurringSchedule,
+  RecurringTask,
+  VisionProvider,
+} from './types';
+import { redraw } from './ui/dom';
 
 export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   dailyFolder: 'Daily',
@@ -65,7 +76,29 @@ type NumberKey =
   | 'sleepGoalH'
   | 'defaultFocusMinutes';
 
+/** One saved item: its name, a quieter second line and a button. Returns the name's element. */
+function listRow(
+  list: HTMLElement,
+  label: string,
+  detail: string,
+  action: string,
+  run: () => void,
+): HTMLElement {
+  const row = list.createDiv({ cls: 'mr-setting-row' });
+  const main = row.createDiv({ cls: 'mr-setting-row-main' });
+  const name = main.createSpan({ cls: 'mr-setting-row-label', text: label });
+  main.createSpan({ cls: 'mr-setting-row-detail', text: detail });
+  const button = row.createEl('button', {
+    text: action,
+    attr: { type: 'button', 'aria-label': `${action} ${label}` },
+  });
+  button.addEventListener('click', run);
+  return name;
+}
+
 export class MeridiemSettingTab extends PluginSettingTab {
+  private links: HTMLElement | null = null;
+
   constructor(
     app: App,
     private readonly plugin: MeridiemPlugin,
@@ -267,171 +300,156 @@ export class MeridiemSettingTab extends PluginSettingTab {
   }
 
   private habitsSettings(parent: HTMLElement): void {
-    new Setting(parent).setName('Extra habits').setHeading();
     new Setting(parent)
-      .setName('Track extra habits')
-      .setDesc(`Add up to ${MAX_EXTRA_HABITS} extra habits alongside your primary habit.`);
-
+      .setName('Extra habits')
+      .setDesc(
+        `Up to ${MAX_EXTRA_HABITS} more habits, shown as pills under the day’s numbers. Renaming or removing one leaves your notes as they are.`,
+      )
+      .setHeading();
     const list = parent.createDiv({ cls: 'mr-setting-list' });
-    const renderList = (): void => {
-      list.empty();
-      for (const habit of this.plugin.settings.extraHabits) {
-        const row = list.createDiv({ cls: 'mr-setting-row' });
-        const meta = row.createDiv({ cls: 'mr-setting-row-main' });
-        meta.createSpan({ cls: 'mr-setting-row-label', text: habit.label });
-        meta.createSpan({ cls: 'mr-setting-row-id', text: `id: ${habit.id}` });
-        const remove = row.createEl('button', {
-          cls: 'mr-setting-remove',
-          text: 'Remove',
-          attr: { type: 'button' },
+    const draw = (): void => {
+      for (const { id, label } of this.plugin.settings.extraHabits) {
+        const name = listRow(list, label, `id: ${id}`, 'Remove', () =>
+          change(this.plugin.settings.extraHabits.filter((item) => item.id !== id)),
+        );
+        const input = createEl('input', { type: 'text', value: label, attr: { 'aria-label': 'Habit name' } });
+        const remove = name.closest('.mr-setting-row')?.querySelector('button');
+        input.addEventListener('change', () => {
+          const { extraHabits } = this.plugin.settings;
+          const renamed = oneLine(input.value) || extraHabits.find((item) => item.id === id)!.label;
+          input.value = renamed;
+          remove?.setAttribute('aria-label', `Remove ${renamed}`);
+          // The id stays, so the streak does too.
+          this.save({ extraHabits: extraHabits.map((item) => (item.id === id ? { id, label: renamed } : item)) });
         });
-        remove.addEventListener('click', () => {
-          this.save({
-            extraHabits: this.plugin.settings.extraHabits.filter((item) => item.id !== habit.id),
-          });
-          renderList();
-        });
+        name.replaceWith(input);
       }
     };
-    renderList();
+    const change = (extraHabits: HabitDef[]): void => {
+      this.save({ extraHabits });
+      redraw(list, draw);
+      this.drawLinks();
+    };
+    draw();
 
-    let draftLabel = '';
-    new Setting(parent)
-      .setName('Add habit')
-      .setDesc('The habit id is generated automatically for phone widget links.')
-      .addText((text) => {
-        text.setPlaceholder('Example: Read 20 pages').onChange((value) => {
-          draftLabel = value;
-        });
-      })
-      .addButton((button) => {
-        button.setButtonText('Add').onClick(() => {
-          const label = draftLabel.trim();
-          const current = this.plugin.settings.extraHabits;
-          if (!label) {
-            new Notice('Enter a habit name first.');
-            return;
-          }
-          if (current.length >= MAX_EXTRA_HABITS) {
-            new Notice(`You can add up to ${MAX_EXTRA_HABITS} extra habits.`);
-            return;
-          }
-          const id = sanitizeHabitId(label);
-          if (!id) {
-            new Notice('Use letters or numbers in the habit name.');
-            return;
-          }
-          if (current.some((item) => item.id === id)) {
-            new Notice(`A habit with id "${id}" already exists.`);
-            return;
-          }
-          this.save({ extraHabits: [...current, { id, label }] });
-          this.display();
-        });
-      });
+    this.addRow(parent, 'Add habit', 'Its id, for phone widget links, is made from the name.', 'Example: Read 20 pages', (label) => {
+      const { extraHabits } = this.plugin.settings;
+      const id = sanitizeHabitId(label);
+      if (extraHabits.length >= MAX_EXTRA_HABITS) return `You can add up to ${MAX_EXTRA_HABITS} extra habits.`;
+      if (!id) return 'That name can’t be used. Try another one, with letters or numbers.';
+      if (extraHabits.some((item) => item.id === id)) return `A habit with id "${id}" already exists.`;
+      change([...extraHabits, { id, label }]);
+      return null;
+    });
   }
 
   private recurringSettings(parent: HTMLElement): void {
-    new Setting(parent).setName('Recurring tasks').setHeading();
     new Setting(parent)
-      .setName('Auto-seed daily to-dos')
-      .setDesc('Matching tasks are added to new daily notes above blank checkboxes.');
-
+      .setName('Recurring tasks')
+      .setDesc(
+        'Added to the to-do list of each new daily note on matching days. For a note that already exists, run “Seed recurring tasks” from the command palette.',
+      )
+      .setHeading();
     const list = parent.createDiv({ cls: 'mr-setting-list' });
-    const renderList = (): void => {
-      list.empty();
+    const draw = (): void => {
       for (const task of this.plugin.settings.recurringTasks) {
-        const row = list.createDiv({ cls: 'mr-setting-row' });
-        const meta = row.createDiv({ cls: 'mr-setting-row-main' });
-        meta.createSpan({ cls: 'mr-setting-row-label', text: task.text });
-        meta.createSpan({ cls: 'mr-setting-row-id', text: scheduleLabel(task.days) });
-        const remove = row.createEl('button', {
-          cls: 'mr-setting-remove',
-          text: 'Remove',
-          attr: { type: 'button' },
-        });
-        remove.addEventListener('click', () => {
-          this.save({
-            recurringTasks: this.plugin.settings.recurringTasks.filter(
-              (item) => item.text !== task.text,
-            ),
-          });
-          renderList();
-        });
+        listRow(list, task.text, scheduleLabel(task.days), 'Remove', () =>
+          change(this.plugin.settings.recurringTasks.filter(({ text }) => text !== task.text)),
+        );
       }
     };
-    renderList();
+    const change = (recurringTasks: RecurringTask[]): void => {
+      this.save({ recurringTasks });
+      redraw(list, draw);
+    };
+    draw();
 
-    let draftText = '';
-    let draftSchedule: RecurringSchedule = 'daily';
-    new Setting(parent)
-      .setName('Add recurring task')
-      .setDesc('Use the command palette to seed missing recurring tasks into today.')
-      .addText((text) => {
-        text.setPlaceholder('Example: Review flashcards').onChange((value) => {
-          draftText = value;
-        });
-      })
-      .addDropdown((dropdown) => {
+    let days: RecurringSchedule = 'daily';
+    const pickDays = (row: Setting): unknown =>
+      row.addDropdown((dropdown) => {
         dropdown
           .addOptions({ daily: 'Daily', weekdays: 'Weekdays', weekends: 'Weekends' })
-          .setValue('daily')
-          .onChange((value) => {
-            draftSchedule =
-              value === 'weekdays' || value === 'weekends' ? value : 'daily';
-          });
-      })
-      .addButton((button) => {
-        button.setButtonText('Add').onClick(() => {
-          const text = draftText.trim();
-          const current = this.plugin.settings.recurringTasks;
-          if (!text) {
-            new Notice('Enter task text first.');
-            return;
-          }
-          if (current.some((item) => item.text === text)) {
-            new Notice('That recurring task already exists.');
-            return;
-          }
-          this.save({ recurringTasks: [...current, { text, days: draftSchedule }] });
-          this.display();
-        });
+          .onChange((value) => (days = value as 'daily' | 'weekdays' | 'weekends'));
+        dropdown.selectEl.setAttribute('aria-label', 'Days');
       });
+    const add = (text: string): string | null => {
+      const { recurringTasks } = this.plugin.settings;
+      if (recurringTasks.some((item) => taskKey(item.text) === taskKey(text))) {
+        return 'That recurring task already exists.';
+      }
+      change([...recurringTasks, { text, days }]);
+      return null;
+    };
+    this.addRow(parent, 'Add recurring task', '', 'Example: Review flashcards', add, pickDays);
+  }
+
+  /**
+   * A text field with an Add button, and anything `extra` puts between them. `add` returns what is
+   * wrong, or `null` once the text is added.
+   */
+  private addRow(
+    parent: HTMLElement,
+    name: string,
+    desc: string,
+    placeholder: string,
+    add: (text: string) => string | null,
+    extra?: (setting: Setting) => unknown,
+  ): void {
+    const setting = new Setting(parent).setName(name).setDesc(desc);
+    setting.addText((field) => {
+      const submit = (): void => {
+        const text = oneLine(field.getValue());
+        const problem = text ? add(text) : 'Type a name first.';
+        if (problem) new Notice(problem);
+        else field.setValue('');
+      };
+      field.setPlaceholder(placeholder).inputEl.setAttribute('aria-label', name);
+      field.inputEl.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) submit();
+      });
+      extra?.(setting);
+      setting.addButton((button) => button.setButtonText('Add').onClick(submit));
+    });
   }
 
   private widgetUriSettings(parent: HTMLElement): void {
-    new Setting(parent).setName('Phone widget links').setHeading();
-    parent.createDiv({
-      cls: 'setting-item-description mr-setting-example',
-      text: 'Trigger Meridiem actions from iOS Shortcuts, Android widgets, or desktop launchers using obsidian://meridiem links.',
-    });
-    const firstHabitId = this.plugin.settings.extraHabits[0]?.id ?? 'primary';
-    const examples = [
-      { label: 'Open today', uri: 'obsidian://meridiem?action=open-today' },
-      { label: 'Add to-do', uri: 'obsidian://meridiem?action=add-todo&text=Buy%20milk' },
-      { label: 'Add note', uri: 'obsidian://meridiem?action=add-note&text=Quick%20thought' },
-      { label: 'Add 2,000 steps', uri: 'obsidian://meridiem?action=log-metric&field=steps&value=2000&mode=add' },
-      { label: 'Mark habit clean', uri: `obsidian://meridiem?action=set-habit&id=${firstHabitId}&state=clean` },
-      { label: 'Set mood', uri: 'obsidian://meridiem?action=set-mood&value=locked-in' },
-      { label: 'Start focus timer', uri: 'obsidian://meridiem?action=start-focus&minutes=50' },
-    ];
-    const list = parent.createDiv({ cls: 'mr-setting-list' });
-    for (const example of examples) {
-      const row = list.createDiv({ cls: 'mr-setting-row' });
-      const meta = row.createDiv({ cls: 'mr-setting-row-main' });
-      meta.createSpan({ cls: 'mr-setting-row-label', text: example.label });
-      meta.createEl('code', { cls: 'mr-setting-row-id', text: example.uri });
-      const copy = row.createEl('button', {
-        cls: 'mr-setting-remove',
-        text: 'Copy',
-        attr: { type: 'button' },
-      });
-      copy.addEventListener('click', () => {
-        void navigator.clipboard
-          ?.writeText(example.uri)
-          .then(() => new Notice(`Copied ${example.label} link.`))
-          .catch(() => new Notice("Couldn't copy link automatically."));
-      });
+    new Setting(parent)
+      .setName('Phone widget links')
+      .setDesc(
+        'Open these from iOS Shortcuts, an Android widget or a desktop launcher. They change today’s note in the vault you used last.',
+      )
+      .setHeading();
+    this.links = parent.createDiv({ cls: 'mr-setting-list' });
+    this.drawLinks();
+  }
+
+  private drawLinks(): void {
+    const { links } = this;
+    if (!links) return;
+    links.empty();
+    const habit = this.plugin.settings.extraHabits[0]?.id ?? PRIMARY_HABIT_ID;
+    const examples = {
+      'Open today': 'open-today',
+      'Add to-do': 'add-todo&text=Buy%20milk',
+      'Add note': 'add-note&text=Quick%20thought',
+      'Add 2,000 steps': 'log-metric&field=steps&value=2000&mode=add',
+      'Mark habit clean': `set-habit&id=${encodeURIComponent(habit)}&state=clean`,
+      'Set mood': 'set-mood&value=locked-in',
+      'Start focus timer': 'start-focus&minutes=50',
+    };
+    for (const [label, rest] of Object.entries(examples)) {
+      const link = LINK + rest;
+      const name = listRow(links, label, link, 'Copy', () => void copy());
+      const copy = async (): Promise<void> => {
+        try {
+          // Settings can be a window of its own, and only the window in front may copy.
+          await name.win.navigator.clipboard.writeText(link);
+          new Notice(`Copied the “${label}” link.`);
+        } catch {
+          name.win.getSelection()?.selectAllChildren(name.nextElementSibling!);
+          new Notice("Couldn't copy the link. It is selected, so you can copy it yourself.");
+        }
+      };
     }
   }
 

@@ -1,21 +1,20 @@
 import { debounce, MarkdownView, Notice, Plugin, TFile, type Modal } from 'obsidian';
-import { fitField, readDaily } from './core/daily';
+import { readDaily } from './core/daily';
 import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
-import { PRIMARY_HABIT_ID, buildHabitPatch, moodLabel, sanitizeHabitId } from './core/habits';
+import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { periodSlug, type DayRecord } from './core/rollups';
 import {
   addDeepWork,
-  createTimerState,
   elapsedToHours,
   formatCountdown,
   type FocusResult,
   type TimerSnapshot,
 } from './core/timer';
-import { parseMeridiemUri } from './core/uri';
+import { metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, sectionDecorations } from './editor/sections';
 import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
@@ -70,12 +69,7 @@ export default class MeridiemPlugin extends Plugin {
 
     this.store = new FrontmatterStore<TFile>({
       write: (file, change) => this.app.fileManager.processFrontMatter(file, change),
-      onError: (file, error) => {
-        console.error('Meridiem: could not save', file.path, error);
-        new Notice(
-          `Meridiem couldn't save to ${file.basename}. Check the note's properties for a typo, then edit the value again.`,
-        );
-      },
+      onError: (file, error) => this.saveFailed(file, error),
     });
     this.notes = new DailyNotes(this.app, settings, this.store);
     const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
@@ -265,11 +259,21 @@ export default class MeridiemPlugin extends Plugin {
     this.refresh();
   }
 
-  /** Updates the primary or an extra habit without overwriting sibling entries. */
-  async setHabit(file: TFile, id: string, value: boolean | null): Promise<void> {
-    if (id !== PRIMARY_HABIT_ID && !sanitizeHabitId(id)) return;
-    await this.store.amend(file, (raw) => buildHabitPatch(raw, id, value));
-    this.refresh();
+  /** Moves an extra habit on: clean, reset, then back to not logged. */
+  async cycleHabit(file: TFile, id: string): Promise<void> {
+    try {
+      await this.store.amend(file, (raw) => cycleHabit(raw, id));
+      this.refresh();
+    } catch (error) {
+      this.saveFailed(file, error);
+    }
+  }
+
+  private saveFailed(file: TFile, error: unknown): void {
+    console.error('Meridiem: could not save', file.path, error);
+    new Notice(
+      `Meridiem couldn't save to ${file.basename}. Check the note's properties for a typo, then edit the value again.`,
+    );
   }
 
   /** Handles `obsidian://meridiem?...` deep links for phone widgets and launchers. */
@@ -297,34 +301,30 @@ export default class MeridiemPlugin extends Plugin {
         }
         case 'log-metric': {
           const file = await this.notes.ensure(today);
-          const saved = await this.store.amend(file, (raw) => {
-            const current = readDaily(raw)[action.field];
-            const next = action.mode === 'add' ? (current ?? 0) + action.value : action.value;
-            const fitted = fitField(next, action.field);
-            return fitted === null ? {} : { [action.field]: fitted };
-          });
+          const saved = await this.store.amend(file, (raw) => metricPatch(raw, action));
           this.refresh();
           const updated = saved[action.field];
           new Notice(
             typeof updated === 'number'
               ? `Logged ${action.field}: ${formatNumber(updated)}.`
-              : `Couldn't log ${action.field}: value out of range.`,
+              : `Nothing logged: ${action.field} would go past its limit.`,
           );
           return;
         }
         case 'set-habit': {
-          const isPrimary = action.id === PRIMARY_HABIT_ID;
-          const extra = this.settings.extraHabits.find((item) => item.id === action.id);
-          if (!isPrimary && !extra) {
-            new Notice(`Unknown habit "${action.id}". Add it in Meridiem settings first.`);
+          const { id, state } = action;
+          const { habitLabel, extraHabits } = this.settings;
+          const primary = { id: PRIMARY_HABIT_ID, label: habitLabel };
+          const habit = [primary, ...extraHabits].find((item) => item.id === id);
+          if (!habit) {
+            new Notice(`Unknown habit "${id}". Add it in Meridiem settings first.`);
             return;
           }
           const file = await this.notes.ensure(today);
-          await this.setHabit(file, action.id, action.state);
-          const label = isPrimary ? this.settings.habitLabel : extra!.label;
-          const stateText =
-            action.state === true ? 'clean' : action.state === false ? 'reset' : 'cleared';
-          new Notice(`${label}: ${stateText}.`);
+          await this.store.amend(file, (raw) => buildHabitPatch(raw, id, state));
+          this.refresh();
+          const stateText = state === null ? 'cleared' : state ? 'clean' : 'reset';
+          new Notice(`${habit.label}: ${stateText}.`);
           return;
         }
         case 'set-mood': {
@@ -335,9 +335,16 @@ export default class MeridiemPlugin extends Plugin {
           return;
         }
         case 'start-focus': {
-          const minutes = action.minutes ?? this.settings.defaultFocusMinutes;
-          this.timer.start(minutes);
-          new Notice(`Focus timer started (${minutes} min).`);
+          // Starting over would throw away focus that hasn't been logged yet.
+          const { status, remainingSeconds } = this.timer.getState();
+          if (status === 'idle') {
+            this.timer.start(action.minutes ?? undefined);
+            new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
+            return;
+          }
+          this.timer.resume();
+          const verb = status === 'paused' ? 'resumed' : 'is already running';
+          new Notice(`Focus timer ${verb} (${formatCountdown(remainingSeconds)} left).`);
           return;
         }
       }
@@ -594,8 +601,7 @@ export default class MeridiemPlugin extends Plugin {
         const state = this.timer.getState();
         if (state.status === 'idle') {
           this.timer.start();
-          const { durationSeconds } = createTimerState(this.settings.defaultFocusMinutes);
-          new Notice(`Focus timer started (${durationSeconds / 60} min).`);
+          new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
         } else if (state.status === 'running') {
           this.timer.pause();
           new Notice('Focus timer paused.');

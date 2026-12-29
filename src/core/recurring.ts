@@ -1,4 +1,5 @@
 import { weekdayIndex } from './dates';
+import { extractSectionDetails, insertTodoLines, taskKey, tasksToPull } from './rollover';
 import type { IsoDate, RecurringSchedule, RecurringTask } from '../types';
 
 function readSchedule(raw: unknown): RecurringSchedule | null {
@@ -16,10 +17,10 @@ export function readRecurringTasks(raw: unknown): RecurringTask[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Partial<Record<keyof RecurringTask, unknown>>;
-    const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+    const text = typeof rec.text === 'string' ? rec.text.replace(/\s+/g, ' ').trim() : '';
     const days = readSchedule(rec.days);
-    if (!text || !days || seen.has(text)) continue;
-    seen.add(text);
+    if (!text || !days || seen.has(taskKey(text))) continue;
+    seen.add(taskKey(text));
     out.push({ text, days });
   }
   return out;
@@ -34,15 +35,13 @@ export function taskMatchesDate(task: RecurringTask, date: IsoDate): boolean {
 }
 
 export function recurringTasksForDate(tasks: readonly RecurringTask[], date: IsoDate): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const task of tasks) {
-    const clean = task.text.trim();
-    if (!clean || seen.has(clean) || !taskMatchesDate(task, date)) continue;
-    seen.add(clean);
-    out.push(clean);
-  }
-  return out;
+  return tasks.filter((task) => taskMatchesDate(task, date)).map(({ text }) => text);
+}
+
+/** Adds the tasks this text doesn't have, open or ticked, and says how many that was. */
+export function seedTasks(text: string, items: readonly string[]): { text: string; added: number } {
+  const missing = tasksToPull(items, extractSectionDetails(text).tasks);
+  return { text: insertTodoLines(text, missing), added: missing.length };
 }
 
 export function scheduleLabel(days: RecurringSchedule): string {

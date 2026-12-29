@@ -29,13 +29,16 @@ const UTF8_MARK = '\uFEFF';
 /** Text that starts like this runs as a formula when a spreadsheet opens the file. */
 const FORMULA = /^[=+\-@\t\r]/;
 
-function csvCell(value: string | number | boolean | null): string {
+type Cell = string | number | boolean | Record<string, boolean> | null;
+
+function csvCell(value: Cell): string {
   if (value === null) return '';
+  if (typeof value === 'object') return csvCell(JSON.stringify(value));
   const text = typeof value === 'string' && FORMULA.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], string | number | boolean | null> {
+function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], Cell> {
   return {
     date: record.date,
     alias: record.data.alias,
@@ -57,7 +60,7 @@ function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], st
     win: record.win,
     tomorrow: record.tomorrow,
     mood: record.data.mood,
-    habits: Object.keys(record.data.habits).length > 0 ? JSON.stringify(record.data.habits) : null,
+    habits: Object.keys(record.data.habits).length > 0 ? record.data.habits : null,
   };
 }
 

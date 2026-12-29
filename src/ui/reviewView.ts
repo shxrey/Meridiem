@@ -104,7 +104,7 @@ export class MeridiemReviewView extends AlmanacView {
     const summary = computeRollup(day, this.period, (date) => records.get(date) ?? null, settings);
     return {
       day,
-      content: [today, this.period, day, settings, summary],
+      content: [today, this.period, day, this.metric, settings, summary],
       draw: () => {
         this.renderTopBar(summary);
         if (summary.loggedDays === 0) {

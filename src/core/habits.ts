@@ -21,15 +21,16 @@ const MOOD_LABELS: Record<MoodValue, string> = {
 
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype', PRIMARY_HABIT_ID]);
 
+/**
+ * The key a habit is stored under, or `''` when a name has nothing to make one from. Letters of any
+ * alphabet count. Cleaning a clean id changes nothing, or the pill and the note would disagree.
+ */
 export function sanitizeHabitId(raw: string): string {
-  const lowered = raw.trim().toLowerCase();
-  if (RESERVED_KEYS.has(lowered)) return '';
-  const slug = lowered
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
-  if (slug === '' || RESERVED_KEYS.has(slug)) return '';
-  return slug;
+  if (RESERVED_KEYS.has(raw.trim().toLowerCase())) return '';
+  const plain = raw.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+  const slug = plain.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-/, '');
+  const id = Array.from(slug).slice(0, 32).join('').replace(/-$/, '');
+  return RESERVED_KEYS.has(id) ? '' : id;
 }
 
 export function readHabitDefs(raw: unknown): HabitDef[] {
@@ -62,7 +63,7 @@ export function readHabitMap(raw: unknown): Record<string, boolean> {
 
 export function readMood(raw: unknown): MoodValue | null {
   if (typeof raw !== 'string') return null;
-  const normalized = raw.trim().toLowerCase() as MoodValue;
+  const normalized = raw.trim().toLowerCase().replace(/\s+/g, '-') as MoodValue;
   return MOOD_VALUES.includes(normalized) ? normalized : null;
 }
 
@@ -84,17 +85,32 @@ export function nextHabitState(current: boolean | null): boolean | null {
   return null;
 }
 
-/** Returns a frontmatter patch updating one habit without clobbering sibling habits. */
+/**
+ * The change that records one habit. Everything else in the map stays exactly as it was written, and
+ * a `habits` property that isn't a map is someone else's, so it is never replaced.
+ */
 export function buildHabitPatch(
   raw: Record<string, unknown>,
   id: string,
   value: boolean | null,
 ): Record<string, unknown> {
   if (id === PRIMARY_HABIT_ID) return { habit: value };
-  const safeId = sanitizeHabitId(id);
-  if (!safeId) return {};
-  const next = readHabitMap(raw.habits);
-  if (value === null) delete next[safeId];
-  else next[safeId] = value;
-  return { habits: Object.keys(next).length > 0 ? next : null };
+  const key = sanitizeHabitId(id);
+  if (!key) return {};
+  const map = raw.habits || {};
+  if (typeof map !== 'object' || (Array.isArray(map) && map.length > 0)) {
+    throw new Error('The habits property is not a map');
+  }
+  const entries = Object.entries(map).flatMap(([name, kept]): [string, unknown][] => {
+    if (sanitizeHabitId(name) !== key) return [[name, kept]];
+    return value === null ? [] : [[key, value]];
+  });
+  if (value !== null && !entries.some(([name]) => name === key)) entries.push([key, value]);
+  return { habits: entries.length > 0 ? Object.fromEntries(entries) : null };
+}
+
+/** What pressing an extra habit writes, judged by the note itself so quick presses all count. */
+export function cycleHabit(raw: Record<string, unknown>, id: string): Record<string, unknown> {
+  const current = habitValue({ habit: null, habits: readHabitMap(raw.habits) }, id);
+  return buildHabitPatch(raw, id, nextHabitState(current));
 }
