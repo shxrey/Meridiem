@@ -191,4 +191,21 @@ describe('FrontmatterStore', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(await second).toBe(true);
   });
+
+  it('writes a change that arrives just as the last one finishes', async () => {
+    for (let gap = 0; gap < 8; gap += 1) {
+      const saved: Record<string, unknown> = {};
+      const store = new FrontmatterStore<object>({
+        write: (_file, change) => Promise.resolve(change(saved)),
+        onError: () => undefined,
+      });
+      const file = {};
+      await store.amend(file, () => ({ first: 1 }));
+      for (let step = 0; step < gap; step += 1) await Promise.resolve();
+      store.set(file, { typed: 1 });
+      void store.amend(file, () => ({ second: 2 }));
+      for (let step = 0; step < 40; step += 1) await Promise.resolve();
+      expect(saved, `${gap} steps later`).toEqual({ first: 1, typed: 1, second: 2 });
+    }
+  });
 });

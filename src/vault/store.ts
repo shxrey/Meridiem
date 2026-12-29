@@ -99,9 +99,7 @@ export class FrontmatterStore<F extends object> {
     const entry = this.entries.get(file);
     if (!entry) return Promise.resolve(true);
     this.stopTimer(entry);
-    entry.running ??= this.drain(file, entry).finally(() => {
-      entry.running = null;
-    });
+    entry.running ??= this.drain(file, entry);
     return entry.running;
   }
 
@@ -109,7 +107,12 @@ export class FrontmatterStore<F extends object> {
     await Promise.all([...this.entries.keys()].map((file) => this.flush(file)));
   }
 
+  /**
+   * Clears `running` in the same step as its last look for work. Later, and a change could arrive in
+   * between that nobody would write.
+   */
   private async drain(file: F, entry: Entry): Promise<boolean> {
+    await Promise.resolve(); // `running` has to be set before it can be cleared.
     while (Object.keys(entry.pending).length > 0 || entry.amendments.length > 0) {
       if (Object.keys(entry.pending).length === 0) {
         await this.applyAmendment(file, entry, entry.amendments.shift()!);
@@ -128,10 +131,12 @@ export class FrontmatterStore<F extends object> {
         entry.pending = { ...patch, ...entry.pending };
         entry.writing = {};
         for (const { reject } of entry.amendments.splice(0)) reject(error);
+        entry.running = null;
         this.onError(file, error);
         return false;
       }
     }
+    entry.running = null;
     return true;
   }
 
