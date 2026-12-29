@@ -1,9 +1,10 @@
 import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
+import { chatEndpoint } from './core/estimate';
 import { readPresets } from './core/nutrition';
 import type MeridiemPlugin from './main';
-import type { MeridiemSettings, MeridiemTheme } from './types';
+import type { MeridiemSettings, MeridiemTheme, VisionProvider } from './types';
 
 export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   dailyFolder: 'Daily',
@@ -25,11 +26,27 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   reviewFolder: 'Reviews',
   defaultFocusMinutes: 50,
   mealPresets: [],
+  logMealHistory: true,
+  visionProvider: 'gemini',
+  visionEndpoint: '',
+  visionModel: '',
 };
+
+const readProvider = (value: unknown): VisionProvider =>
+  value === 'custom' ? 'custom' : 'gemini';
 
 export function readSettings(saved: unknown): MeridiemSettings {
   const partial = (saved as Partial<MeridiemSettings> | null) ?? {};
-  const settings = { ...DEFAULT_SETTINGS, ...partial, mealPresets: readPresets(partial.mealPresets) };
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const settings: MeridiemSettings = {
+    ...DEFAULT_SETTINGS,
+    ...partial,
+    mealPresets: readPresets(partial.mealPresets),
+    logMealHistory: partial.logMealHistory !== false,
+    visionProvider: readProvider(partial.visionProvider),
+    visionEndpoint: text(partial.visionEndpoint),
+    visionModel: text(partial.visionModel),
+  };
   delete (settings as { geminiApiKey?: unknown }).geminiApiKey;
   return settings;
 }
@@ -249,12 +266,73 @@ export class MeridiemSettingTab extends PluginSettingTab {
       'Countdown length started from the check-in panel or command palette.',
       false,
     );
-    const { device } = this.plugin;
+    const { device, settings } = this.plugin;
+    new Setting(parent)
+      .setName('Log meal history table')
+      .setDesc('Adds every meal as a row in a plain Markdown table, under “Meals” in that day’s note.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.logMealHistory)
+          .onChange((value) => this.save({ logMealHistory: value })),
+      );
+
+    const server: Setting[] = [];
+    const showServer = (): void => {
+      for (const { settingEl } of server) settingEl.toggle(settings.visionProvider === 'custom');
+    };
+    new Setting(parent)
+      .setName('Vision provider')
+      .setDesc(
+        `Who estimates a meal from a photo or a description. Nothing is sent until you press Analyze or Estimate.${device.keepsSecrets ? '' : ' Google Gemini needs Obsidian 1.11.4 or later.'}`,
+      )
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions({ gemini: 'Google Gemini', custom: 'Local or OpenAI-compatible' })
+          .setValue(settings.visionProvider)
+          .onChange((value) => {
+            this.save({ visionProvider: readProvider(value) });
+            showServer();
+          }),
+      );
+    server.push(
+      new Setting(parent)
+        .setName('Vision endpoint URL')
+        .setDesc(
+          'A server that speaks the OpenAI chat format without a key, such as Ollama, LM Studio or llama.cpp. Leave blank to turn it off.',
+        )
+        .addText((text) => {
+          const check = (value: string): void => {
+            const wrong = value.trim() !== '' && chatEndpoint(value) === null;
+            text.inputEl.toggleClass('mr-setting-invalid', wrong);
+            text.inputEl.setAttribute('aria-invalid', String(wrong));
+          };
+          text.inputEl.inputMode = 'url';
+          text
+            .setPlaceholder('http://localhost:11434')
+            .setValue(settings.visionEndpoint)
+            .onChange((value) => {
+              check(value);
+              this.save({ visionEndpoint: value.trim() });
+            });
+          check(settings.visionEndpoint);
+        }),
+      new Setting(parent)
+        .setName('Model name')
+        .setDesc('A model on that server that can see images, spelled the way the server lists it.')
+        .addText((text) =>
+          text
+            .setPlaceholder('None')
+            .setValue(settings.visionModel)
+            .onChange((value) => this.save({ visionModel: value.trim() })),
+        ),
+    );
+    showServer();
+
     if (!device.keepsSecrets) return;
     new Setting(parent)
       .setName('Gemini API key (optional)')
       .setDesc(
-        'Adds a meal estimator to the meal logger. The key is kept in Obsidian’s secret storage on this device, never in your vault. What you type is sent to Google only when you press Estimate. Leave blank to stay offline.',
+        'Turns on estimates by Google Gemini. The key is kept in Obsidian’s secret storage on this device, never in your vault. Your photo and description go to Google only when you press Analyze or Estimate. Leave blank to stay offline.',
       )
       .addText((text) => {
         text.inputEl.type = 'password';

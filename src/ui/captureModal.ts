@@ -1,5 +1,6 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { isDecimalField, parseInput } from '../core/daily';
+import { clockTime } from '../core/dates';
 import { formatNumber } from '../core/metrics';
 import type { DailyFrontmatter, DailyPatch, MeridiemSettings, NumberField } from '../types';
 import { ChoiceRow, nameControl } from './dom';
@@ -35,12 +36,6 @@ const NUMERIC_METRICS: readonly NumericMetricDef[] = [
 
 const RATINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SAVE_DEBOUNCE_MS = 180;
-
-function formatClock(now: Date): string {
-  const hours = String(now.getHours()).padStart(2, '0');
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 function collapseLines(text: string): string {
   return text.replace(/\s*\r?\n+\s*/g, ' ').trim();
@@ -192,21 +187,25 @@ export class QuickCaptureModal extends Modal {
     const form = parent.createDiv({ cls: 'mr-capture-form' });
     const head = form.createDiv({ cls: 'mr-capture-head' });
     const label = head.createEl('label', { cls: 'mr-label', text: 'Scratchpad note' });
-    const stamp = head.createSpan({ cls: 'mr-capture-stamp', text: formatClock(new Date()) });
+    const stamp = head.createSpan({ cls: 'mr-capture-stamp', text: clockTime(new Date()) });
     const area = form.createEl('textarea', {
       cls: 'mr-capture-textarea',
-      placeholder: 'Quick thought for today’s scratchpad…',
-      attr: { id: 'mr-capture-note-input', rows: '4', enterkeyhint: 'done' },
+      attr: {
+        id: 'mr-capture-note-input',
+        rows: '4',
+        enterkeyhint: 'done',
+        placeholder: 'Quick thought for today’s scratchpad…',
+      },
     });
     label.htmlFor = area.id;
     const submit = (): Promise<boolean> => {
-      const time = formatClock(new Date());
+      const time = clockTime(new Date());
       return this.submit(area, async (text) => {
         await this.host.addScratchpad(text, time);
         return `Added note at ${time}.`;
       });
     };
-    area.addEventListener('input', () => stamp.setText(formatClock(new Date())));
+    area.addEventListener('input', () => stamp.setText(clockTime(new Date())));
     area.addEventListener('keydown', (event) => {
       if (event.isComposing || event.key !== 'Enter' || event.shiftKey) return;
       event.preventDefault();
