@@ -1,6 +1,7 @@
+import { MOOD_VALUES, moodLabel } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import { formatCountdown, type TimerSnapshot } from '../core/timer';
-import type { DailyFrontmatter, MeridiemSettings } from '../types';
+import type { DailyFrontmatter, MeridiemSettings, MoodValue } from '../types';
 import { ChoiceRow, NumberInput } from './dom';
 import type { FieldActions } from './hud';
 
@@ -25,6 +26,7 @@ export class CheckinPanel {
   private readonly workout: ChoiceRow<boolean>;
   private readonly rating: ChoiceRow<number>;
   private readonly ratingText: HTMLElement;
+  private readonly mood: ChoiceRow<MoodValue>;
   private readonly bodyRow: HTMLElement;
   private readonly sleepInput: NumberInput;
   private readonly waterInput: NumberInput;
@@ -124,6 +126,15 @@ export class CheckinPanel {
       (value) => choose({ dayRating: value }),
     );
 
+    const mood = this.group('Mood', 'mr-mood');
+    this.mood = new ChoiceRow<MoodValue>(
+      mood.el,
+      'Mood or energy',
+      'mr-choices mr-mood-choices',
+      MOOD_VALUES.map((value) => ({ value, label: moodLabel(value) })),
+      (value) => choose({ mood: value }),
+    );
+
     this.bodyRow = this.grid.createDiv({ cls: 'mr-group mr-body-metrics' });
     const sleep = this.bodyRow.createEl('label', { cls: 'mr-mini-field' });
     sleep.createSpan({ cls: 'mr-label', text: 'Sleep' });
@@ -158,6 +169,7 @@ export class CheckinPanel {
     this.rating.set(dayRating, (option) => dayRating !== null && option <= dayRating);
     this.ratingText.setText(dayRating === null ? '— not rated' : `${dayRating} / 10`);
     this.ratingText.toggleClass('is-blank', dayRating === null);
+    this.mood.set(daily.mood);
     this.goal(this.sleepUnit, daily.sleepHours, settings.sleepGoalH, 'h');
     this.goal(this.waterUnit, daily.waterL, settings.waterGoalL, 'L');
     this.bodyRow.toggle(settings.showSleepAndWater);

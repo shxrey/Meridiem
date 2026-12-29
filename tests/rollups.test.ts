@@ -21,6 +21,8 @@ function makeData(overrides: Partial<DailyFrontmatter> = {}): DailyFrontmatter {
     weight: null,
     steps: null,
     habit: null,
+    habits: {},
+    mood: null,
     caloriesIn: null,
     caloriesTarget: null,
     proteinG: null,
@@ -176,6 +178,9 @@ describe('hasEntry', () => {
     expect(hasEntry(makeRecord('2027-01-04', { alias: 'Named' }))).toBe(true);
     expect(hasEntry(makeRecord('2027-01-04', {}, { tomorrow: 'Rest' }))).toBe(true);
     expect(hasEntry(makeRecord('2027-01-04', {}, { big3Total: 1 }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', { mood: 'steady' }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', { habits: { read: true } }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', { habits: {} }))).toBe(false);
   });
 
   it('keeps untouched notes out of a summary', () => {
@@ -384,6 +389,10 @@ describe('heatmapLevel', () => {
     expect(heatmapLevel(makeRecord('2027-01-04', { habit: true }), 'habit', s)).toBe(4);
     expect(heatmapLevel(makeRecord('2027-01-04', { habit: false }), 'habit', s)).toBe(-1);
     expect(heatmapLevel(makeRecord('2027-01-04', { habit: null }), 'habit', s)).toBe(0);
+
+    expect(heatmapLevel(makeRecord('2027-01-04', { habits: { read: true } }), 'habit:read', s)).toBe(4);
+    expect(heatmapLevel(makeRecord('2027-01-04', { habits: { read: false } }), 'habit:read', s)).toBe(-1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { habits: {} }), 'habit:read', s)).toBe(0);
 
     expect(heatmapLevel(makeRecord('2027-01-04', { workoutDone: true }), 'workout', s)).toBe(4);
     expect(heatmapLevel(makeRecord('2027-01-04', { workoutDone: false }), 'workout', s)).toBe(-1);

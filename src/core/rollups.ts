@@ -1,4 +1,5 @@
 import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
+import { habitValue } from './habits';
 import type {
   DailyFrontmatter,
   HeatmapMetric,
@@ -191,9 +192,14 @@ export function linearWeightTrend(
 
 /** Whether a day says anything. A new note doesn't, even with its default calorie target. */
 export function hasEntry({ data, win, tomorrow, big3Total }: DayRecord): boolean {
-  const { date: _date, caloriesTarget: _target, alias, ...logged } = data;
+  const { date: _date, caloriesTarget: _target, alias, habits, ...logged } = data;
   const text = [win, tomorrow, alias].some((value) => value !== '');
-  return text || big3Total > 0 || Object.values(logged).some((value) => value !== null);
+  return (
+    text ||
+    big3Total > 0 ||
+    Object.keys(habits).length > 0 ||
+    Object.values(logged).some((value) => value !== null)
+  );
 }
 
 export function computeRollup(
@@ -374,6 +380,12 @@ export function heatmapLevel(
       if (gap <= 250) return 3;
       if (gap <= 500) return 2;
       return 1;
+    }
+    default: {
+      const val = habitValue(data, metric.slice('habit:'.length));
+      if (val === true) return 4;
+      if (val === false) return -1;
+      return 0;
     }
   }
 }

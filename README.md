@@ -48,6 +48,25 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 | ![A meal photo with its estimate](docs/screenshots/v03-meal-vision.png) | ![Importing a CSV export](docs/screenshots/v03-meal-import.png) |
 | ![A meal estimate in Light Paper](docs/screenshots/v03-meal-light-paper.png) | ![Meal estimates on a phone](docs/screenshots/v03-phone-vision.png) |
 
+### Multi-habit matrix, recurring tasks, mood & phone widget URIs (coming in `0.3.0`)
+- **Multi-habit tracking.** Keep your primary habit in the HUD and add up to 5 extra habits in Settings (`habits:` map in frontmatter). Each renders a compact pill below the HUD with its own streak (`Clean → Reset → Clear`), appears in the Review heatmap switcher, and summarizes as `X/Y habits` in Sidebar tooltips.
+- **Recurring tasks.** Define daily, weekday, or weekend tasks in Settings. New daily notes auto-seed matching items above blank checkboxes, and **Meridiem: Seed recurring tasks** backfills missing items into today without duplicates.
+- **Mood / energy check-in.** One-tap `Locked in | Steady | Tired | Stressed | Low` chips inside Check-in, saved as `mood` frontmatter, shown as badges in the Review Highlights feed, and appended to CSV/JSON exports (so existing column positions stay intact).
+- **Phone widget links (`obsidian://meridiem`).** Wire iOS Shortcuts, Android widgets, or desktop launchers directly into Meridiem (also copyable in Settings):
+  - `obsidian://meridiem?action=open-today`
+  - `obsidian://meridiem?action=add-todo&text=Buy%20milk`
+  - `obsidian://meridiem?action=add-note&text=Quick%20thought`
+  - `obsidian://meridiem?action=log-metric&field=steps&value=2000&mode=add`
+  - `obsidian://meridiem?action=set-habit&id=primary&state=clean`
+  - `obsidian://meridiem?action=set-mood&value=locked-in`
+  - `obsidian://meridiem?action=start-focus&minutes=50`
+
+| | |
+| :---: | :---: |
+| ![Extra habit pills and calendar sidebar](docs/screenshots/v03-pr2-habits.png) | ![Check-in panel with mood chips](docs/screenshots/v03-pr2-checkin-mood.png) |
+
+![Extra habits and mood on phones, dark and Light Paper](docs/screenshots/v03-pr2-phone.png)
+
 ### More screenshots
 
 | | |
@@ -132,7 +151,7 @@ dayRating:
 No accounts, no telemetry, nothing sent anywhere. Network calls only occur when you explicitly click:
 1. **Settings → Download** (fetches the 7 wallpapers from this GitHub repo), or
 2. **Meal modal → Analyze or Estimate** (only once you've set up a provider in Settings). The photo and description go to the one provider you chose, and nowhere else:
-   - **Google Gemini**, with your own API key. The key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer.
+   - **Google Gemini**, with your own API key. The key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer. Note: on Gemini's free tier, Google's terms permit using submitted photos/prompts to improve its products, so photograph food only (no faces, screens, or papers).
    - **The server address you entered**, such as Ollama on your own computer.
 
 Meal photos are shrunk in memory before they are sent, and are never saved in your vault. Imports are read on your device.

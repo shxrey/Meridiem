@@ -1,9 +1,11 @@
 import { normalizePath, type App, type TFile } from 'obsidian';
 import { isDailyFrontmatter, noteContent, readDaily } from '../core/daily';
 import { addDays, dailyNotePath, findDate, throwbackDates, type Throwback } from '../core/dates';
+import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
 import type { MealEntry } from '../core/nutrition';
+import { recurringTasksForDate } from '../core/recurring';
 import {
   extractSectionDetails,
   insertScratchpadLine,
@@ -69,6 +71,13 @@ export class DailyNotes {
     });
   }
 
+  extraHabitStreak(date: IsoDate, id: string): HabitStreak {
+    return habitStreak(date, (day) => {
+      const file = this.find(day);
+      return file ? habitValue(this.read(file), id) : undefined;
+    });
+  }
+
   throwbacks(date: IsoDate): ThrowbackNote[] {
     return throwbackDates(date).flatMap((entry) => {
       const file = this.find(entry.date);
@@ -111,6 +120,21 @@ export class DailyNotes {
     if (!from || !to) return [];
     const [before, now] = await Promise.all([this.details(from), this.details(to)]);
     return tasksToPull(before.unchecked, now.tasks);
+  }
+
+  /** Adds any matching recurring tasks missing from the note. */
+  async seedRecurring(date: IsoDate): Promise<number> {
+    const items = recurringTasksForDate(this.settings().recurringTasks, date);
+    if (items.length === 0) return 0;
+    const file = await this.ensure(date);
+    const now = await this.details(file);
+    const missing = tasksToPull(
+      items.map((text) => ({ section: 'todo', text, raw: '' })),
+      now.tasks,
+    );
+    if (missing.length === 0) return 0;
+    await this.app.vault.process(file, (text) => insertTodoLines(text, missing));
+    return missing.length;
   }
 
   async ensure(date: IsoDate): Promise<TFile> {
@@ -207,7 +231,9 @@ export class DailyNotes {
 
   private async write(path: string, date: IsoDate): Promise<TFile> {
     await this.ensureFolders(path);
-    const content = noteContent(date, this.settings().defaultCalorieTarget);
+    const base = noteContent(date, this.settings().defaultCalorieTarget);
+    const recurring = recurringTasksForDate(this.settings().recurringTasks, date);
+    const content = recurring.length > 0 ? insertTodoLines(base, recurring) : base;
     return this.app.vault.create(path, content);
   }
 

@@ -649,7 +649,20 @@ body {
 
 .mr-rating {
   grid-column: 1 / -1;
+  border-radius: 0;
+}
+
+.mr-mood {
+  grid-column: 1 / -1;
   border-radius: 0 0 10px 10px;
+}
+
+.mr-mood-choices {
+  flex-wrap: wrap;
+}
+
+.mr-mood-choices button.mr-choice {
+  flex: 1 1 auto;
 }
 
 .mr-group-head {
@@ -1101,7 +1114,7 @@ input.mr-setting-invalid {
   border-radius: 0 0 10px 10px;
 }
 
-.mr-checkin:not(.is-body-hidden) .mr-rating {
+.mr-checkin:not(.is-body-hidden) .mr-mood {
   border-radius: 0;
 }
 
@@ -2736,4 +2749,148 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-sb-action:hover {
   background: var(--mr-hover);
+}
+
+/* ==========================================================================
+   Meridiem v0.3.0 PR 2 — Extra Habits, Mood Badge & Settings Lists
+   ========================================================================== */
+
+.mr-habits-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mr-scope button.mr-habit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: auto;
+  min-height: max(30px, var(--mr-tap-s));
+  padding: 5px 10px;
+  border: 1px solid var(--mr-line-strong);
+  border-radius: 999px;
+  background: var(--mr-elevated);
+  box-shadow: none;
+  color: var(--mr-muted);
+  font-family: var(--mr-sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mr-scope button.mr-habit-pill:hover {
+  background: var(--mr-card);
+  color: var(--mr-ink);
+}
+
+.mr-habit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mr-dim);
+  flex-shrink: 0;
+}
+
+.mr-habit-streak {
+  color: var(--mr-dim);
+  font-family: var(--mr-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope button.mr-habit-pill[data-state='clean'] {
+  border-color: var(--mr-moss);
+  background: rgba(54, 153, 115, 0.16);
+  color: var(--mr-moss-ink);
+}
+
+.mr-scope button.mr-habit-pill[data-state='clean'] .mr-habit-dot {
+  background: var(--mr-moss-ink);
+}
+
+.mr-scope button.mr-habit-pill[data-state='clean'] .mr-habit-streak {
+  color: var(--mr-moss-ink);
+}
+
+.mr-scope button.mr-habit-pill[data-state='reset'] {
+  border-color: var(--mr-danger);
+  background: rgba(228, 82, 40, 0.14);
+  color: var(--mr-danger-ink);
+}
+
+.mr-scope button.mr-habit-pill[data-state='reset'] .mr-habit-dot {
+  background: var(--mr-danger-ink);
+}
+
+.mr-scope button.mr-habit-pill[data-state='reset'] .mr-habit-streak {
+  color: var(--mr-danger-ink);
+}
+
+.mr-badge.is-mood {
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
+}
+
+.mr-setting-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.mr-setting-list:empty {
+  display: none;
+}
+
+.mr-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: var(--background-secondary);
+}
+
+.mr-setting-row-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mr-setting-row-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+}
+
+.mr-setting-row-id {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.mr-setting-remove {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+@container mr-pane (max-width: 600px) {
+  .mr-scope button.mr-habit-pill {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+
+  .mr-mood-choices button.mr-choice {
+    flex: 1 1 calc(33% - 4px);
+    min-height: 44px;
+  }
 }

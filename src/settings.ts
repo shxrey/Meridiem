@@ -2,9 +2,11 @@ import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import { chatEndpoint } from './core/estimate';
+import { MAX_EXTRA_HABITS, readHabitDefs, sanitizeHabitId } from './core/habits';
 import { readPresets } from './core/nutrition';
+import { readRecurringTasks, scheduleLabel } from './core/recurring';
 import type MeridiemPlugin from './main';
-import type { MeridiemSettings, MeridiemTheme, VisionProvider } from './types';
+import type { MeridiemSettings, MeridiemTheme, RecurringSchedule, VisionProvider } from './types';
 
 export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   dailyFolder: 'Daily',
@@ -30,6 +32,8 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   visionProvider: 'gemini',
   visionEndpoint: '',
   visionModel: '',
+  extraHabits: [],
+  recurringTasks: [],
 };
 
 const readProvider = (value: unknown): VisionProvider =>
@@ -46,6 +50,8 @@ export function readSettings(saved: unknown): MeridiemSettings {
     visionProvider: readProvider(partial.visionProvider),
     visionEndpoint: text(partial.visionEndpoint),
     visionModel: text(partial.visionModel),
+    extraHabits: readHabitDefs(partial.extraHabits),
+    recurringTasks: readRecurringTasks(partial.recurringTasks),
   };
   delete (settings as { geminiApiKey?: unknown }).geminiApiKey;
   return settings;
@@ -74,7 +80,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
     this.appearanceSettings(containerEl);
     this.wallpaperSettings(containerEl);
     this.goalSettings(containerEl);
+    this.habitsSettings(containerEl);
+    this.recurringSettings(containerEl);
     this.focusAndMealsSettings(containerEl);
+    this.widgetUriSettings(containerEl);
   }
 
   private save(change: Partial<MeridiemSettings>): void {
@@ -255,6 +264,175 @@ export class MeridiemSettingTab extends PluginSettingTab {
             this.save({ habitLabel: value.trim() || DEFAULT_SETTINGS.habitLabel }),
           ),
       );
+  }
+
+  private habitsSettings(parent: HTMLElement): void {
+    new Setting(parent).setName('Extra habits').setHeading();
+    new Setting(parent)
+      .setName('Track extra habits')
+      .setDesc(`Add up to ${MAX_EXTRA_HABITS} extra habits alongside your primary habit.`);
+
+    const list = parent.createDiv({ cls: 'mr-setting-list' });
+    const renderList = (): void => {
+      list.empty();
+      for (const habit of this.plugin.settings.extraHabits) {
+        const row = list.createDiv({ cls: 'mr-setting-row' });
+        const meta = row.createDiv({ cls: 'mr-setting-row-main' });
+        meta.createSpan({ cls: 'mr-setting-row-label', text: habit.label });
+        meta.createSpan({ cls: 'mr-setting-row-id', text: `id: ${habit.id}` });
+        const remove = row.createEl('button', {
+          cls: 'mr-setting-remove',
+          text: 'Remove',
+          attr: { type: 'button' },
+        });
+        remove.addEventListener('click', () => {
+          this.save({
+            extraHabits: this.plugin.settings.extraHabits.filter((item) => item.id !== habit.id),
+          });
+          renderList();
+        });
+      }
+    };
+    renderList();
+
+    let draftLabel = '';
+    new Setting(parent)
+      .setName('Add habit')
+      .setDesc('The habit id is generated automatically for phone widget links.')
+      .addText((text) => {
+        text.setPlaceholder('Example: Read 20 pages').onChange((value) => {
+          draftLabel = value;
+        });
+      })
+      .addButton((button) => {
+        button.setButtonText('Add').onClick(() => {
+          const label = draftLabel.trim();
+          const current = this.plugin.settings.extraHabits;
+          if (!label) {
+            new Notice('Enter a habit name first.');
+            return;
+          }
+          if (current.length >= MAX_EXTRA_HABITS) {
+            new Notice(`You can add up to ${MAX_EXTRA_HABITS} extra habits.`);
+            return;
+          }
+          const id = sanitizeHabitId(label);
+          if (!id) {
+            new Notice('Use letters or numbers in the habit name.');
+            return;
+          }
+          if (current.some((item) => item.id === id)) {
+            new Notice(`A habit with id "${id}" already exists.`);
+            return;
+          }
+          this.save({ extraHabits: [...current, { id, label }] });
+          this.display();
+        });
+      });
+  }
+
+  private recurringSettings(parent: HTMLElement): void {
+    new Setting(parent).setName('Recurring tasks').setHeading();
+    new Setting(parent)
+      .setName('Auto-seed daily to-dos')
+      .setDesc('Matching tasks are added to new daily notes above blank checkboxes.');
+
+    const list = parent.createDiv({ cls: 'mr-setting-list' });
+    const renderList = (): void => {
+      list.empty();
+      for (const task of this.plugin.settings.recurringTasks) {
+        const row = list.createDiv({ cls: 'mr-setting-row' });
+        const meta = row.createDiv({ cls: 'mr-setting-row-main' });
+        meta.createSpan({ cls: 'mr-setting-row-label', text: task.text });
+        meta.createSpan({ cls: 'mr-setting-row-id', text: scheduleLabel(task.days) });
+        const remove = row.createEl('button', {
+          cls: 'mr-setting-remove',
+          text: 'Remove',
+          attr: { type: 'button' },
+        });
+        remove.addEventListener('click', () => {
+          this.save({
+            recurringTasks: this.plugin.settings.recurringTasks.filter(
+              (item) => item.text !== task.text,
+            ),
+          });
+          renderList();
+        });
+      }
+    };
+    renderList();
+
+    let draftText = '';
+    let draftSchedule: RecurringSchedule = 'daily';
+    new Setting(parent)
+      .setName('Add recurring task')
+      .setDesc('Use the command palette to seed missing recurring tasks into today.')
+      .addText((text) => {
+        text.setPlaceholder('Example: Review flashcards').onChange((value) => {
+          draftText = value;
+        });
+      })
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOptions({ daily: 'Daily', weekdays: 'Weekdays', weekends: 'Weekends' })
+          .setValue('daily')
+          .onChange((value) => {
+            draftSchedule =
+              value === 'weekdays' || value === 'weekends' ? value : 'daily';
+          });
+      })
+      .addButton((button) => {
+        button.setButtonText('Add').onClick(() => {
+          const text = draftText.trim();
+          const current = this.plugin.settings.recurringTasks;
+          if (!text) {
+            new Notice('Enter task text first.');
+            return;
+          }
+          if (current.some((item) => item.text === text)) {
+            new Notice('That recurring task already exists.');
+            return;
+          }
+          this.save({ recurringTasks: [...current, { text, days: draftSchedule }] });
+          this.display();
+        });
+      });
+  }
+
+  private widgetUriSettings(parent: HTMLElement): void {
+    new Setting(parent).setName('Phone widget links').setHeading();
+    parent.createDiv({
+      cls: 'setting-item-description mr-setting-example',
+      text: 'Trigger Meridiem actions from iOS Shortcuts, Android widgets, or desktop launchers using obsidian://meridiem links.',
+    });
+    const firstHabitId = this.plugin.settings.extraHabits[0]?.id ?? 'primary';
+    const examples = [
+      { label: 'Open today', uri: 'obsidian://meridiem?action=open-today' },
+      { label: 'Add to-do', uri: 'obsidian://meridiem?action=add-todo&text=Buy%20milk' },
+      { label: 'Add note', uri: 'obsidian://meridiem?action=add-note&text=Quick%20thought' },
+      { label: 'Add 2,000 steps', uri: 'obsidian://meridiem?action=log-metric&field=steps&value=2000&mode=add' },
+      { label: 'Mark habit clean', uri: `obsidian://meridiem?action=set-habit&id=${firstHabitId}&state=clean` },
+      { label: 'Set mood', uri: 'obsidian://meridiem?action=set-mood&value=locked-in' },
+      { label: 'Start focus timer', uri: 'obsidian://meridiem?action=start-focus&minutes=50' },
+    ];
+    const list = parent.createDiv({ cls: 'mr-setting-list' });
+    for (const example of examples) {
+      const row = list.createDiv({ cls: 'mr-setting-row' });
+      const meta = row.createDiv({ cls: 'mr-setting-row-main' });
+      meta.createSpan({ cls: 'mr-setting-row-label', text: example.label });
+      meta.createEl('code', { cls: 'mr-setting-row-id', text: example.uri });
+      const copy = row.createEl('button', {
+        cls: 'mr-setting-remove',
+        text: 'Copy',
+        attr: { type: 'button' },
+      });
+      copy.addEventListener('click', () => {
+        void navigator.clipboard
+          ?.writeText(example.uri)
+          .then(() => new Notice(`Copied ${example.label} link.`))
+          .catch(() => new Notice("Couldn't copy link automatically."));
+      });
+    }
   }
 
   private focusAndMealsSettings(parent: HTMLElement): void {
