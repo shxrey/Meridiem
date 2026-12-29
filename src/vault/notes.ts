@@ -2,6 +2,14 @@ import { normalizePath, type App, type TFile } from 'obsidian';
 import { isDailyFrontmatter, noteContent, readDaily } from '../core/daily';
 import { dailyNotePath, findDate, throwbackDates, type Throwback } from '../core/dates';
 import { habitStreak, type HabitStreak } from '../core/metrics';
+import {
+  extractSectionDetails,
+  insertScratchpadLine,
+  insertTodoLines,
+  parseRolloverItems,
+  type UncheckedTask,
+} from '../core/rollover';
+import { renderReviewMarkdown, type DayRecord, type PeriodSummary } from '../core/rollups';
 import { dayExcerpt, type DayExcerpt } from '../core/tasks';
 import type { DailyFrontmatter, IsoDate, MeridiemSettings } from '../types';
 import type { FrontmatterStore } from './store';
@@ -10,7 +18,7 @@ export interface ThrowbackNote extends Throwback {
   file: TFile;
 }
 
-/** Finds, creates and reads daily notes. */
+/** Finds, creates, reads and updates daily notes and review snapshots. */
 export class DailyNotes {
   private readonly creating = new Map<string, Promise<TFile>>();
   /** Obsidian empties a file's cache for a moment after each write; the last answer stands in. */
@@ -62,9 +70,79 @@ export class DailyNotes {
     return dayExcerpt(await this.app.vault.cachedRead(file));
   }
 
+  async readRecord(date: IsoDate): Promise<DayRecord | null> {
+    const file = this.find(date);
+    if (!file) return null;
+    const text = await this.app.vault.cachedRead(file);
+    const details = extractSectionDetails(text);
+    return {
+      date,
+      data: this.read(file),
+      win: details.win,
+      tomorrow: details.tomorrow,
+      big3Done: details.big3Done,
+      big3Total: details.big3Total,
+    };
+  }
+
+  async loadRange(dates: readonly IsoDate[]): Promise<Map<IsoDate, DayRecord>> {
+    const map = new Map<IsoDate, DayRecord>();
+    const found = await Promise.all(dates.map((date) => this.readRecord(date)));
+    for (const record of found) {
+      if (record) map.set(record.date, record);
+    }
+    return map;
+  }
+
+  async uncheckedTasks(date: IsoDate): Promise<UncheckedTask[]> {
+    const file = this.find(date);
+    if (!file) return [];
+    return parseRolloverItems(await this.app.vault.cachedRead(file));
+  }
+
+  async ensure(date: IsoDate): Promise<TFile> {
+    return this.find(date) ?? (await this.create(date));
+  }
+
+  async appendTodos(date: IsoDate, items: readonly string[]): Promise<TFile> {
+    const file = await this.ensure(date);
+    await this.app.vault.process(file, (text) => insertTodoLines(text, items));
+    return file;
+  }
+
+  async appendScratchpad(date: IsoDate, line: string, timestamp?: string): Promise<TFile> {
+    const file = await this.ensure(date);
+    await this.app.vault.process(file, (text) => insertScratchpadLine(text, line, timestamp));
+    return file;
+  }
+
+  async saveSnapshot(summary: PeriodSummary): Promise<TFile> {
+    const folder = normalizePath(this.settings().reviewFolder.trim() || 'Reviews');
+    await this.ensureFolders(`${folder}/placeholder.md`);
+    const slug = `${summary.period}-${summary.start}${summary.period === 'week' ? `-to-${summary.end}` : ''}`;
+    const path = normalizePath(`${folder}/${slug}.md`);
+    const content = renderReviewMarkdown(summary, this.settings().habitLabel);
+    const existing = this.app.vault.getFileByPath(path);
+    if (existing) {
+      await this.app.vault.modify(existing, content);
+      return existing;
+    }
+    return this.app.vault.create(path, content);
+  }
+
+  async writeExport(filename: string, content: string): Promise<string> {
+    const folder = normalizePath(this.settings().reviewFolder.trim() || 'Reviews');
+    const path = normalizePath(`${folder}/${filename}`);
+    await this.ensureFolders(path);
+    const existing = this.app.vault.getFileByPath(path);
+    if (existing) await this.app.vault.modify(existing, content);
+    else await this.app.vault.create(path, content);
+    return path;
+  }
+
   /** Opens the note for a day, writing it first if it doesn't exist. */
   async open(date: IsoDate, newTab = false): Promise<void> {
-    const file = this.find(date) ?? (await this.create(date));
+    const file = await this.ensure(date);
     await this.app.workspace.getLeaf(newTab).openFile(file);
   }
 
@@ -79,12 +157,16 @@ export class DailyNotes {
     return creation;
   }
 
-  private async write(path: string, date: IsoDate): Promise<TFile> {
+  private async ensureFolders(path: string): Promise<void> {
     const folders = path.split('/').slice(0, -1);
     for (let depth = 1; depth <= folders.length; depth += 1) {
       const folder = folders.slice(0, depth).join('/');
       if (!this.app.vault.getFolderByPath(folder)) await this.app.vault.createFolder(folder);
     }
+  }
+
+  private async write(path: string, date: IsoDate): Promise<TFile> {
+    await this.ensureFolders(path);
     const content = noteContent(date, this.settings().defaultCalorieTarget);
     return this.app.vault.create(path, content);
   }

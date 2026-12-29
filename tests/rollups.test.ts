@@ -1,0 +1,497 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeRollup,
+  heatmapLevel,
+  linearWeightTrend,
+  monthGrid,
+  periodRange,
+  renderReviewMarkdown,
+  shiftPeriod,
+  type DayRecord,
+} from '../src/core/rollups';
+import type { DailyFrontmatter } from '../src/types';
+
+function makeData(overrides: Partial<DailyFrontmatter> = {}): DailyFrontmatter {
+  return {
+    date: '2027-01-04',
+    alias: '',
+    weight: null,
+    steps: null,
+    habit: null,
+    caloriesIn: null,
+    caloriesTarget: null,
+    proteinG: null,
+    waterL: null,
+    sleepHours: null,
+    deepWorkHours: null,
+    workoutDone: null,
+    dayRating: null,
+    ...overrides,
+  };
+}
+
+function makeRecord(
+  date: string,
+  overrides: Partial<DailyFrontmatter> = {},
+  extra: Partial<Pick<DayRecord, 'win' | 'tomorrow' | 'big3Done' | 'big3Total'>> = {},
+): DayRecord {
+  return {
+    date,
+    data: makeData({ date, ...overrides }),
+    win: extra.win ?? '',
+    tomorrow: extra.tomorrow ?? '',
+    big3Done: extra.big3Done ?? 0,
+    big3Total: extra.big3Total ?? 0,
+  };
+}
+
+describe('periodRange', () => {
+  it('computes ISO week range and formats same-month, cross-month, and cross-year labels', () => {
+    const sameMonth = periodRange('2027-01-06', 'week');
+    expect(sameMonth.start).toBe('2027-01-04');
+    expect(sameMonth.end).toBe('2027-01-10');
+    expect(sameMonth.dates).toHaveLength(7);
+    expect(sameMonth.label).toBe('Week 01 · Jan 4–10, 2027');
+
+    const crossMonth = periodRange('2027-01-29', 'week');
+    expect(crossMonth.start).toBe('2027-01-25');
+    expect(crossMonth.end).toBe('2027-01-31');
+    expect(crossMonth.label).toBe('Week 04 · Jan 25–31, 2027');
+
+    const spanMonth = periodRange('2027-02-03', 'week');
+    expect(spanMonth.start).toBe('2027-02-01');
+    expect(spanMonth.end).toBe('2027-02-07');
+
+    const realCrossMonth = periodRange('2026-01-29', 'week');
+    expect(realCrossMonth.start).toBe('2026-01-26');
+    expect(realCrossMonth.end).toBe('2026-02-01');
+    expect(realCrossMonth.label).toBe('Week 05 · Jan 26–Feb 1, 2026');
+
+    const crossYear = periodRange('2026-12-30', 'week');
+    expect(crossYear.start).toBe('2026-12-28');
+    expect(crossYear.end).toBe('2027-01-03');
+    expect(crossYear.label).toBe('Week 53 · Dec 28, 2026–Jan 3, 2027');
+  });
+
+  it('computes month and year ranges including leap years', () => {
+    const feb2024 = periodRange('2024-02-15', 'month');
+    expect(feb2024.start).toBe('2024-02-01');
+    expect(feb2024.end).toBe('2024-02-29');
+    expect(feb2024.dates).toHaveLength(29);
+    expect(feb2024.label).toBe('February 2024');
+
+    const leapYear = periodRange('2024-06-10', 'year');
+    expect(leapYear.start).toBe('2024-01-01');
+    expect(leapYear.end).toBe('2024-12-31');
+    expect(leapYear.dates).toHaveLength(366);
+    expect(leapYear.label).toBe('2024');
+  });
+});
+
+describe('shiftPeriod', () => {
+  it('shifts weeks, months with day clamping, and years with Feb 29 clamping', () => {
+    expect(shiftPeriod('2027-01-04', 'week', 1)).toBe('2027-01-11');
+    expect(shiftPeriod('2027-01-04', 'week', -2)).toBe('2026-12-21');
+
+    expect(shiftPeriod('2027-01-31', 'month', 1)).toBe('2027-02-28');
+    expect(shiftPeriod('2024-01-31', 'month', 1)).toBe('2024-02-29');
+    expect(shiftPeriod('2027-01-15', 'month', -1)).toBe('2026-12-15');
+    expect(shiftPeriod('2027-01-15', 'month', -13)).toBe('2025-12-15');
+
+    expect(shiftPeriod('2024-02-29', 'year', 1)).toBe('2025-02-28');
+    expect(shiftPeriod('2024-02-29', 'year', 4)).toBe('2028-02-29');
+  });
+});
+
+describe('linearWeightTrend', () => {
+  it('returns null when fewer than 2 distinct dates are provided', () => {
+    expect(linearWeightTrend([], 70)).toBeNull();
+    expect(linearWeightTrend([{ date: '2027-01-01', weight: 76 }], 70)).toBeNull();
+    expect(
+      linearWeightTrend(
+        [
+          { date: '2027-01-01', weight: 76 },
+          { date: '2027-01-01', weight: 75.5 },
+        ],
+        70,
+      ),
+    ).toBeNull();
+  });
+
+  it('computes OLS slope, intercept, and projects goal date when heading toward goal', () => {
+    const trend = linearWeightTrend(
+      [
+        { date: '2027-01-08', weight: 75.3 },
+        { date: '2027-01-01', weight: 76.0 },
+      ],
+      70,
+    );
+    expect(trend).not.toBeNull();
+    expect(trend!.slopePerDay).toBeCloseTo(-0.1, 6);
+    expect(trend!.slopePerWeek).toBeCloseTo(-0.7, 6);
+    expect(trend!.intercept).toBeCloseTo(76.0, 6);
+    expect(trend!.projectedGoalDate).toBe('2027-03-02');
+  });
+
+  it('suppresses projection when goal is null, flat, wrong direction, or out of 1..1825 day range', () => {
+    const down = [
+      { date: '2027-01-01', weight: 76 },
+      { date: '2027-01-08', weight: 75.3 },
+    ];
+    expect(linearWeightTrend(down, null)?.projectedGoalDate).toBeNull();
+    expect(linearWeightTrend(down, 80)?.projectedGoalDate).toBeNull();
+    expect(linearWeightTrend(down, 75.29)?.projectedGoalDate).toBeNull();
+
+    const flat = [
+      { date: '2027-01-01', weight: 76 },
+      { date: '2027-01-10', weight: 76 },
+    ];
+    expect(linearWeightTrend(flat, 70)?.projectedGoalDate).toBeNull();
+
+    const slow = [
+      { date: '2027-01-01', weight: 76 },
+      { date: '2027-01-11', weight: 75.9 },
+    ];
+    expect(linearWeightTrend(slow, 50)?.projectedGoalDate).toBeNull();
+
+    const gain = [
+      { date: '2027-01-01', weight: 70 },
+      { date: '2027-01-08', weight: 70.7 },
+    ];
+    expect(linearWeightTrend(gain, 75)?.projectedGoalDate).toBe('2027-02-20');
+  });
+});
+
+describe('computeRollup', () => {
+  it('returns honest nulls for an entirely unlogged period', () => {
+    const summary = computeRollup('2027-01-06', 'week', () => null, {
+      weightGoal: 70,
+      stepGoal: 15_000,
+    });
+    expect(summary).toMatchObject({
+      period: 'week',
+      start: '2027-01-04',
+      end: '2027-01-10',
+      totalDays: 7,
+      loggedDays: 0,
+      avgWeight: null,
+      startWeight: null,
+      endWeight: null,
+      weightDelta: null,
+      weightTrend: null,
+      totalSteps: 0,
+      avgSteps: null,
+      stepGoalDays: 0,
+      habitCleanDays: 0,
+      habitResetDays: 0,
+      habitLoggedDays: 0,
+      habitRate: null,
+      longestStreak: 0,
+      avgCaloriesIn: null,
+      avgCaloriesGap: null,
+      totalCaloriesGap: null,
+      avgProteinG: null,
+      totalDeepWork: 0,
+      avgDeepWork: null,
+      workoutDays: 0,
+      avgRating: null,
+      avgWaterL: null,
+      avgSleepH: null,
+      big3Done: 0,
+      big3Total: 0,
+      days: [],
+    });
+  });
+
+  it('aggregates all metrics accurately and handles gaps, streaks, and partial calories', () => {
+    const records = new Map<string, DayRecord>([
+      [
+        '2027-01-04',
+        makeRecord(
+          '2027-01-04',
+          {
+            weight: 76.0,
+            steps: 15_000,
+            habit: true,
+            caloriesIn: 2000,
+            caloriesTarget: 2200,
+            proteinG: 160,
+            deepWorkHours: 3.5,
+            workoutDone: true,
+            dayRating: 8,
+            waterL: 4.5,
+            sleepHours: 7.5,
+          },
+          { win: 'Hit PR', tomorrow: 'Read OS', big3Done: 2, big3Total: 3 },
+        ),
+      ],
+      [
+        '2027-01-05',
+        makeRecord(
+          '2027-01-05',
+          {
+            weight: 75.8,
+            steps: 12_000,
+            habit: true,
+            caloriesIn: 2400,
+            caloriesTarget: null,
+            proteinG: 150,
+            deepWorkHours: 2.25,
+            workoutDone: false,
+            dayRating: 7,
+            waterL: 5.0,
+            sleepHours: 8.0,
+          },
+          { win: '', tomorrow: '', big3Done: 3, big3Total: 3 },
+        ),
+      ],
+      [
+        '2027-01-06',
+        makeRecord('2027-01-06', {
+          habit: false,
+          caloriesIn: 1800,
+          caloriesTarget: 2200,
+        }),
+      ],
+      [
+        '2027-01-08',
+        makeRecord('2027-01-08', {
+          weight: 75.2,
+          steps: 16_000,
+          habit: true,
+          deepWorkHours: 4.0,
+          workoutDone: true,
+          dayRating: 9,
+        }),
+      ],
+      [
+        '2027-01-09',
+        makeRecord('2027-01-09', {
+          habit: null,
+        }),
+      ],
+    ]);
+
+    const summary = computeRollup('2027-01-06', 'week', (date) => records.get(date) ?? null, {
+      weightGoal: 70,
+      stepGoal: 15_000,
+    });
+
+    expect(summary.loggedDays).toBe(5);
+    expect(summary.days.map((d) => d.date)).toEqual([
+      '2027-01-04',
+      '2027-01-05',
+      '2027-01-06',
+      '2027-01-08',
+      '2027-01-09',
+    ]);
+    expect(summary.startWeight).toBe(76.0);
+    expect(summary.endWeight).toBe(75.2);
+    expect(summary.weightDelta).toBe(-0.8);
+    expect(summary.avgWeight).toBe(75.67);
+    expect(summary.weightTrend).not.toBeNull();
+    expect(summary.totalSteps).toBe(43_000);
+    expect(summary.avgSteps).toBe(14_333);
+    expect(summary.stepGoalDays).toBe(2);
+    expect(summary.habitCleanDays).toBe(3);
+    expect(summary.habitResetDays).toBe(1);
+    expect(summary.habitLoggedDays).toBe(4);
+    expect(summary.habitRate).toBe(75);
+    expect(summary.longestStreak).toBe(2);
+    expect(summary.avgCaloriesIn).toBe(2067);
+    expect(summary.totalCaloriesGap).toBe(-600);
+    expect(summary.avgCaloriesGap).toBe(-300);
+    expect(summary.avgProteinG).toBe(155);
+    expect(summary.totalDeepWork).toBe(9.75);
+    expect(summary.avgDeepWork).toBe(3.25);
+    expect(summary.workoutDays).toBe(2);
+    expect(summary.avgRating).toBe(8);
+    expect(summary.avgWaterL).toBe(4.75);
+    expect(summary.avgSleepH).toBe(7.75);
+    expect(summary.big3Done).toBe(5);
+    expect(summary.big3Total).toBe(6);
+  });
+
+  it('tracks longestStreak when a later streak beats an earlier one and skips step goals when unset', () => {
+    const records = new Map<string, DayRecord>([
+      ['2027-01-04', makeRecord('2027-01-04', { habit: true, steps: 20_000 })],
+      ['2027-01-06', makeRecord('2027-01-06', { habit: true })],
+      ['2027-01-07', makeRecord('2027-01-07', { habit: true })],
+      ['2027-01-08', makeRecord('2027-01-08', { habit: true })],
+    ]);
+    const summary = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
+      weightGoal: null,
+      stepGoal: null,
+    });
+    expect(summary.longestStreak).toBe(3);
+    expect(summary.stepGoalDays).toBe(0);
+  });
+});
+
+describe('heatmapLevel', () => {
+  const s = { stepGoal: 10_000 };
+
+  it('returns 0 for null records', () => {
+    expect(heatmapLevel(null, 'rating', s)).toBe(0);
+  });
+
+  it('scales rating levels', () => {
+    expect(heatmapLevel(makeRecord('2027-01-04', { dayRating: null }), 'rating', s)).toBe(0);
+    expect(heatmapLevel(makeRecord('2027-01-04', { dayRating: 3 }), 'rating', s)).toBe(1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { dayRating: 6 }), 'rating', s)).toBe(2);
+    expect(heatmapLevel(makeRecord('2027-01-04', { dayRating: 8 }), 'rating', s)).toBe(3);
+    expect(heatmapLevel(makeRecord('2027-01-04', { dayRating: 10 }), 'rating', s)).toBe(4);
+  });
+
+  it('scales steps levels and defaults null/non-positive goal to 10000', () => {
+    expect(heatmapLevel(makeRecord('2027-01-04', { steps: null }), 'steps', s)).toBe(0);
+    expect(heatmapLevel(makeRecord('2027-01-04', { steps: 4999 }), 'steps', { stepGoal: null })).toBe(1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { steps: 5000 }), 'steps', { stepGoal: 0 })).toBe(2);
+    expect(heatmapLevel(makeRecord('2027-01-04', { steps: 8000 }), 'steps', s)).toBe(3);
+    expect(heatmapLevel(makeRecord('2027-01-04', { steps: 10_000 }), 'steps', s)).toBe(4);
+  });
+
+  it('maps habit and workout booleans to 4, -1, and 0', () => {
+    expect(heatmapLevel(makeRecord('2027-01-04', { habit: true }), 'habit', s)).toBe(4);
+    expect(heatmapLevel(makeRecord('2027-01-04', { habit: false }), 'habit', s)).toBe(-1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { habit: null }), 'habit', s)).toBe(0);
+
+    expect(heatmapLevel(makeRecord('2027-01-04', { workoutDone: true }), 'workout', s)).toBe(4);
+    expect(heatmapLevel(makeRecord('2027-01-04', { workoutDone: false }), 'workout', s)).toBe(-1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { workoutDone: null }), 'workout', s)).toBe(0);
+  });
+
+  it('scales deepWork levels', () => {
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: null }), 'deepWork', s)).toBe(0);
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: 0 }), 'deepWork', s)).toBe(0);
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: 1.5 }), 'deepWork', s)).toBe(1);
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: 3 }), 'deepWork', s)).toBe(2);
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: 5.9 }), 'deepWork', s)).toBe(3);
+    expect(heatmapLevel(makeRecord('2027-01-04', { deepWorkHours: 6 }), 'deepWork', s)).toBe(4);
+  });
+
+  it('scales calories adherence levels', () => {
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: 2000, caloriesTarget: null }), 'calories', s),
+    ).toBe(0);
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: null, caloriesTarget: 2000 }), 'calories', s),
+    ).toBe(0);
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: 2050, caloriesTarget: 2000 }), 'calories', s),
+    ).toBe(4);
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: 2250, caloriesTarget: 2000 }), 'calories', s),
+    ).toBe(3);
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: 2500, caloriesTarget: 2000 }), 'calories', s),
+    ).toBe(2);
+    expect(
+      heatmapLevel(makeRecord('2027-01-04', { caloriesIn: 2501, caloriesTarget: 2000 }), 'calories', s),
+    ).toBe(1);
+  });
+});
+
+describe('monthGrid', () => {
+  it('builds Monday-first 7-column rows padded with nulls', () => {
+    // February 2027 starts on Monday and has 28 days (exact 4x7 grid).
+    const feb = monthGrid(2027, 2);
+    expect(feb).toHaveLength(4);
+    expect(feb[0]?.[0]).toBe('2027-02-01');
+    expect(feb[3]?.[6]).toBe('2027-02-28');
+
+    // January 2027 starts on Friday (4 leading nulls) and ends on Sunday (0 trailing nulls).
+    const jan = monthGrid(2027, 1);
+    expect(jan).toHaveLength(5);
+    expect(jan[0]).toEqual([null, null, null, null, '2027-01-01', '2027-01-02', '2027-01-03']);
+
+    // March 2027 starts on Monday and has 31 days (4 trailing nulls).
+    const mar = monthGrid(2027, 3);
+    expect(mar).toHaveLength(5);
+    expect(mar[4]).toEqual(['2027-03-29', '2027-03-30', '2027-03-31', null, null, null, null]);
+  });
+});
+
+describe('renderReviewMarkdown', () => {
+  it('renders pure Markdown for populated summaries with and without projected goal date', () => {
+    const records = new Map<string, DayRecord>([
+      [
+        '2027-01-04',
+        makeRecord(
+          '2027-01-04',
+          {
+            weight: 76,
+            steps: 15_000,
+            habit: true,
+            caloriesIn: 2250,
+            caloriesTarget: 2200,
+            proteinG: 165,
+            deepWorkHours: 4,
+            workoutDone: true,
+            dayRating: 8,
+            waterL: 5,
+            sleepHours: 7.5,
+          },
+          { win: 'Shipped core', tomorrow: 'Write UI', big3Done: 3, big3Total: 3 },
+        ),
+      ],
+      [
+        '2027-01-05',
+        makeRecord('2027-01-05', {
+          weight: 75.8,
+          habit: true,
+        }),
+      ],
+    ]);
+
+    const withGoal = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
+      weightGoal: 70,
+      stepGoal: 15_000,
+    });
+    const md = renderReviewMarkdown(withGoal, 'Clean streak');
+    expect(md).toContain('type: meridiem-review');
+    expect(md).toContain('period: week');
+    expect(md).toContain('start: 2027-01-04');
+    expect(md).toContain('end: 2027-01-10');
+    expect(md).toContain('| Clean streak | 2/2 (100% · best streak 2) |');
+    expect(md).toContain('goal projected');
+    expect(md).toContain('avg +50 · total +50');
+    expect(md).toContain('- **2027-01-04:** Shipped core');
+    expect(md).toContain('- **2027-01-04:** Write UI');
+
+    const noGoal = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
+      weightGoal: null,
+      stepGoal: 15_000,
+    });
+    const mdNoGoal = renderReviewMarkdown(noGoal, 'Clean streak');
+    expect(mdNoGoal).not.toContain('goal projected');
+    expect(mdNoGoal).toContain('-1.4/wk');
+  });
+
+  it('renders honest dashes and empty placeholders when nothing is logged', () => {
+    const empty = computeRollup('2027-01-04', 'week', () => null, {
+      weightGoal: 70,
+      stepGoal: 15_000,
+    });
+    const md = renderReviewMarkdown(empty, 'Focus');
+    expect(md).toContain('| Weight range | — |');
+    expect(md).toContain('| Weight trend | — |');
+    expect(md).toContain('| Focus | — |');
+    expect(md).toContain('_No wins logged._');
+    expect(md).toContain('_No notes logged._');
+  });
+
+  it('renders positive weight trend sign correctly', () => {
+    const records = new Map<string, DayRecord>([
+      ['2027-01-04', makeRecord('2027-01-04', { weight: 70 })],
+      ['2027-01-05', makeRecord('2027-01-05', { weight: 70.2 })],
+    ]);
+    const gain = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
+      weightGoal: null,
+      stepGoal: null,
+    });
+    const md = renderReviewMarkdown(gain, 'Habit');
+    expect(md).toContain('70 → 70.2 (+0.2)');
+    expect(md).toContain('+1.4/wk');
+  });
+});

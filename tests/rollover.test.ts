@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import {
+  extractSectionDetails,
+  insertScratchpadLine,
+  insertTodoLines,
+  parseRolloverItems,
+} from '../src/core/rollover';
+
+const SAMPLE_NOTE = `---
+date: 2027-01-04
+type: meridiem-daily
+---
+
+# Monday, January 4, 2027
+
+## Big 3
+- [x] **01** Finish core engine
+- [ ] **02** Review PRs
+- [ ] **03** 
+
+## To-Do
+- [x] Morning walk
+- [ ] Buy whey isolate
+- [ ] 
+
+## Scratchpad
+- 
+
+## Check-in
+- **Win:** Zero missed commits
+- **Tomorrow:** Polish UI
+
+## Pictures
+- **Win:** Ignore this later section line
+`;
+
+describe('extractSectionDetails & parseRolloverItems', () => {
+  it('extracts Big 3 counts, unchecked items without Big 3 prefix, and check-in bullets', () => {
+    const details = extractSectionDetails(SAMPLE_NOTE);
+    expect(details).toEqual({
+      win: 'Zero missed commits',
+      tomorrow: 'Polish UI',
+      big3Done: 1,
+      big3Total: 2,
+      unchecked: [
+        { section: 'big3', text: 'Review PRs', raw: '- [ ] **02** Review PRs' },
+        { section: 'todo', text: 'Buy whey isolate', raw: '- [ ] Buy whey isolate' },
+      ],
+    });
+    expect(parseRolloverItems(SAMPLE_NOTE)).toEqual(details.unchecked);
+  });
+
+  it('handles missing check-in section, blank check-in values, and code fences inside check-in', () => {
+    expect(extractSectionDetails('# Plain\n## Big 3\n- [ ] **01** \n')).toEqual({
+      win: '',
+      tomorrow: '',
+      big3Done: 0,
+      big3Total: 0,
+      unchecked: [],
+    });
+
+    const withFence = [
+      '## Check-in',
+      '```md',
+      '- **Win:** fenced win',
+      '```',
+      '- **Win:** real win',
+      '- **Win:** duplicate win',
+      '- **Tomorrow:** real tomorrow',
+      '- **Tomorrow:** duplicate tomorrow',
+      '## Pictures',
+    ].join('\n');
+    expect(extractSectionDetails(withFence)).toMatchObject({
+      win: 'fenced win',
+      tomorrow: 'real tomorrow',
+    });
+
+    const emptyCheckinEnd = '## Check-in\n- **Win:** Only win\n';
+    expect(extractSectionDetails(emptyCheckinEnd)).toMatchObject({
+      win: 'Only win',
+      tomorrow: '',
+    });
+  });
+
+  it('ignores non-matching lines gracefully', () => {
+    const text = '## Check-in\njust a note\n';
+    expect(extractSectionDetails(text)).toMatchObject({ win: '', tomorrow: '' });
+  });
+});
+
+describe('insertTodoLines', () => {
+  it('returns text unchanged when all items are blank', () => {
+    expect(insertTodoLines(SAMPLE_NOTE, ['', '   '])).toBe(SAMPLE_NOTE);
+  });
+
+  it('inserts items before trailing empty placeholder tasks and preserves LF', () => {
+    const updated = insertTodoLines(SAMPLE_NOTE, ['Task A', '  Task B  ', ' ']);
+    expect(updated).toContain(
+      '- [x] Morning walk\n- [ ] Buy whey isolate\n- [ ] Task A\n- [ ] Task B\n- [ ] \n\n## Scratchpad',
+    );
+  });
+
+  it('inserts right under an empty To-Do heading and preserves CRLF', () => {
+    const crlf = '## To-Do\r\n- [ ] \r\n\r\n## Scratchpad\r\n- \r\n';
+    const updated = insertTodoLines(crlf, ['Rollover 1']);
+    expect(updated).toBe('## To-Do\r\n- [ ] Rollover 1\r\n- [ ] \r\n\r\n## Scratchpad\r\n- \r\n');
+  });
+
+  it('handles To-Do section at end of file with no placeholders', () => {
+    expect(insertTodoLines('## To-Do\n', ['Alpha'])).toBe('## To-Do\n- [ ] Alpha\n');
+  });
+
+  it('appends a new To-Do section when missing', () => {
+    expect(insertTodoLines('', ['First'])).toBe('## To-Do\n- [ ] First\n');
+    expect(insertTodoLines('# Note', ['First'])).toBe('# Note\n\n## To-Do\n- [ ] First\n');
+    expect(insertTodoLines('# Note\n', ['First'])).toBe('# Note\n\n## To-Do\n- [ ] First\n');
+  });
+});
+
+describe('insertScratchpadLine', () => {
+  it('returns text unchanged for blank lines', () => {
+    expect(insertScratchpadLine(SAMPLE_NOTE, '   ')).toBe(SAMPLE_NOTE);
+  });
+
+  it('replaces a lone empty dash placeholder and supports optional timestamp', () => {
+    expect(insertScratchpadLine(SAMPLE_NOTE, 'Quick thought', '09:42')).toContain(
+      '## Scratchpad\n- 09:42 Quick thought\n\n## Check-in',
+    );
+    expect(insertScratchpadLine(SAMPLE_NOTE, 'Plain thought')).toContain(
+      '## Scratchpad\n- Plain thought\n\n## Check-in',
+    );
+    expect(insertScratchpadLine(SAMPLE_NOTE, 'Blank stamp', '   ')).toContain(
+      '## Scratchpad\n- Blank stamp\n\n## Check-in',
+    );
+  });
+
+  it('appends after existing Scratchpad lines and skips frontmatter/fences when locating heading', () => {
+    const text = [
+      '---',
+      'title: scratchpad',
+      '---',
+      '```md',
+      '## Scratchpad',
+      '```',
+      '## Scratchpad',
+      '- existing entry',
+      '',
+      '## Check-in',
+    ].join('\n');
+    expect(insertScratchpadLine(text, 'second')).toContain(
+      '## Scratchpad\n- existing entry\n- second\n\n## Check-in',
+    );
+
+    const singleNonEmpty = '## Scratchpad\n- filled\n';
+    expect(insertScratchpadLine(singleNonEmpty, 'next')).toBe(
+      '## Scratchpad\n- filled\n- next\n',
+    );
+  });
+
+  it('creates Scratchpad when missing and ignores headings inside frontmatter/fences', () => {
+    expect(insertScratchpadLine('', 'Idea')).toBe('## Scratchpad\n- Idea\n');
+    expect(insertScratchpadLine('# Note', 'Idea')).toBe('# Note\n\n## Scratchpad\n- Idea\n');
+    expect(insertScratchpadLine('# Note\n', 'Idea')).toBe('# Note\n\n## Scratchpad\n- Idea\n');
+
+    const emptyScratchpad = '## Scratchpad\n';
+    expect(insertScratchpadLine(emptyScratchpad, 'First')).toBe('## Scratchpad\n- First\n');
+  });
+});

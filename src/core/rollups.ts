@@ -1,0 +1,462 @@
+import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
+import type {
+  DailyFrontmatter,
+  HeatmapMetric,
+  IsoDate,
+  MeridiemSettings,
+  ReviewPeriod,
+} from '../types';
+
+export interface DayRecord {
+  date: IsoDate;
+  data: DailyFrontmatter;
+  win: string;
+  tomorrow: string;
+  big3Done: number;
+  big3Total: number;
+}
+
+export interface LinearTrend {
+  slopePerDay: number;
+  slopePerWeek: number;
+  intercept: number;
+  projectedGoalDate: IsoDate | null;
+}
+
+export interface PeriodSummary {
+  period: ReviewPeriod;
+  start: IsoDate;
+  end: IsoDate;
+  label: string;
+  totalDays: number;
+  loggedDays: number;
+  avgWeight: number | null;
+  startWeight: number | null;
+  endWeight: number | null;
+  weightDelta: number | null;
+  weightTrend: LinearTrend | null;
+  totalSteps: number;
+  avgSteps: number | null;
+  stepGoalDays: number;
+  habitCleanDays: number;
+  habitResetDays: number;
+  habitLoggedDays: number;
+  habitRate: number | null;
+  longestStreak: number;
+  avgCaloriesIn: number | null;
+  avgCaloriesGap: number | null;
+  totalCaloriesGap: number | null;
+  avgProteinG: number | null;
+  totalDeepWork: number;
+  avgDeepWork: number | null;
+  workoutDays: number;
+  avgRating: number | null;
+  avgWaterL: number | null;
+  avgSleepH: number | null;
+  big3Done: number;
+  big3Total: number;
+  days: DayRecord[];
+}
+
+const DEFAULT_STEP_GOAL = 10_000;
+const MIN_GOAL_SLOPE = 0.005;
+const MAX_GOAL_HORIZON_DAYS = 1825;
+
+const pad2 = (value: number): string => String(value).padStart(2, '0');
+const pad4 = (value: number): string => String(value).padStart(4, '0');
+const round1 = (value: number): number => Math.round(value * 10) / 10;
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+function dateParts(date: IsoDate): { year: number; month: number; day: number } {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  return { year, month, day };
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function mean(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  let sum = 0;
+  for (const value of values) sum += value;
+  return sum / values.length;
+}
+
+function weekLabel(start: IsoDate, end: IsoDate): string {
+  const startParts = dateParts(start);
+  const endParts = dateParts(end);
+  if (startParts.year !== endParts.year) {
+    return `Week ${formatDate(start, 'WW · MMM D, YYYY')}–${formatDate(end, 'MMM D, YYYY')}`;
+  }
+  if (startParts.month !== endParts.month) {
+    return `Week ${formatDate(start, 'WW · MMM D')}–${formatDate(end, 'MMM D, YYYY')}`;
+  }
+  return `Week ${formatDate(start, 'WW · MMM D')}–${formatDate(end, 'D, YYYY')}`;
+}
+
+export function periodRange(
+  anchor: IsoDate,
+  period: ReviewPeriod,
+): { start: IsoDate; end: IsoDate; label: string; dates: IsoDate[] } {
+  if (period === 'week') {
+    const dates = weekOf(anchor).days;
+    const start = dates[0] as IsoDate;
+    const end = dates[6] as IsoDate;
+    return { start, end, label: weekLabel(start, end), dates };
+  }
+  const { year } = dateParts(anchor);
+  if (period === 'month') {
+    const { month } = dateParts(anchor);
+    const last = daysInMonth(year, month);
+    const prefix = `${pad4(year)}-${pad2(month)}`;
+    const dates = Array.from({ length: last }, (_, index) => `${prefix}-${pad2(index + 1)}`);
+    const start = `${prefix}-01`;
+    const end = `${prefix}-${pad2(last)}`;
+    return { start, end, label: formatDate(start, 'MMMM YYYY'), dates };
+  }
+  const start = `${pad4(year)}-01-01`;
+  const end = `${pad4(year)}-12-31`;
+  const count = dayNumber(end) - dayNumber(start) + 1;
+  const dates = Array.from({ length: count }, (_, index) => addDays(start, index));
+  return { start, end, label: pad4(year), dates };
+}
+
+export function shiftPeriod(anchor: IsoDate, period: ReviewPeriod, delta: number): IsoDate {
+  if (period === 'week') return addDays(anchor, delta * 7);
+  const { year, month, day } = dateParts(anchor);
+  if (period === 'month') {
+    const totalMonths = year * 12 + (month - 1) + delta;
+    const targetYear = Math.floor(totalMonths / 12);
+    const targetMonth = (((totalMonths % 12) + 12) % 12) + 1;
+    const clampedDay = Math.min(day, daysInMonth(targetYear, targetMonth));
+    return `${pad4(targetYear)}-${pad2(targetMonth)}-${pad2(clampedDay)}`;
+  }
+  const targetYear = year + delta;
+  const clampedDay = Math.min(day, daysInMonth(targetYear, month));
+  return `${pad4(targetYear)}-${pad2(month)}-${pad2(clampedDay)}`;
+}
+
+export function linearWeightTrend(
+  points: readonly { date: IsoDate; weight: number }[],
+  goal: number | null,
+): LinearTrend | null {
+  if (points.length < 2) return null;
+  const sorted = points
+    .map((point) => ({ date: point.date, day: dayNumber(point.date), weight: point.weight }))
+    .sort((left, right) => left.day - right.day);
+
+  const distinctDays = new Set(sorted.map((point) => point.day));
+  if (distinctDays.size < 2) return null;
+
+  const first = sorted[0] as { date: IsoDate; day: number; weight: number };
+  const last = sorted[sorted.length - 1] as { date: IsoDate; day: number; weight: number };
+  const x0 = first.day;
+
+  let sumX = 0;
+  let sumY = 0;
+  for (const point of sorted) {
+    sumX += point.day - x0;
+    sumY += point.weight;
+  }
+  const meanX = sumX / sorted.length;
+  const meanY = sumY / sorted.length;
+
+  let numerator = 0;
+  let denominator = 0;
+  for (const point of sorted) {
+    const dx = point.day - x0 - meanX;
+    numerator += dx * (point.weight - meanY);
+    denominator += dx * dx;
+  }
+
+  const slopePerDay = numerator / denominator;
+  const intercept = meanY - slopePerDay * meanX;
+  const slopePerWeek = slopePerDay * 7;
+
+  let projectedGoalDate: IsoDate | null = null;
+  if (goal !== null && Math.abs(slopePerDay) >= MIN_GOAL_SLOPE) {
+    const lastProjected = intercept + slopePerDay * (last.day - x0);
+    const remaining = goal - lastProjected;
+    if (remaining * slopePerDay > 0) {
+      const daysToGoal = Math.round(remaining / slopePerDay);
+      if (daysToGoal >= 1 && daysToGoal <= MAX_GOAL_HORIZON_DAYS) {
+        projectedGoalDate = addDays(last.date, daysToGoal);
+      }
+    }
+  }
+
+  return { slopePerDay, slopePerWeek, intercept, projectedGoalDate };
+}
+
+export function computeRollup(
+  anchor: IsoDate,
+  period: ReviewPeriod,
+  lookup: (date: IsoDate) => DayRecord | null,
+  settings: Pick<MeridiemSettings, 'weightGoal' | 'stepGoal'>,
+): PeriodSummary {
+  const range = periodRange(anchor, period);
+  const days: DayRecord[] = [];
+  const weights: number[] = [];
+  const weightPoints: { date: IsoDate; weight: number }[] = [];
+  const stepsValues: number[] = [];
+  const caloriesValues: number[] = [];
+  const calorieGaps: number[] = [];
+  const proteinValues: number[] = [];
+  const deepWorkValues: number[] = [];
+  const ratingValues: number[] = [];
+  const waterValues: number[] = [];
+  const sleepValues: number[] = [];
+
+  let totalSteps = 0;
+  let stepGoalDays = 0;
+  let habitCleanDays = 0;
+  let habitResetDays = 0;
+  let currentStreak = 0;
+  let longestStreak = 0;
+  let totalDeepWork = 0;
+  let workoutDays = 0;
+  let big3Done = 0;
+  let big3Total = 0;
+
+  for (const date of range.dates) {
+    const record = lookup(date);
+    if (!record) {
+      currentStreak = 0;
+      continue;
+    }
+    days.push(record);
+    const { data } = record;
+
+    if (data.weight !== null) {
+      weights.push(data.weight);
+      weightPoints.push({ date, weight: data.weight });
+    }
+    if (data.steps !== null) {
+      stepsValues.push(data.steps);
+      totalSteps += data.steps;
+      if (settings.stepGoal !== null && settings.stepGoal > 0 && data.steps >= settings.stepGoal) {
+        stepGoalDays += 1;
+      }
+    }
+    if (data.habit === true) {
+      habitCleanDays += 1;
+      currentStreak += 1;
+      if (currentStreak > longestStreak) longestStreak = currentStreak;
+    } else {
+      currentStreak = 0;
+      if (data.habit === false) habitResetDays += 1;
+    }
+    if (data.caloriesIn !== null) {
+      caloriesValues.push(data.caloriesIn);
+      if (data.caloriesTarget !== null) {
+        calorieGaps.push(Math.round(data.caloriesIn - data.caloriesTarget));
+      }
+    }
+    if (data.proteinG !== null) proteinValues.push(data.proteinG);
+    if (data.deepWorkHours !== null) {
+      deepWorkValues.push(data.deepWorkHours);
+      totalDeepWork += data.deepWorkHours;
+    }
+    if (data.workoutDone === true) workoutDays += 1;
+    if (data.dayRating !== null) ratingValues.push(data.dayRating);
+    if (data.waterL !== null) waterValues.push(data.waterL);
+    if (data.sleepHours !== null) sleepValues.push(data.sleepHours);
+    big3Done += record.big3Done;
+    big3Total += record.big3Total;
+  }
+
+  const startWeight = weights.length > 0 ? (weights[0] as number) : null;
+  const endWeight = weights.length > 0 ? (weights[weights.length - 1] as number) : null;
+  const weightDelta =
+    startWeight !== null && endWeight !== null ? round2(endWeight - startWeight) : null;
+  const avgWeightRaw = mean(weights);
+  const avgStepsRaw = mean(stepsValues);
+  const habitLoggedDays = habitCleanDays + habitResetDays;
+  const avgCaloriesInRaw = mean(caloriesValues);
+  const totalCaloriesGap =
+    calorieGaps.length === 0 ? null : calorieGaps.reduce((sum, gap) => sum + gap, 0);
+  const avgCaloriesGap =
+    totalCaloriesGap === null ? null : Math.round(totalCaloriesGap / calorieGaps.length);
+  const avgProteinRaw = mean(proteinValues);
+  const roundedDeepWork = round2(totalDeepWork);
+  const avgDeepWork =
+    deepWorkValues.length === 0 ? null : round2(roundedDeepWork / deepWorkValues.length);
+  const avgRatingRaw = mean(ratingValues);
+  const avgWaterRaw = mean(waterValues);
+  const avgSleepRaw = mean(sleepValues);
+
+  return {
+    period,
+    start: range.start,
+    end: range.end,
+    label: range.label,
+    totalDays: range.dates.length,
+    loggedDays: days.length,
+    avgWeight: avgWeightRaw === null ? null : round2(avgWeightRaw),
+    startWeight,
+    endWeight,
+    weightDelta,
+    weightTrend: linearWeightTrend(weightPoints, settings.weightGoal),
+    totalSteps,
+    avgSteps: avgStepsRaw === null ? null : Math.round(avgStepsRaw),
+    stepGoalDays,
+    habitCleanDays,
+    habitResetDays,
+    habitLoggedDays,
+    habitRate: habitLoggedDays === 0 ? null : Math.round((habitCleanDays / habitLoggedDays) * 100),
+    longestStreak,
+    avgCaloriesIn: avgCaloriesInRaw === null ? null : Math.round(avgCaloriesInRaw),
+    avgCaloriesGap,
+    totalCaloriesGap,
+    avgProteinG: avgProteinRaw === null ? null : Math.round(avgProteinRaw),
+    totalDeepWork: roundedDeepWork,
+    avgDeepWork,
+    workoutDays,
+    avgRating: avgRatingRaw === null ? null : round1(avgRatingRaw),
+    avgWaterL: avgWaterRaw === null ? null : round2(avgWaterRaw),
+    avgSleepH: avgSleepRaw === null ? null : round2(avgSleepRaw),
+    big3Done,
+    big3Total,
+    days,
+  };
+}
+
+export function heatmapLevel(
+  record: DayRecord | null,
+  metric: HeatmapMetric,
+  settings: Pick<MeridiemSettings, 'stepGoal'>,
+): number {
+  if (!record) return 0;
+  const { data } = record;
+  switch (metric) {
+    case 'rating':
+      if (data.dayRating === null) return 0;
+      if (data.dayRating <= 3) return 1;
+      if (data.dayRating <= 6) return 2;
+      if (data.dayRating <= 8) return 3;
+      return 4;
+    case 'steps': {
+      if (data.steps === null) return 0;
+      const goal =
+        settings.stepGoal !== null && settings.stepGoal > 0 ? settings.stepGoal : DEFAULT_STEP_GOAL;
+      const ratio = data.steps / goal;
+      if (ratio >= 1) return 4;
+      if (ratio >= 0.8) return 3;
+      if (ratio >= 0.5) return 2;
+      return 1;
+    }
+    case 'habit':
+      if (data.habit === true) return 4;
+      if (data.habit === false) return -1;
+      return 0;
+    case 'workout':
+      if (data.workoutDone === true) return 4;
+      if (data.workoutDone === false) return -1;
+      return 0;
+    case 'deepWork':
+      if (data.deepWorkHours === null || data.deepWorkHours <= 0) return 0;
+      if (data.deepWorkHours < 2) return 1;
+      if (data.deepWorkHours < 4) return 2;
+      if (data.deepWorkHours < 6) return 3;
+      return 4;
+    case 'calories': {
+      if (data.caloriesIn === null || data.caloriesTarget === null) return 0;
+      const gap = Math.abs(data.caloriesIn - data.caloriesTarget);
+      if (gap <= 50) return 4;
+      if (gap <= 250) return 3;
+      if (gap <= 500) return 2;
+      return 1;
+    }
+  }
+}
+
+export function monthGrid(year: number, month: number): (IsoDate | null)[][] {
+  const prefix = `${pad4(year)}-${pad2(month)}`;
+  const startOffset = weekdayIndex(`${prefix}-01`);
+  const total = daysInMonth(year, month);
+  const cells: (IsoDate | null)[] = Array.from({ length: startOffset }, () => null);
+  for (let day = 1; day <= total; day += 1) {
+    cells.push(`${prefix}-${pad2(day)}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const rows: (IsoDate | null)[][] = [];
+  for (let index = 0; index < cells.length; index += 7) {
+    rows.push(cells.slice(index, index + 7));
+  }
+  return rows;
+}
+
+const fmt = (value: number | null, suffix = ''): string =>
+  value === null ? '—' : `${value}${suffix}`;
+
+const fmtSigned = (value: number | null, suffix = ''): string => {
+  if (value === null) return '—';
+  return `${value > 0 ? '+' : ''}${value}${suffix}`;
+};
+
+export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string): string {
+  const weightRange =
+    summary.startWeight !== null && summary.endWeight !== null
+      ? `${summary.startWeight} → ${summary.endWeight} (${fmtSigned(summary.weightDelta)})`
+      : '—';
+  const trendText = summary.weightTrend
+    ? `${fmtSigned(round2(summary.weightTrend.slopePerWeek))}/wk${
+        summary.weightTrend.projectedGoalDate
+          ? ` (goal projected ${summary.weightTrend.projectedGoalDate})`
+          : ''
+      }`
+    : '—';
+  const habitText =
+    summary.habitLoggedDays === 0
+      ? '—'
+      : `${summary.habitCleanDays}/${summary.habitLoggedDays} (${summary.habitRate}% · best streak ${summary.longestStreak})`;
+
+  const lines: string[] = [
+    '---',
+    'type: meridiem-review',
+    `period: ${summary.period}`,
+    `start: ${summary.start}`,
+    `end: ${summary.end}`,
+    '---',
+    '',
+    `# ${summary.label}`,
+    '',
+    '| Metric | Value |',
+    '| :--- | :--- |',
+    `| Logged days | ${summary.loggedDays}/${summary.totalDays} |`,
+    `| Avg weight | ${fmt(summary.avgWeight)} |`,
+    `| Weight range | ${weightRange} |`,
+    `| Weight trend | ${trendText} |`,
+    `| Avg steps | ${fmt(summary.avgSteps)} (total ${summary.totalSteps}, goal days ${summary.stepGoalDays}) |`,
+    `| ${habitLabel} | ${habitText} |`,
+    `| Avg calories | ${fmt(summary.avgCaloriesIn)} |`,
+    `| Calorie gap | avg ${fmtSigned(summary.avgCaloriesGap)} · total ${fmtSigned(summary.totalCaloriesGap)} |`,
+    `| Avg protein | ${fmt(summary.avgProteinG, 'g')} |`,
+    `| Deep work | ${summary.totalDeepWork}h total (avg ${fmt(summary.avgDeepWork, 'h')}) |`,
+    `| Workouts | ${summary.workoutDays} days |`,
+    `| Avg rating | ${fmt(summary.avgRating, '/10')} |`,
+    `| Avg water | ${fmt(summary.avgWaterL, 'L')} |`,
+    `| Avg sleep | ${fmt(summary.avgSleepH, 'h')} |`,
+    `| Big 3 | ${summary.big3Done}/${summary.big3Total} |`,
+    '',
+    '## Wins',
+  ];
+
+  const wins = summary.days
+    .map((day) => ({ date: day.date, text: day.win.trim() }))
+    .filter((item) => item.text !== '');
+  if (wins.length === 0) lines.push('_No wins logged._');
+  else for (const win of wins) lines.push(`- **${win.date}:** ${win.text}`);
+
+  lines.push('', '## Tomorrow notes');
+  const tomorrows = summary.days
+    .map((day) => ({ date: day.date, text: day.tomorrow.trim() }))
+    .filter((item) => item.text !== '');
+  if (tomorrows.length === 0) lines.push('_No notes logged._');
+  else for (const note of tomorrows) lines.push(`- **${note.date}:** ${note.text}`);
+
+  lines.push('');
+  return lines.join('\n');
+}

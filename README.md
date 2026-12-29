@@ -1,26 +1,45 @@
 # Meridiem
 
-**A quiet daily journal for Obsidian.** A wallpaper for every weekday, one strip of numbers you edit where you read them, and notes that stay plain Markdown.
+**A complete daily almanac for Obsidian.** Rotating pixel-art wallpapers, one inline-edit HUD, a focus timer, quick capture, additive meal logging, Week/Month/Year reviews, a 365-day Year-in-Pixels heatmap, and a sleek calendar sidebar — while your notes stay pure Markdown.
 
 ![A daily note in Meridiem](docs/screenshots/desktop.png)
 
-![Ten seconds with Meridiem: the wallpaper and accent change from day to day, the week strip and On this day open, steps are typed in place, and Clean, Workout and the day rating are pressed](docs/screenshots/demo.gif)
+![Meridiem demo](docs/screenshots/demo.gif)
 
 ## Why
 
-Most daily-journal setups are a template that needs five or six plugins, plus a hundred lines of script pasted into every note. When one of those plugins changes, years of notes can break with it.
+Most daily-journal setups glue five or six plugins together and paste a hundred lines of script into every note. When one plugin updates, years of notes break with it.
 
-Meridiem is one small plugin with no required dependencies. The interface is drawn around your note and never written into it. Uninstall it and you still have clean, readable Markdown.
+Meridiem is one self-contained plugin with zero runtime dependencies. Every view, chart, modal, and timer runs cleanly around your files — uninstall it and you still have crisp, readable Markdown.
 
-## What you get
+## What's in `0.2.0`
 
-- **Seven original pixel-art wallpapers**, one per weekday, fading into a matte charcoal page. Or use your own folder of images.
-- **An accent colour taken from each wallpaper**, always kept at a contrast of 4.5:1 or better. Body text is never tinted.
-- **One strip for weight, steps, calories and a habit.** Click a number, type, done.
-- **Honest blanks.** Nothing is filled in for you. An unlogged day says so, and it breaks a streak.
-- **A check-in for the evening:** deep work, workout, and a day rating that starts empty.
-- **On this day:** what you wrote a month ago and in earlier years.
-- **An Enter key that keeps up.** In To-Do it always gives you the next task. In Big 3 it moves you down the list. One undo takes it back.
+### Daily Note & HUD
+- **Seven original pixel-art wallpapers**, one per weekday, fading smoothly into matte charcoal (`#0A0B08`) — or switch to warm **Light Paper (`#ECEBE5`)** in settings.
+- **Live accent extraction** from each wallpaper image, clamped to WCAG ≥ 4.5:1 contrast. Body text is never tinted.
+- **One unified inline-edit HUD** for weight, steps, calories/protein, and a renameable habit streak. Click any number, type, done.
+- **Honest blanks.** Nothing is fabricated. Unlogged days say so and break a streak honestly.
+- **Unfinished task rollover.** One-click `Pull in / Dismiss` banner when yesterday still has unchecked `Big 3` or `To-Do` items.
+- **Evening Check-in** with deep work quick-picks, optional **sleep & water** tracking, workout toggle, and a `1–10` day rating that starts blank.
+- **Native CodeMirror 6 `Enter` handler.** In `To-Do`, Enter always adds the next task (and inserts safely above empty placeholder lines). In `Big 3`, Enter moves down the panel. One undo reverses it.
+
+### Almanac, Charts & Tools
+- **Weekly Review / Monthly Atlas / Year in Pixels** (`Meridiem: Open weekly review`, `Open monthly atlas`, `Open year in pixels`):
+  - Zero-dependency inline SVG **weight trend + OLS linear regression slope (`kg/wk`) + projected goal date**.
+  - Clickable **daily steps bar chart** vs goal.
+  - **Month & 365-day Year-in-Pixels heatmaps** switchable across Rating, Steps, Habit, Deep work, Workout, and Calories.
+  - **Highlights feed** collecting every `Win`, `Tomorrow`, alias, rating, and `Big 3` score.
+  - One-click **Save Markdown Snapshot**, **CSV export**, and **JSON export**.
+- **Sidebar Calendar** (`Meridiem: Open sidebar calendar`): compact month grid with habit/rating dots, live streak pill, Today summary card, and `Today / Review / Capture` actions.
+- **Quick Capture modal** (`Meridiem: Quick capture`): add a `To-Do`, timestamped `Scratchpad` note, or update any metric from anywhere in the vault.
+- **Additive Meal Logger** (`+ Meal` right on the Calories card, or `Meridiem: Log a meal`): type `450 32` to add kcal + protein, save one-click **meal presets**, and optionally enable a local-only BYO free-tier **Gemini API key** for plain-English meal estimation (disabled by default; zero network calls without your key).
+- **Focus Timer & Status Bar**: wall-clock Pomodoro / deep work countdown (`25–240 min`) inside Check-in and the status bar that auto-logs focused hours into `deepWorkHours`.
+
+| | |
+| :---: | :---: |
+| ![Daily note and sidebar](docs/screenshots/v02-daily-and-sidebar.png) | ![Monthly Atlas](docs/screenshots/v02-review-month.png) |
+| ![Year in Pixels](docs/screenshots/v02-review-year.png) | ![Quick Capture](docs/screenshots/v02-quick-capture.png) |
+| ![Meal Logger](docs/screenshots/v02-meal-modal.png) | ![Light Paper theme](docs/screenshots/v02-light-paper.png) |
 
 | | |
 | :---: | :---: |
@@ -34,22 +53,20 @@ Meridiem is one small plugin with no required dependencies. The interface is dra
 
 1. Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) from Obsidian's community plugins.
 2. Run **BRAT: Add a beta plugin** and enter `shxrey/meridiem`.
-3. Turn on Meridiem in **Settings → Community plugins**.
+3. Enable **Meridiem** in **Settings → Community plugins**.
 4. In Meridiem's settings, press **Download** next to *Built-in wallpapers*.
-
-Step 4 is there because Obsidian and BRAT only install a plugin's code and styles, never its images. Until you press it, you get a plain gradient.
 
 ### By hand
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/shxrey/meridiem/releases) into `<your vault>/.obsidian/plugins/meridiem/`.
-2. Turn on Meridiem in **Settings → Community plugins**.
-3. Press **Download** in its settings, or copy `assets/wallpapers/` from this repository into the plugin's folder yourself.
+2. Enable **Meridiem** in **Settings → Community plugins**.
+3. Press **Download** in its settings, or copy `assets/wallpapers/` from this repository into the plugin's folder.
 
 Then click the sunset icon in the ribbon, or run **Meridiem: Open today's note**.
 
 ## Your notes stay yours
 
-This is the whole file, exactly as it is saved:
+Plain Markdown, no pasted JS, no hidden HTML anchors:
 
 ```markdown
 ---
@@ -89,38 +106,13 @@ dayRating:
 ## Pictures
 ```
 
-`## To-Do` is an ordinary task list, so widgets, shortcuts and scripts can add lines to it safely. Delete a section you don't use and its controls go with it.
-
-Good to know:
-
-- Obsidian's properties panel is hidden on these notes because the strip replaces it. Source mode still shows every property.
-- `alias` is the day's name. It is separate from Obsidian's own `aliases`, so it won't appear in link suggestions.
-- Changing the folder or path pattern doesn't move notes you already have.
-
-## Settings
-
-| Setting | Default | What it does |
-| :--- | :--- | :--- |
-| Daily notes folder | `Daily` | Where new days are created |
-| Note path pattern | `YYYY/MM-MMMM/YYYY-MM-DD-dddd` | Folders and file name inside that folder |
-| Wallpaper folder | *(built-in set)* | Any vault folder with your own images |
-| Wallpaper order | By weekday | Match names like `monday.webp`, or step through every image, one a day |
-| Accent from wallpaper | On | Take the accent colour from the image |
-| Fallback accent | `#D3AD58` | Used when that is off, or an image has no clear colour |
-| Weight goal | *(none)* | Shows the distance to it, in whichever unit you log |
-| Step goal | `10000` | Shows progress towards it |
-| Default calorie target | *(none)* | Written into each new note, where you can change it for the day |
-| Habit name | `Habit` | The habit whose streak you track |
+`waterL` and `sleepHours` are added automatically only once logged. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
 
 ## Privacy
 
-No accounts, no telemetry, nothing sent anywhere. Meridiem uses the network for one thing: pressing **Download** fetches the seven wallpapers from this repository on GitHub.
-
-## Status
-
-`v0.1.0` is an early release. It has been tested with Obsidian 1.16 on Windows, and at phone sizes in Obsidian's mobile emulation. It has not been tested on a physical phone yet, so reports are welcome.
-
-Weekly, monthly and yearly views with real averages are planned for `v0.2.0`.
+No accounts, no telemetry, nothing sent anywhere. Network calls only occur when you explicitly click:
+1. **Settings → Download** (fetches the 7 wallpapers from this GitHub repo), or
+2. **Meal modal → Estimate** (only if you enter your own Gemini API key in Settings; key stays in your local `data.json`).
 
 ## Development
 
@@ -129,14 +121,12 @@ npm ci
 npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
-npm test           # Vitest, with 100% coverage required on the core logic
-npm run build      # production main.js
+npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
+npm run build      # production main.js (~117 KB, zero runtime dependencies)
 ```
-
-The logic in `src/core/` knows nothing about Obsidian or the DOM, so it can be tested on its own.
 
 ## License
 
-[MIT](LICENSE). Engineered by Shrey.
+[MIT](LICENSE). Copyright (c) 2026 Shrey — Engineered by Shrey.
 
-Meridiem is a clean-room project: all code, styles and wallpapers were made for it, and none come from another template or plugin.
+Meridiem is a clean-room project: all code, styles, SVG charts, and wallpapers were built for it, and none come from another template or plugin.

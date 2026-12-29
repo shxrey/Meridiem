@@ -1,0 +1,62 @@
+import type { DayRecord } from './rollups';
+
+const CSV_HEADERS = [
+  'date',
+  'alias',
+  'weight',
+  'steps',
+  'habit',
+  'caloriesIn',
+  'caloriesTarget',
+  'proteinG',
+  'waterL',
+  'sleepHours',
+  'deepWorkHours',
+  'workoutDone',
+  'dayRating',
+  'big3Done',
+  'big3Total',
+  'win',
+  'tomorrow',
+] as const;
+
+function csvCell(value: string | number | boolean | null): string {
+  if (value === null) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], string | number | boolean | null> {
+  return {
+    date: record.date,
+    alias: record.data.alias,
+    weight: record.data.weight,
+    steps: record.data.steps,
+    habit: record.data.habit,
+    caloriesIn: record.data.caloriesIn,
+    caloriesTarget: record.data.caloriesTarget,
+    proteinG: record.data.proteinG,
+    waterL: record.data.waterL,
+    sleepHours: record.data.sleepHours,
+    deepWorkHours: record.data.deepWorkHours,
+    workoutDone: record.data.workoutDone,
+    dayRating: record.data.dayRating,
+    big3Done: record.big3Done,
+    big3Total: record.big3Total,
+    win: record.win,
+    tomorrow: record.tomorrow,
+  };
+}
+
+export function toCsv(records: readonly DayRecord[]): string {
+  const lines: string[] = [CSV_HEADERS.join(',')];
+  for (const record of records) {
+    const row = toExportRow(record);
+    lines.push(CSV_HEADERS.map((header) => csvCell(row[header])).join(','));
+  }
+  return lines.join('\r\n');
+}
+
+export function toJson(records: readonly DayRecord[]): string {
+  return JSON.stringify(records.map(toExportRow), null, 2);
+}

@@ -25,6 +25,8 @@ export function readDaily(raw: Record<string, unknown> | null | undefined): Dail
     caloriesIn: readNumber(source.caloriesIn),
     caloriesTarget: readNumber(source.caloriesTarget),
     proteinG: readNumber(source.proteinG),
+    waterL: readNumber(source.waterL),
+    sleepHours: readNumber(source.sleepHours),
     deepWorkHours: readNumber(source.deepWorkHours),
     workoutDone: readBoolean(source.workoutDone),
     dayRating: rating !== null && rating >= 1 && rating <= 10 ? Math.round(rating) : null,
@@ -84,6 +86,8 @@ const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {
   caloriesIn: { decimal: false, max: 99_999 },
   caloriesTarget: { decimal: false, max: 99_999 },
   proteinG: { decimal: false, max: 9999 },
+  waterL: { decimal: true, max: 25 },
+  sleepHours: { decimal: true, max: 24 },
   deepWorkHours: { decimal: true, max: 24 },
 };
 
