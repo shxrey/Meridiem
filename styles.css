@@ -920,6 +920,13 @@ input.mr-setting-invalid {
 .workspace-leaf-content:has(> .mr-scope.mr-theme-light),
 .is-phone .workspace:has(.mod-root .workspace-leaf.mod-active .mr-scope.mr-theme-light) {
   background-color: #ecebe5;
+  /* Obsidian's own table lines vanish on paper. */
+  --table-border-color: rgba(17, 18, 16, 0.18);
+}
+
+/* Lets the six columns of a Meals table fit a phone. */
+.is-phone .meridiem-daily {
+  --table-column-min-width: 3ch;
 }
 
 .mr-scope.mr-theme-light .mr-banner {
@@ -1396,7 +1403,7 @@ input.mr-setting-invalid {
 
 .mr-meal-totals {
   display: grid;
-  grid-template-columns: 1.7fr 1fr;
+  grid-template-columns: 1.9fr 1fr 1fr 1fr;
   gap: 8px;
 }
 
@@ -1414,8 +1421,15 @@ input.mr-setting-invalid {
   color: var(--mr-ink);
 }
 
+.mr-meal-added {
+  color: var(--mr-accent-ink);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .mr-meal-preview {
-  margin-top: 8px;
+  margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--mr-line);
   color: var(--mr-accent-ink);
@@ -1440,13 +1454,58 @@ input.mr-setting-invalid {
 }
 
 .mr-meal-quick-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
   gap: 8px;
+}
+
+/* Meals already in the note */
+.mr-meal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mr-meal-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 1px 8px;
+  margin: 0;
+  padding: 7px 0;
+  border-top: 1px solid var(--mr-line);
+  font-size: 13px;
+}
+
+.mr-meal-time,
+.mr-meal-kcal {
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-meal-name {
+  overflow-wrap: anywhere;
+}
+
+.mr-meal-kcal {
+  color: var(--mr-ink);
+}
+
+.mr-meal-macros {
+  grid-column: 2 / -1;
+  color: var(--mr-muted);
+  font-size: 12px;
+}
+
+.mr-scope .mr-preset-name {
+  grid-column: 1 / -1;
 }
 
 .mr-preset-form {
   display: grid;
-  grid-template-columns: 1.8fr 1fr 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 10px;
   border: 1px solid var(--mr-line);
@@ -1538,12 +1597,257 @@ input.mr-setting-invalid {
   color: var(--mr-danger-ink);
 }
 
-.mr-meal-estimator {
+/* The tabs differ in height. Hung from the top, the dialog grows downward and the tabs stay put. */
+.modal.mr-meal-modal {
+  align-self: flex-start;
+  margin-top: 7vh;
+}
+
+/* Clear of the navigation bar at the bottom. */
+.is-phone .modal.mr-meal-modal {
+  margin-top: 4vh;
+}
+
+.modal.mr-meal-modal.is-dropping {
+  border-color: var(--mr-accent-ink);
+}
+
+.is-dropping .mr-photo-drop {
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+}
+
+.mr-meal-setup {
+  padding: 14px;
+  border: 1px solid var(--mr-line);
+  border-radius: 10px;
+  background: var(--mr-elevated);
+  color: var(--mr-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Photo / AI */
+.mr-photo-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  min-height: 132px;
+  padding: 10px;
+  border: 1px dashed var(--mr-line-strong);
+  border-radius: 10px;
+  background: var(--mr-elevated);
+}
+
+.mr-photo-message {
+  color: var(--mr-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.mr-photo-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mr-file-input {
+  display: none;
+}
+
+.mr-photo-thumb {
+  max-width: 55%;
+  height: 110px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.mr-photo-side {
+  display: flex;
+  flex: 1 1 120px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mr-photo-size {
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope textarea.mr-meal-caption {
+  min-height: 62px;
+}
+
+.mr-meal-status {
+  min-height: 32px;
+  align-content: center;
+  overflow-wrap: anywhere;
+}
+
+.mr-estimate {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
+  gap: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--mr-line);
+  scroll-margin-bottom: 18px;
+}
+
+.mr-estimate-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.mr-estimate-total {
+  font-family: var(--mr-mono);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.mr-estimate-confidence {
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-estimate-confidence[data-confidence='high'] {
+  color: var(--mr-moss-ink);
+}
+
+.mr-estimate-confidence[data-confidence='low'] {
+  color: var(--mr-danger-ink);
+}
+
+.mr-estimate-macros {
+  flex-basis: 100%;
+  color: var(--mr-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-portions {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mr-scope .mr-portions button.mr-pill-btn {
+  min-height: max(32px, var(--mr-tap-s));
+  padding: 3px 4px;
+  font-family: var(--mr-mono);
+}
+
+.mr-estimate-items {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mr-estimate-items :is(th, td) {
+  padding: 6px 0 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--mr-line);
+  background: transparent;
+  color: var(--mr-ink);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+  vertical-align: baseline;
+}
+
+.mr-estimate-items th {
+  color: var(--mr-muted);
+}
+
+.mr-estimate-items :is(th, td):first-child {
+  width: 100%;
+  padding-left: 0;
+  font-family: var(--mr-sans);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mr-estimate-portion {
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--mr-muted);
+  font-size: 12px;
+}
+
+.mr-estimate-note {
+  overflow-wrap: anywhere;
+}
+
+/* Import */
+.mr-scope textarea.mr-import-input {
+  min-height: 108px;
+  font-family: var(--mr-mono);
+  font-size: 12px;
+}
+
+.mr-import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.mr-import-preview .mr-modal-hint {
+  overflow-wrap: anywhere;
+}
+
+.mr-import-preview .mr-modal-hint.is-warning {
+  color: var(--mr-danger-ink);
+}
+
+.mr-import-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mr-import-chips:empty {
+  display: none;
+}
+
+.mr-import-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--mr-line);
+  border-radius: 8px;
+  background: var(--mr-elevated);
+}
+
+.mr-import-value {
+  font-family: var(--mr-mono);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-import-before {
+  color: var(--mr-muted);
+  font-size: 12px;
 }
 
 /* Phones: room for Obsidian's larger close button, and ratings wide enough to hit. */
@@ -1558,12 +1862,30 @@ input.mr-setting-invalid {
     gap: 3px;
   }
 
-  .mr-preset-form {
+  .mr-preset-form,
+  .mr-import-chips {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .mr-scope .mr-preset-name {
+  .mr-meal-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 8px;
+  }
+
+  .mr-meal-stat:first-child {
     grid-column: 1 / -1;
+  }
+
+  .mr-meal-quick-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .mr-scope input.mr-meal-quick-input {
+    grid-column: 1 / -1;
+  }
+
+  .mr-portions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

@@ -1,9 +1,10 @@
 import { debounce, MarkdownView, Notice, Plugin, TFile, type Modal } from 'obsidian';
-import { addDays, formatDate, localDay } from './core/dates';
+import { addDays, clockTime, formatDate, localDay } from './core/dates';
+import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
 import { readDaily } from './core/daily';
 import { formatNumber } from './core/metrics';
-import { addMealToDaily } from './core/nutrition';
+import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { periodSlug, type DayRecord } from './core/rollups';
 import {
   addDeepWork,
@@ -183,8 +184,9 @@ export default class MeridiemPlugin extends Plugin {
     const day = file ? this.notes.dateOf(file) : today;
     const host: MealHost = {
       title: !day || day === today ? 'Add meal' : `Add meal for ${formatDate(day, 'ddd, MMM D')}`,
+      day: day ?? today,
       getSettings: () => this.settings,
-      getGeminiKey: () => this.device.geminiKey,
+      getBackend: () => chooseBackend(this.settings, this.device.geminiKey),
       getCurrent: () => {
         // Looking is free: the note is only created once there is a meal to put in it.
         const note = file ?? this.notes.find(today);
@@ -193,11 +195,31 @@ export default class MeridiemPlugin extends Plugin {
       },
       applyMeal: async (meal) => {
         const note = file ?? (await this.notes.ensure(today));
-        const totals = await this.store.amend(note, (now) => ({
-          ...addMealToDaily(readDaily(now), meal),
-        }));
+        const totals = await this.store.amend(note, (now) =>
+          loggedTotals(addMealToDaily(readDaily(now), meal)),
+        );
+        if (this.settings.logMealHistory) {
+          try {
+            // The clock only says when a meal was eaten if it is logged on the same day.
+            await this.notes.appendMeal(note, meal, day === today ? clockTime(new Date()) : '');
+          } catch (error) {
+            // The totals are in already, so asking to try again would count the meal twice.
+            console.error('Meridiem: could not write to the meals table', error);
+            new Notice("The day's totals are saved, but the meal couldn't be added to its list.");
+          }
+        }
         this.refresh();
         return totals;
+      },
+      readMeals: async () => {
+        const note = file ?? this.notes.find(today);
+        return note ? this.notes.readMeals(note) : [];
+      },
+      applyImport: async (values) => {
+        const note = file ?? (await this.notes.ensure(today));
+        const saved = await this.store.amend(note, () => values);
+        this.refresh();
+        return saved;
       },
       savePresets: async (presets) => {
         const before = this.settings.mealPresets;

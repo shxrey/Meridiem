@@ -1,7 +1,9 @@
 import { normalizePath, type App, type TFile } from 'obsidian';
 import { isDailyFrontmatter, noteContent, readDaily } from '../core/daily';
 import { addDays, dailyNotePath, findDate, throwbackDates, type Throwback } from '../core/dates';
+import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
+import type { MealEntry } from '../core/nutrition';
 import {
   extractSectionDetails,
   insertScratchpadLine,
@@ -125,6 +127,15 @@ export class DailyNotes {
     const file = await this.ensure(date);
     await this.app.vault.process(file, (text) => insertScratchpadLine(text, line, timestamp));
     return file;
+  }
+
+  /** Adds a row to the note's Meals table. */
+  async appendMeal(file: TFile, meal: MealEntry, time: string): Promise<void> {
+    await this.app.vault.process(file, (text) => addMealRow(text, meal, time));
+  }
+
+  async readMeals(file: TFile): Promise<MealRow[]> {
+    return readMealRows(await this.app.vault.cachedRead(file));
   }
 
   async saveSnapshot(summary: PeriodSummary): Promise<TFile> {

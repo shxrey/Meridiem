@@ -35,6 +35,21 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 - **Additive Meal Logger** (`+ Meal` right on the Calories card, or `Meridiem: Log a meal`): type `450 32` to add kcal + protein, save one-click **meal presets**, and optionally add your own **Gemini API key** for plain-English meal estimates (off by default; no network calls without a key).
 - **Focus Timer & Status Bar**: a deep work countdown (`1–240 min`) inside Check-in and the status bar that keeps running through a restart and logs focused hours into `deepWorkHours`.
 
+### Snap-to-log nutrition (coming in `0.3.0`)
+- **Meals by photo.** Paste, drop, pick or take a photo in the Meal Logger, add a caption like `hostel dal + 2 rotis, extra ghee`, and press **Analyze**. You get each food with its portion and macros, a total like `770 ± 120 kcal`, how confident the model is, and what it couldn't see. A description on its own works too.
+- **Portion pills** from `0.5×` to `2×` rescale every number before you log it. These are estimates, so check them first.
+- **Your choice of model.** Use Google Gemini with your own API key, or a vision model on your own computer through any keyless server that speaks the OpenAI chat format, such as Ollama. Both are off until you set them up.
+- **Optional carbs and fat.** Quick add takes `450 32 45 14` (kcal, protein, carbs, fat), and `450 32` or `380` still work.
+- **Meal history.** Each meal becomes a row in a plain Markdown table under `## Meals`. You can turn this off in settings.
+- **Import without a key.** Paste or choose a CSV or TSV export, or paste lines like `protein: 120`, check the preview, then press **Import to day**. It recognises the column names used by Cronometer, MyFitnessPal, HealthifyMe, Health Connect and Apple Health. Only the values it finds are replaced.
+
+| | |
+| :---: | :---: |
+| ![A meal photo with its estimate](docs/screenshots/v03-meal-vision.png) | ![Importing a CSV export](docs/screenshots/v03-meal-import.png) |
+| ![A meal estimate in Light Paper](docs/screenshots/v03-meal-light-paper.png) | ![Meal estimates on a phone](docs/screenshots/v03-phone-vision.png) |
+
+### More screenshots
+
 | | |
 | :---: | :---: |
 | ![Daily note and sidebar](docs/screenshots/v02-daily-and-sidebar.png) | ![Monthly Atlas](docs/screenshots/v02-review-month.png) |
@@ -110,13 +125,17 @@ dayRating:
 ## Pictures
 ```
 
-`waterL` and `sleepHours` are added automatically only once logged. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
+`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
 
 ## Privacy
 
 No accounts, no telemetry, nothing sent anywhere. Network calls only occur when you explicitly click:
 1. **Settings → Download** (fetches the 7 wallpapers from this GitHub repo), or
-2. **Meal modal → Estimate** (only if you enter your own Gemini API key in Settings). The meal description goes to Google; the key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer.
+2. **Meal modal → Analyze or Estimate** (only once you've set up a provider in Settings). The photo and description go to the one provider you chose, and nowhere else:
+   - **Google Gemini**, with your own API key. The key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer.
+   - **The server address you entered**, such as Ollama on your own computer.
+
+Meal photos are shrunk in memory before they are sent, and are never saved in your vault. Imports are read on your device.
 
 ## Development
 
@@ -126,7 +145,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~118 KB, zero runtime dependencies)
+npm run build      # production main.js (~147 KB, zero runtime dependencies)
 ```
 
 ## License

@@ -14,6 +14,8 @@ const SAMPLE: DayRecord[] = [
       caloriesIn: 2100,
       caloriesTarget: 2200,
       proteinG: 160,
+      carbsG: 210,
+      fatG: 70,
       waterL: 5,
       sleepHours: 7.5,
       deepWorkHours: 4.25,
@@ -36,6 +38,8 @@ const SAMPLE: DayRecord[] = [
       caloriesIn: null,
       caloriesTarget: null,
       proteinG: null,
+      carbsG: null,
+      fatG: null,
       waterL: null,
       sleepHours: null,
       deepWorkHours: null,
@@ -55,16 +59,16 @@ describe('toCsv', () => {
     expect(csv).toBe(
       '\uFEFF' +
       [
-        'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
-        '2027-01-04,"Day ""One"", Start",76,15000,true,2100,2200,160,5,7.5,4.25,true,8,2,3,"Line 1\nLine 2",Ship it',
-        '2027-01-05,,,,,,,,,,,,,0,0,,',
+        'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
+        '2027-01-04,"Day ""One"", Start",76,15000,true,2100,2200,160,210,70,5,7.5,4.25,true,8,2,3,"Line 1\nLine 2",Ship it',
+        '2027-01-05,,,,,,,,,,,,,,,0,0,,',
       ].join('\r\n'),
     );
   });
 
   it('writes only the header row when given no records', () => {
     expect(toCsv([])).toBe(
-      '\uFEFFdate,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
+      '\uFEFFdate,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow',
     );
   });
 });
@@ -96,6 +100,8 @@ describe('toJson', () => {
         caloriesIn: 2100,
         caloriesTarget: 2200,
         proteinG: 160,
+        carbsG: 210,
+        fatG: 70,
         waterL: 5,
         sleepHours: 7.5,
         deepWorkHours: 4.25,
@@ -115,6 +121,8 @@ describe('toJson', () => {
         caloriesIn: null,
         caloriesTarget: null,
         proteinG: null,
+        carbsG: null,
+        fatG: null,
         waterL: null,
         sleepHours: null,
         deepWorkHours: null,
