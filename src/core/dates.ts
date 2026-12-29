@@ -68,6 +68,11 @@ export function localDay(now: Date): IsoDate {
   return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** The time on the user's own clock, as `HH:MM`. */
+export function clockTime(now: Date): string {
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
 export function addDays(date: IsoDate, days: number): IsoDate {
   return fromDayNumber(dayNumber(date) + days);
 }

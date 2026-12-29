@@ -1,83 +1,105 @@
 import type { DailyFrontmatter, MealPreset } from '../types';
 
 export interface MealEntry {
+  /** What it was, when someone said. */
+  label: string;
   calories: number;
+  /** Zero when it wasn't entered. */
   proteinG: number;
+  carbsG: number | null;
+  fatG: number | null;
 }
 
-export type MealTotals = Pick<DailyFrontmatter, 'caloriesIn' | 'proteinG'>;
+export type MealTotals = Pick<DailyFrontmatter, 'caloriesIn' | 'proteinG' | 'carbsG' | 'fatG'>;
 
 const MAX_CALORIES = 20_000;
-const MAX_PROTEIN_G = 1_000;
-const QUICK_MEAL =
-  /^\s*(\d+(?:\.\d+)?)\s*(?:kcal|cal|cals)?(?:\s*[,;/\s]\s*(\d+(?:\.\d+)?)\s*(?:g|p|pro|protein)?)?\s*$/i;
+const MAX_GRAMS = 1_000;
+const MAX_LABEL = 80;
+
+const NUMBER = String.raw`(\d+(?:\.\d+)?)`;
+/** One more number, after a space, comma, semicolon or slash, with its unit if it was typed. */
+const macro = (names: string): string => String.raw`(?: ?[ ,;/] ?${NUMBER} ?(?:g ?)?(?:${names})?`;
+const QUICK_MEAL = new RegExp(
+  `^${NUMBER} ?(?:kcal|cals?)?${macro('p|pro|protein')}${macro('c|carbs?')}${macro('f|fat')})?)?)?$`,
+  'i',
+);
 /** `1,200` is a number with a separator; `450,32` is a meal with its protein. */
-const THOUSANDS = /^(\s*\d{1,2}),(\d{3})(?!\d)/;
-const JSON_FENCE = /```(?:json)?\s*([\s\S]*?)```/i;
+const THOUSANDS = /^(\d{1,2}),(\d{3})(?!\d)/;
+
+/** One line, and short enough for a table. */
+export const cleanLabel = (text: string): string =>
+  [...text.replace(/\s+/g, ' ').trim()].slice(0, MAX_LABEL).join('').trim();
+
+type MealNumbers = Pick<MealEntry, 'calories' | 'proteinG'> &
+  Partial<Pick<MealEntry, 'carbsG' | 'fatG' | 'label'>>;
 
 /** Rounds a meal to whole numbers, or returns `null` when it is empty or can't be right. */
-export function checkMeal(calories: number, proteinG: number): MealEntry | null {
-  if (!Number.isFinite(calories) || !Number.isFinite(proteinG)) return null;
-  if (calories < 0 || proteinG < 0) return null;
-  if (calories > MAX_CALORIES || proteinG > MAX_PROTEIN_G) return null;
-  const meal = { calories: Math.round(calories), proteinG: Math.round(proteinG) };
-  return meal.calories === 0 && meal.proteinG === 0 ? null : meal;
+export function checkMeal(input: MealNumbers): MealEntry | null {
+  const { calories, proteinG, carbsG = null, fatG = null, label = '' } = input;
+  const fits = (value: number | null, max: number): boolean =>
+    value === null || (Number.isFinite(value) && value >= 0 && value <= max);
+  if (!fits(calories, MAX_CALORIES)) return null;
+  if (![proteinG, carbsG, fatG].every((grams) => fits(grams, MAX_GRAMS))) return null;
+  const round = (value: number | null): number | null => (value === null ? null : Math.round(value));
+  const meal: MealEntry = {
+    label: cleanLabel(label),
+    calories: Math.round(calories),
+    proteinG: Math.round(proteinG),
+    carbsG: round(carbsG),
+    fatG: round(fatG),
+  };
+  return meal.calories || meal.proteinG || meal.carbsG || meal.fatG ? meal : null;
 }
 
-export function parseQuickMeal(input: string): MealEntry | null {
-  const match = QUICK_MEAL.exec(input.replace(THOUSANDS, '$1$2'));
+/** Reads `380`, `450 32` or `450 32 45 14`: calories, protein, carbs, fat. */
+export function parseQuickMeal(input: string, label = ''): MealEntry | null {
+  const text = input.replace(/\s+/g, ' ').trim().replace(THOUSANDS, '$1$2');
+  const match = QUICK_MEAL.exec(text);
   if (!match) return null;
-  return checkMeal(Number(match[1]), match[2] === undefined ? 0 : Number(match[2]));
+  const grams = (value: string | undefined): number | null =>
+    value === undefined ? null : Number(value);
+  return checkMeal({
+    calories: Number(match[1]),
+    proteinG: grams(match[2]) ?? 0,
+    carbsG: grams(match[3]),
+    fatG: grams(match[4]),
+    label,
+  });
 }
 
 /** Keeps the saved meals that are still usable; a hand-edited or damaged entry is left out. */
 export function readPresets(saved: unknown): MealPreset[] {
   if (!Array.isArray(saved)) return [];
+  // Older saved meals have no carbs or fat, and that stays "not entered".
+  const optional = (value: unknown): number | null => (typeof value === 'number' ? value : null);
   return saved.flatMap((item: unknown) => {
-    const { name, calories, proteinG } = (item ?? {}) as Partial<Record<keyof MealPreset, unknown>>;
-    if (typeof name !== 'string' || name.trim() === '') return [];
-    const meal = checkMeal(Number(calories), Number(proteinG));
-    return meal ? [{ name: name.trim(), ...meal }] : [];
+    const preset = (item ?? {}) as Partial<Record<keyof MealPreset, unknown>>;
+    if (typeof preset.name !== 'string' || preset.name.trim() === '') return [];
+    const meal = checkMeal({
+      calories: Number(preset.calories),
+      proteinG: Number(preset.proteinG),
+      carbsG: optional(preset.carbsG),
+      fatG: optional(preset.fatG),
+    });
+    if (!meal) return [];
+    const { calories, proteinG, carbsG, fatG } = meal;
+    return [{ name: preset.name.trim(), calories, proteinG, carbsG, fatG }];
   });
 }
 
 /** Adds a meal to the day. A total that wasn't logged and gains nothing stays "not logged". */
 export function addMealToDaily(current: MealTotals, meal: MealEntry): MealTotals {
-  const add = (total: number | null, amount: number): number | null =>
-    total === null && amount === 0 ? null : Math.round((total ?? 0) + amount);
+  const add = (total: number | null, amount: number | null): number | null =>
+    total === null && !amount ? null : Math.round((total ?? 0) + (amount ?? 0));
   return {
     caloriesIn: add(current.caloriesIn, meal.calories),
     proteinG: add(current.proteinG, meal.proteinG),
+    carbsG: add(current.carbsG, meal.carbsG),
+    fatG: add(current.fatG, meal.fatG),
   };
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-export function extractMealJson(rawText: string): MealEntry | null {
-  const trimmed = rawText.trim();
-  const fenced = JSON_FENCE.exec(trimmed);
-  const parsed = parseJson(fenced ? fenced[1]! : trimmed);
-  if (parsed === null || typeof parsed !== 'object') return null;
-  const { calories, proteinG } = parsed as Partial<Record<keyof MealEntry, unknown>>;
-  if (typeof calories !== 'number' || typeof proteinG !== 'number') return null;
-  return checkMeal(calories, proteinG);
-}
-
-interface GeminiReply {
-  candidates?: { content?: { parts?: { text?: unknown }[] } }[];
-}
-
-/** Reads the estimate out of a Gemini response body, or `null` when there isn't one. */
-export function readGeminiMeal(body: string): MealEntry | null {
-  const reply = parseJson(body) as GeminiReply | null;
-  const parts = reply?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return null;
-  const text = parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('');
-  return extractMealJson(text);
+/** The totals worth writing: a property that is still "not logged" is neither touched nor added. */
+export function loggedTotals(totals: MealTotals): Partial<MealTotals> {
+  return Object.fromEntries(Object.entries(totals).filter(([, value]) => value !== null));
 }

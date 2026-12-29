@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  clockTime,
   dailyNotePath,
   dayNumber,
   findDate,
@@ -16,6 +17,14 @@ import {
 } from '../src/core/dates';
 
 const PATTERN = 'YYYY/MM-MMMM/YYYY-MM-DD-dddd';
+
+describe('clockTime', () => {
+  it('gives the local time with two digits on each side', () => {
+    expect(clockTime(new Date(2026, 11, 29, 8, 5, 59))).toBe('08:05');
+    expect(clockTime(new Date(2026, 11, 29, 0, 0))).toBe('00:00');
+    expect(clockTime(new Date(2026, 11, 29, 23, 59))).toBe('23:59');
+  });
+});
 
 describe('findDate', () => {
   it('reads a date from a property or a file name', () => {
