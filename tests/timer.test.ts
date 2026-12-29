@@ -3,7 +3,14 @@ import {
   addDeepWork,
   createTimerState,
   elapsedToHours,
+  focusedMs,
   formatCountdown,
+  pauseSession,
+  readSession,
+  resumeSession,
+  sessionResult,
+  sessionSnapshot,
+  startSession,
 } from '../src/core/timer';
 
 describe('createTimerState', () => {
@@ -48,5 +55,55 @@ describe('addDeepWork', () => {
     expect(addDeepWork(1.25, 0.85)).toBe(2.1);
     expect(addDeepWork(23.5, 2)).toBe(24);
     expect(addDeepWork(0.5, -2)).toBe(0);
+  });
+});
+
+describe('focus sessions', () => {
+  const MIN = 60_000;
+  const T0 = 1_800_000_000_000;
+
+  it('measures against the clock, across pauses, and never past the end', () => {
+    const started = startSession(50, T0);
+    expect(sessionSnapshot(started, T0 + 1)).toMatchObject({ status: 'running', remainingSeconds: 3000 });
+    const paused = pauseSession(started, T0 + 10 * MIN);
+    expect(focusedMs(paused, T0 + 500 * MIN)).toBe(10 * MIN);
+    expect(sessionSnapshot(paused, T0 + 500 * MIN)).toEqual({
+      status: 'paused',
+      durationSeconds: 3000,
+      remainingSeconds: 2400,
+      elapsedSeconds: 600,
+    });
+    const resumed = resumeSession(paused, T0 + 60 * MIN);
+    expect(focusedMs(resumed, T0 + 65 * MIN)).toBe(15 * MIN);
+    expect(focusedMs(resumed, T0 + 900 * MIN)).toBe(50 * MIN);
+    expect(focusedMs(resumed, T0)).toBe(10 * MIN); // The clock was set back.
+  });
+
+  it('knows when the focus really ended, however late it is noticed', () => {
+    const started = startSession(50, T0);
+    const nextMorning = T0 + 600 * MIN;
+    expect(sessionResult(started, nextMorning)).toEqual({ seconds: 3000, endedAt: T0 + 50 * MIN });
+    const paused = pauseSession(started, T0 + 20 * MIN);
+    expect(sessionResult(paused, nextMorning)).toEqual({ seconds: 1200, endedAt: T0 + 20 * MIN });
+    const resumed = resumeSession(paused, T0 + 60 * MIN);
+    expect(sessionResult(resumed, nextMorning)).toEqual({ seconds: 3000, endedAt: T0 + 90 * MIN });
+    expect(sessionResult(resumed, T0 + 61 * MIN)).toEqual({ seconds: 1260, endedAt: T0 + 61 * MIN });
+  });
+
+  it('reads back what was saved and rejects anything else', () => {
+    const session = pauseSession(startSession(25, T0), T0 + MIN);
+    expect(readSession(JSON.parse(JSON.stringify(session)))).toEqual(session);
+    expect(readSession({ ...session, running: 'yes' })?.running).toBe(false);
+    for (const damaged of [
+      null,
+      'text',
+      {},
+      { ...session, since: '1' },
+      { ...session, durationMs: 0 },
+      { ...session, durationMs: 300 * MIN },
+      { ...session, elapsedMs: -1 },
+    ]) {
+      expect(readSession(damaged)).toBeNull();
+    }
   });
 });

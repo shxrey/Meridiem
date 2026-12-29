@@ -91,6 +91,9 @@ const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {
   deepWorkHours: { decimal: true, max: 24 },
 };
 
+/** Whether a field takes decimals, which also decides the keypad a phone shows. */
+export const isDecimalField = (field: NumberField): boolean => FIELD_RULES[field].decimal;
+
 export type ParsedInput = { valid: true; value: number | null } | { valid: false };
 
 /**

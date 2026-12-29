@@ -3,7 +3,7 @@ import {
   extractSectionDetails,
   insertScratchpadLine,
   insertTodoLines,
-  parseRolloverItems,
+  tasksToPull,
 } from '../src/core/rollover';
 
 const SAMPLE_NOTE = `---
@@ -34,7 +34,7 @@ type: meridiem-daily
 - **Win:** Ignore this later section line
 `;
 
-describe('extractSectionDetails & parseRolloverItems', () => {
+describe('extractSectionDetails', () => {
   it('extracts Big 3 counts, unchecked items without Big 3 prefix, and check-in bullets', () => {
     const details = extractSectionDetails(SAMPLE_NOTE);
     expect(details).toEqual({
@@ -46,8 +46,8 @@ describe('extractSectionDetails & parseRolloverItems', () => {
         { section: 'big3', text: 'Review PRs', raw: '- [ ] **02** Review PRs' },
         { section: 'todo', text: 'Buy whey isolate', raw: '- [ ] Buy whey isolate' },
       ],
+      tasks: ['Finish core engine', 'Review PRs', 'Morning walk', 'Buy whey isolate'],
     });
-    expect(parseRolloverItems(SAMPLE_NOTE)).toEqual(details.unchecked);
   });
 
   it('handles missing check-in section, blank check-in values, and code fences inside check-in', () => {
@@ -57,6 +57,7 @@ describe('extractSectionDetails & parseRolloverItems', () => {
       big3Done: 0,
       big3Total: 0,
       unchecked: [],
+      tasks: [],
     });
 
     const withFence = [
@@ -117,7 +118,25 @@ describe('insertTodoLines', () => {
   });
 });
 
+describe('tasksToPull', () => {
+  it('leaves out what today already has, ticked or not, and repeats nothing', () => {
+    const open = (...texts: string[]) =>
+      extractSectionDetails(`## To-Do\n${texts.map((text) => `- [ ] ${text}\n`).join('')}`).unchecked;
+    const { tasks } = extractSectionDetails(SAMPLE_NOTE);
+    const yesterday = open('Morning walk', 'Call the bank', 'Review PRs', 'Call the bank');
+    expect(tasksToPull(yesterday, tasks)).toEqual(['Call the bank']);
+    expect(tasksToPull(yesterday, [...tasks, 'Call the bank'])).toEqual([]);
+  });
+});
+
 describe('insertScratchpadLine', () => {
+  it('fills the blank bullet that Enter left behind, whatever its marker', () => {
+    expect(insertScratchpadLine('## Scratchpad\n- one\n- \n\n## Check-in\n', 'two')).toBe(
+      '## Scratchpad\n- one\n- two\n\n## Check-in\n',
+    );
+    expect(insertScratchpadLine('## Scratchpad\n* \n', 'one')).toBe('## Scratchpad\n- one\n');
+  });
+
   it('returns text unchanged for blank lines', () => {
     expect(insertScratchpadLine(SAMPLE_NOTE, '   ')).toBe(SAMPLE_NOTE);
   });

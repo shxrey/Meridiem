@@ -20,9 +20,14 @@ const CSV_HEADERS = [
   'tomorrow',
 ] as const;
 
+/** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
+const UTF8_MARK = '\uFEFF';
+/** Text that starts like this runs as a formula when a spreadsheet opens the file. */
+const FORMULA = /^[=+\-@\t\r]/;
+
 function csvCell(value: string | number | boolean | null): string {
   if (value === null) return '';
-  const text = String(value);
+  const text = typeof value === 'string' && FORMULA.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -54,7 +59,7 @@ export function toCsv(records: readonly DayRecord[]): string {
     const row = toExportRow(record);
     lines.push(CSV_HEADERS.map((header) => csvCell(row[header])).join(','));
   }
-  return lines.join('\r\n');
+  return UTF8_MARK + lines.join('\r\n');
 }
 
 export function toJson(records: readonly DayRecord[]): string {

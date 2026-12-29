@@ -1,27 +1,34 @@
-import { MarkdownView, Notice, Plugin, TFile } from 'obsidian';
-import { addDays, localDay } from './core/dates';
+import { debounce, MarkdownView, Notice, Plugin, TFile, type Modal } from 'obsidian';
+import { addDays, formatDate, localDay } from './core/dates';
 import { toCsv, toJson } from './core/export';
+import { readDaily } from './core/daily';
 import { formatNumber } from './core/metrics';
-import { addMealToDaily, type MealEntry } from './core/nutrition';
-import type { DayRecord, PeriodSummary } from './core/rollups';
-import { addDeepWork, formatCountdown, type TimerSnapshot } from './core/timer';
+import { addMealToDaily } from './core/nutrition';
+import { periodSlug, type DayRecord } from './core/rollups';
+import {
+  addDeepWork,
+  createTimerState,
+  elapsedToHours,
+  formatCountdown,
+  type FocusResult,
+  type TimerSnapshot,
+} from './core/timer';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, sectionDecorations } from './editor/sections';
 import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
-import type { IsoDate, MealPreset, MeridiemSettings, ReviewPeriod } from './types';
+import type { IsoDate, MeridiemSettings, ReviewPeriod } from './types';
+import { AlmanacView, type AlmanacHost } from './ui/almanacView';
 import { Wallpapers } from './ui/banner';
 import { QuickCaptureModal, type CaptureHost, type CaptureTab } from './ui/captureModal';
 import { CheckinPanel, type TimerControls } from './ui/checkin';
+import { applyPalette } from './ui/dom';
 import { NoteHeader } from './ui/header';
 import type { FieldActions } from './ui/hud';
 import { MealModal, type MealHost } from './ui/mealModal';
-import {
-  MeridiemReviewView,
-  REVIEW_VIEW_TYPE,
-  type AlmanacHost,
-} from './ui/reviewView';
+import { MeridiemReviewView, REVIEW_VIEW_TYPE, type ReviewState } from './ui/reviewView';
 import { MeridiemSidebarView, SIDEBAR_VIEW_TYPE } from './ui/sidebarView';
 import { FocusTimer } from './ui/timer';
+import { DeviceStorage } from './vault/device';
 import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
 
@@ -29,15 +36,33 @@ export default class MeridiemPlugin extends Plugin {
   override settings: MeridiemSettings = { ...DEFAULT_SETTINGS };
   notes!: DailyNotes;
   wallpapers!: Wallpapers;
+  device!: DeviceStorage;
   private store!: FrontmatterStore<TFile>;
   private timer!: FocusTimer;
   private statusEl: HTMLElement | null = null;
   private readonly headers = new Map<MarkdownView, NoteHeader>();
   private readonly checkins = new Map<HTMLElement, { panel: CheckinPanel; file: TFile }>();
   private syncFrame = 0;
+  /** Saves and settings reloads can still finish after the plugin is turned off. */
+  private unloaded = false;
+  private today: IsoDate = localDay(new Date());
+  private modal: Modal | null = null;
+  /** A year of notes is too much to look through on every keystroke. */
+  private readonly refreshViews = debounce(
+    () => {
+      for (const type of [REVIEW_VIEW_TYPE, SIDEBAR_VIEW_TYPE]) {
+        for (const { view } of this.app.workspace.getLeavesOfType(type)) {
+          if (view instanceof AlmanacView) void view.refresh();
+        }
+      }
+    },
+    300,
+    true,
+  );
 
   override async onload(): Promise<void> {
-    this.settings = readSettings(await this.loadData());
+    this.device = new DeviceStorage(this.app);
+    await this.loadSettings();
     const settings = (): MeridiemSettings => this.settings;
 
     this.store = new FrontmatterStore<TFile>({
@@ -53,11 +78,12 @@ export default class MeridiemPlugin extends Plugin {
     const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, pluginDir);
 
-    this.timer = new FocusTimer(
-      () => this.settings.defaultFocusMinutes,
-      (state) => this.onTimerTick(state),
-      (addedHours) => void this.onTimerComplete(addedHours),
-    );
+    this.timer = new FocusTimer({
+      defaultMinutes: () => this.settings.defaultFocusMinutes,
+      save: (session) => this.device.set('focus-session', session),
+      onTick: (state) => this.onTimerTick(state),
+      onComplete: (result) => void this.logFocus(result),
+    });
 
     const almanacHost = this.buildAlmanacHost();
     this.registerView(REVIEW_VIEW_TYPE, (leaf) => new MeridiemReviewView(leaf, almanacHost));
@@ -82,26 +108,33 @@ export default class MeridiemPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.rerenderReading();
       this.sync();
-      this.updateStatusBar();
+      this.timer.restore(this.device.get('focus-session'));
     });
   }
 
   override onunload(): void {
+    this.unloaded = true;
     window.cancelAnimationFrame(this.syncFrame);
+    this.refreshViews.cancel();
     this.timer.destroy();
+    this.closeModal();
     void this.store.flushAll();
     for (const view of [...this.headers.keys()]) this.removeHeader(view);
     this.checkins.clear();
     this.rerenderReading();
   }
 
+  /** Another device changed the settings: take them over instead of overwriting them later. */
+  override async onExternalSettingsChange(): Promise<void> {
+    await this.loadSettings();
+    this.sync();
+    await this.repaint();
+  }
+
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.sync();
-    this.updateStatusBar();
-    this.applyTheme();
     await this.repaint();
-    this.refreshViews();
   }
 
   /** Reloads wallpapers and accents in every open daily note. */
@@ -120,71 +153,91 @@ export default class MeridiemPlugin extends Plugin {
     }
   }
 
-  async openReview(period: ReviewPeriod = 'week', anchor?: IsoDate): Promise<void> {
+  /** Without a period, a review that is already open comes back the way it was left. */
+  async openReview(period?: ReviewPeriod, anchor?: IsoDate): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(REVIEW_VIEW_TYPE)[0];
     const leaf = existing ?? this.app.workspace.getLeaf('tab');
-    await leaf.setViewState({ type: REVIEW_VIEW_TYPE, active: true });
-    if (leaf.view instanceof MeridiemReviewView) {
-      leaf.view.setPeriod(period, anchor ?? localDay(new Date()));
-      await leaf.view.refresh();
+    if (!existing || period) {
+      const state: ReviewState = { period: period ?? 'week', anchor: anchor ?? null };
+      await leaf.setViewState({ type: REVIEW_VIEW_TYPE, active: true, state });
     }
     await this.app.workspace.revealLeaf(leaf);
+    // Revealing alone leaves the keyboard, and the next day opened, in the tab behind it.
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   async openSidebar(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)[0];
     const leaf = existing ?? this.app.workspace.getRightLeaf(false);
     if (!leaf) return;
-    await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
-    if (leaf.view instanceof MeridiemSidebarView) await leaf.view.refresh();
+    if (!existing) await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
     await this.app.workspace.revealLeaf(leaf);
   }
 
   openCapture(tab: CaptureTab = 'todo'): void {
-    const host = this.buildCaptureHost();
-    const modal = new QuickCaptureModal(this.app, host, tab);
-    modal.modalEl.toggleClass('mr-theme-light', this.settings.theme === 'light-paper');
-    modal.open();
+    this.openModal(new QuickCaptureModal(this.app, this.buildCaptureHost(), tab));
   }
 
   openMealModal(file?: TFile): void {
-    const target = async (): Promise<TFile> => file ?? this.notes.ensure(localDay(new Date()));
+    const today = localDay(new Date());
+    const day = file ? this.notes.dateOf(file) : today;
     const host: MealHost = {
+      title: !day || day === today ? 'Add meal' : `Add meal for ${formatDate(day, 'ddd, MMM D')}`,
       getSettings: () => this.settings,
-      getCurrent: async () => {
-        const note = await target();
-        const data = this.notes.read(note);
-        return {
-          caloriesIn: data.caloriesIn,
-          caloriesTarget: data.caloriesTarget,
-          proteinG: data.proteinG,
-        };
+      getGeminiKey: () => this.device.geminiKey,
+      getCurrent: () => {
+        // Looking is free: the note is only created once there is a meal to put in it.
+        const note = file ?? this.notes.find(today);
+        if (note) return this.notes.read(note);
+        return readDaily({ caloriesTarget: this.settings.defaultCalorieTarget });
       },
-      applyMeal: async (meal: MealEntry) => {
-        const note = await target();
-        const updated = addMealToDaily(this.notes.read(note), meal);
-        this.store.set(note, updated);
-        await this.store.flush(note);
+      applyMeal: async (meal) => {
+        const note = file ?? (await this.notes.ensure(today));
+        const totals = await this.store.amend(note, (now) => ({
+          ...addMealToDaily(readDaily(now), meal),
+        }));
         this.refresh();
+        return totals;
       },
-      savePresets: async (presets: MealPreset[]) => {
+      savePresets: async (presets) => {
+        const before = this.settings.mealPresets;
         this.settings.mealPresets = presets;
-        await this.saveSettings();
+        try {
+          await this.saveSettings();
+        } catch (error) {
+          this.settings.mealPresets = before;
+          throw error;
+        }
       },
     };
-    const modal = new MealModal(this.app, host);
-    modal.modalEl.toggleClass('mr-theme-light', this.settings.theme === 'light-paper');
-    modal.open();
+    this.openModal(new MealModal(this.app, host));
   }
 
-  async pullRollover(date: IsoDate, items: readonly string[]): Promise<void> {
-    if (items.length === 0) return;
-    await this.notes.appendTodos(date, items);
-    new Notice(
-      items.length === 1
-        ? 'Pulled 1 task from yesterday.'
-        : `Pulled ${items.length} tasks from yesterday.`,
-    );
+  /** Yesterday's open tasks, when today's note should offer them. */
+  async rolloverFor(date: IsoDate): Promise<string[]> {
+    const wanted =
+      this.settings.showRolloverPrompt &&
+      date === localDay(new Date()) &&
+      this.device.get('rollover-handled') !== date;
+    return wanted ? this.notes.rollover(date) : [];
+  }
+
+  async pullRollover(date: IsoDate): Promise<void> {
+    try {
+      const items = await this.notes.rollover(date);
+      if (items.length > 0) await this.notes.appendTodos(date, items);
+      this.dismissRollover(date);
+      new Notice(`Pulled ${items.length === 1 ? '1 task' : `${items.length} tasks`} from yesterday.`);
+    } catch (error) {
+      console.error('Meridiem: could not pull in tasks', error);
+      new Notice("Meridiem couldn't add yesterday's tasks. Try again.");
+    }
+  }
+
+  /** Settles the question for the day, in every pane and after a restart. */
+  dismissRollover(date: IsoDate): void {
+    this.device.set('rollover-handled', date);
+    this.refresh();
   }
 
   actionsFor(file: TFile): FieldActions {
@@ -201,11 +254,12 @@ export default class MeridiemPlugin extends Plugin {
   mountCheckin(file: TFile): HTMLElement {
     const controls: TimerControls = {
       getState: () => this.timer.getState(),
-      defaultMinutes: () => this.settings.defaultFocusMinutes,
-      start: (minutes) => this.timer.start(minutes),
+      start: () => this.timer.start(),
       pause: () => this.timer.pause(),
       resume: () => this.timer.resume(),
-      finishEarly: () => this.timer.finishEarly(),
+      finishEarly: () => {
+        if (!this.timer.finishEarly()) new Notice('Less than a minute, so nothing was logged.');
+      },
       cancel: () => this.timer.cancel(),
     };
     const panel = new CheckinPanel(createFragment(), this.actionsFor(file), controls);
@@ -218,6 +272,18 @@ export default class MeridiemPlugin extends Plugin {
     this.checkins.delete(el);
   }
 
+  private async loadSettings(): Promise<void> {
+    const saved: unknown = await this.loadData();
+    this.settings = readSettings(saved);
+    const oldKey = (saved as { geminiApiKey?: unknown } | null)?.geminiApiKey;
+    if (oldKey === undefined) return;
+    // An early build kept the key in this file, which sync services copy around. Move it out.
+    if (typeof oldKey === 'string' && oldKey !== '' && this.device.geminiKey === '') {
+      this.device.setGeminiKey(oldKey);
+    }
+    await this.saveData(this.settings);
+  }
+
   private buildAlmanacHost(): AlmanacHost {
     return {
       getSettings: () => this.settings,
@@ -227,45 +293,64 @@ export default class MeridiemPlugin extends Plugin {
       getStreak: (date) => this.notes.streak(date),
       openCapture: () => this.openCapture('todo'),
       openReview: (period, anchor) => this.openReview(period, anchor),
-      saveSnapshot: async (summary: PeriodSummary) => {
-        const file = await this.notes.saveSnapshot(summary);
-        new Notice(`Saved review snapshot: ${file.path}`);
-        await this.app.workspace.getLeaf(false).openFile(file);
+      saveSnapshot: async (summary) => {
+        try {
+          const file = await this.notes.saveSnapshot(summary);
+          new Notice(`Saved ${file.path}`);
+          await this.app.workspace.getLeaf('tab').openFile(file);
+        } catch (error) {
+          console.error('Meridiem: could not save the review', error);
+          new Notice("Meridiem couldn't save this review. Check the reviews folder in settings.");
+        }
       },
-      exportData: async (format: 'csv' | 'json', records: readonly DayRecord[]) => {
-        const today = localDay(new Date());
-        const content = format === 'csv' ? toCsv(records) : toJson(records);
-        const filename = `meridiem-export-${today}.${format}`;
-        const path = await this.notes.writeExport(filename, content);
-        new Notice(`Exported ${records.length} days to ${path}`);
-      },
+      exportData: (format, summary) =>
+        this.exportRecords(format, periodSlug(summary), () => Promise.resolve(summary.days)),
       getAccentFor: async (date) => (await this.wallpapers.forDay(date)).palette,
     };
   }
 
+  private closeModal(): void {
+    if (this.modal?.containerEl.isConnected) this.modal.close();
+    this.modal = null;
+  }
+
+  /** One Meridiem dialog at a time, in the current theme and today's accent. */
+  private openModal(modal: Modal): void {
+    this.closeModal();
+    this.modal = modal;
+    modal.modalEl.toggleClass('mr-theme-light', this.settings.theme === 'light-paper');
+    modal.open();
+    void this.wallpapers
+      .forDay(localDay(new Date()))
+      .then(({ palette }) => applyPalette(modal.modalEl, palette));
+  }
+
+  private async exportRecords(
+    format: 'csv' | 'json',
+    name: string,
+    load: () => Promise<DayRecord[]>,
+  ): Promise<void> {
+    try {
+      const records = await load();
+      const content = format === 'csv' ? toCsv(records) : toJson(records);
+      const path = await this.notes.writeExport(`meridiem-export-${name}.${format}`, content);
+      new Notice(`Exported ${records.length === 1 ? '1 day' : `${records.length} days`} to ${path}`);
+    } catch (error) {
+      console.error('Meridiem: export failed', error);
+      new Notice("Meridiem couldn't write the export. Close the file if it is open elsewhere, then try again.");
+    }
+  }
+
   private buildCaptureHost(): CaptureHost {
     const today = (): IsoDate => localDay(new Date());
+    // The numbers on screen belong to the day the dialog was opened, even if midnight passes.
+    const day = today();
     return {
       getSettings: () => this.settings,
-      getTodayData: async () => {
-        const file = this.notes.find(today());
-        return file
-          ? this.notes.read(file)
-          : {
-              date: today(),
-              alias: '',
-              weight: null,
-              steps: null,
-              habit: null,
-              caloriesIn: null,
-              caloriesTarget: this.settings.defaultCalorieTarget,
-              proteinG: null,
-              waterL: null,
-              sleepHours: null,
-              deepWorkHours: null,
-              workoutDone: null,
-              dayRating: null,
-            };
+      getTodayData: () => {
+        const file = this.notes.find(day);
+        if (file) return this.notes.read(file);
+        return readDaily({ caloriesTarget: this.settings.defaultCalorieTarget });
       },
       addTodo: async (item) => {
         await this.notes.appendTodos(today(), [item]);
@@ -274,10 +359,11 @@ export default class MeridiemPlugin extends Plugin {
         await this.notes.appendScratchpad(today(), note, timestamp);
       },
       saveTodayPatch: async (patch) => {
-        const file = await this.notes.ensure(today());
+        const file = await this.notes.ensure(day);
         this.store.set(file, patch);
-        await this.store.flush(file);
+        const saved = await this.store.flush(file);
         this.refresh();
+        return saved;
       },
       openMealModal: () => this.openMealModal(),
       openToday: () => this.openDay(today()),
@@ -289,14 +375,22 @@ export default class MeridiemPlugin extends Plugin {
     this.updateStatusBar(state);
   }
 
-  private async onTimerComplete(addedHours: number): Promise<void> {
-    if (addedHours <= 0) return;
-    const file = await this.notes.ensure(localDay(new Date()));
-    const next = addDeepWork(this.notes.read(file).deepWorkHours, addedHours);
-    this.store.set(file, { deepWorkHours: next });
-    await this.store.flush(file);
-    this.refresh();
-    new Notice(`Focus complete: +${addedHours} h logged (${next} h today).`);
+  /** Adds focused time to the day it ended on, which after a night's sleep isn't today. */
+  private async logFocus({ seconds, endedAt }: FocusResult): Promise<void> {
+    const hours = elapsedToHours(seconds);
+    const day = localDay(new Date(endedAt));
+    try {
+      const file = await this.notes.ensure(day);
+      const { deepWorkHours } = await this.store.amend(file, (now) => ({
+        deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
+      }));
+      this.refresh();
+      const when = day === localDay(new Date()) ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
+      new Notice(`Focus complete: +${hours} h logged (${deepWorkHours} h ${when}).`);
+    } catch (error) {
+      console.error('Meridiem: could not log focus time', error);
+      new Notice(`Meridiem couldn't log ${hours} h of focus. Add it to Deep work by hand.`, 0);
+    }
   }
 
   private updateStatusBar(timerState: TimerSnapshot = this.timer.getState()): void {
@@ -374,7 +468,8 @@ export default class MeridiemPlugin extends Plugin {
         const state = this.timer.getState();
         if (state.status === 'idle') {
           this.timer.start();
-          new Notice(`Focus timer started (${this.settings.defaultFocusMinutes} min).`);
+          const { durationSeconds } = createTimerState(this.settings.defaultFocusMinutes);
+          new Notice(`Focus timer started (${durationSeconds / 60} min).`);
         } else if (state.status === 'running') {
           this.timer.pause();
           new Notice('Focus timer paused.');
@@ -384,30 +479,14 @@ export default class MeridiemPlugin extends Plugin {
         }
       },
     });
-    this.addCommand({
-      id: 'export-csv',
-      name: 'Export all daily data to CSV',
-      callback: async () => {
-        const records = await this.loadAllRecords();
-        const path = await this.notes.writeExport(
-          `meridiem-export-${today()}.csv`,
-          toCsv(records),
-        );
-        new Notice(`Exported ${records.length} days to ${path}`);
-      },
-    });
-    this.addCommand({
-      id: 'export-json',
-      name: 'Export all daily data to JSON',
-      callback: async () => {
-        const records = await this.loadAllRecords();
-        const path = await this.notes.writeExport(
-          `meridiem-export-${today()}.json`,
-          toJson(records),
-        );
-        new Notice(`Exported ${records.length} days to ${path}`);
-      },
-    });
+    for (const format of ['csv', 'json'] as const) {
+      this.addCommand({
+        id: `export-${format}`,
+        name: `Export all daily data to ${format.toUpperCase()}`,
+        callback: () =>
+          void this.exportRecords(format, `all-${today()}`, () => this.notes.allRecords()),
+      });
+    }
     const step = (id: string, name: string, days: number): void => {
       this.addCommand({
         id,
@@ -422,21 +501,6 @@ export default class MeridiemPlugin extends Plugin {
     };
     step('open-previous', 'Open the previous day', -1);
     step('open-next', 'Open the next day', 1);
-  }
-
-  private async loadAllRecords(): Promise<DayRecord[]> {
-    const dates = new Set<IsoDate>();
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!this.notes.isDaily(file)) continue;
-      const date = this.notes.dateOf(file);
-      if (date) dates.add(date);
-    }
-    const sorted = [...dates].sort();
-    const map = await this.notes.loadRange(sorted);
-    return sorted.flatMap((date) => {
-      const record = map.get(date);
-      return record ? [record] : [];
-    });
   }
 
   private watchVault(): void {
@@ -459,7 +523,20 @@ export default class MeridiemPlugin extends Plugin {
       }),
     );
     this.registerEvent(workspace.on('quit', (tasks) => tasks.addPromise(this.store.flushAll())));
-    this.registerDomEvent(activeDocument, 'visibilitychange', () => void this.store.flushAll());
+    // The main window's own document: the plugin may be turned on from a separate settings window.
+    this.registerDomEvent(workspace.containerEl.doc, 'visibilitychange', () => {
+      void this.store.flushAll();
+      this.checkDay();
+    });
+    this.registerInterval(window.setInterval(() => this.checkDay(), 30_000));
+  }
+
+  /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */
+  private checkDay(): void {
+    const today = localDay(new Date());
+    if (today === this.today) return;
+    this.today = today;
+    this.refresh();
   }
 
   private queueSync(): void {
@@ -467,37 +544,9 @@ export default class MeridiemPlugin extends Plugin {
     this.syncFrame = window.requestAnimationFrame(() => this.sync());
   }
 
-  private applyTheme(): void {
-    const isLight = this.settings.theme === 'light-paper';
-    for (const view of this.headers.keys()) {
-      view.contentEl.toggleClass('mr-theme-light', isLight);
-    }
-    for (const leaf of this.app.workspace.getLeavesOfType(REVIEW_VIEW_TYPE)) {
-      if (leaf.view instanceof MeridiemReviewView) {
-        leaf.view.contentEl.toggleClass('mr-theme-light', isLight);
-      }
-    }
-    for (const leaf of this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)) {
-      if (leaf.view instanceof MeridiemSidebarView) {
-        leaf.view.contentEl.toggleClass('mr-theme-light', isLight);
-      }
-    }
-    for (const modal of Array.from(activeDocument.querySelectorAll('.modal.mr-modal'))) {
-      modal.toggleClass('mr-theme-light', isLight);
-    }
-  }
-
-  private refreshViews(): void {
-    for (const leaf of this.app.workspace.getLeavesOfType(REVIEW_VIEW_TYPE)) {
-      if (leaf.view instanceof MeridiemReviewView) void leaf.view.refresh();
-    }
-    for (const leaf of this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)) {
-      if (leaf.view instanceof MeridiemSidebarView) void leaf.view.refresh();
-    }
-  }
-
   /** Makes every open view match its file: a header on daily notes, nothing anywhere else. */
   private sync(): void {
+    if (this.unloaded) return;
     const current = new Set<MarkdownView>();
     const isLight = this.settings.theme === 'light-paper';
     for (const { view } of this.app.workspace.getLeavesOfType('markdown')) {
@@ -527,6 +576,7 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private refresh(): void {
+    if (this.unloaded) return;
     for (const header of this.headers.values()) header.update();
     for (const { panel, file } of this.checkins.values()) {
       panel.update(this.notes.read(file), this.settings);

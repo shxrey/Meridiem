@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isDailyFrontmatter, noteContent, parseInput, readDaily } from '../src/core/daily';
+import {
+  isDailyFrontmatter,
+  isDecimalField,
+  noteContent,
+  parseInput,
+  readDaily,
+} from '../src/core/daily';
 
 describe('noteContent', () => {
   it('writes exactly the documented note', () => {
@@ -114,6 +120,15 @@ describe('isDailyFrontmatter', () => {
     expect(isDailyFrontmatter({ cssclasses: 'meridiem-daily' })).toBe(true);
     expect(isDailyFrontmatter({ type: 'note' })).toBe(false);
     expect(isDailyFrontmatter(undefined)).toBe(false);
+  });
+});
+
+describe('isDecimalField', () => {
+  it('asks for a keypad with a decimal key wherever halves make sense', () => {
+    for (const field of ['weight', 'waterL', 'sleepHours', 'deepWorkHours'] as const) {
+      expect(isDecimalField(field)).toBe(true);
+    }
+    expect(isDecimalField('steps')).toBe(false);
   });
 });
 

@@ -1,9 +1,9 @@
-import { ItemView, Keymap, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { Keymap, setIcon } from 'obsidian';
 import { formatDate, localDay } from '../core/dates';
-import { formatNumber } from '../core/metrics';
-import { monthGrid, type DayRecord } from '../core/rollups';
+import { formatNumber, type HabitStreak } from '../core/metrics';
+import { hasEntry, monthGrid, type DayRecord } from '../core/rollups';
 import type { IsoDate, MeridiemSettings } from '../types';
-import type { AlmanacHost } from './reviewView';
+import { AlmanacView, type Page } from './almanacView';
 
 export const SIDEBAR_VIEW_TYPE = 'meridiem-sidebar';
 
@@ -37,21 +37,9 @@ function dayTooltip(date: IsoDate, record: DayRecord | null, habitLabel: string)
  * Compact matte-charcoal right-sidebar widget with a Monday-first calendar grid,
  * live habit streak pill, today telemetry card, and quick actions.
  */
-export class MeridiemSidebarView extends ItemView {
-  private displayYear: number;
-  private displayMonth: number;
-  private refreshSeq = 0;
-
-  constructor(
-    leaf: WorkspaceLeaf,
-    private readonly host: AlmanacHost,
-  ) {
-    super(leaf);
-    const today = localDay(new Date());
-    const [year, month] = today.split('-').map(Number) as [number, number];
-    this.displayYear = year;
-    this.displayMonth = month;
-  }
+export class MeridiemSidebarView extends AlmanacView {
+  /** The month someone paged to, or `null` to follow today. */
+  private month: { year: number; month: number } | null = null;
 
   override getViewType(): string {
     return SIDEBAR_VIEW_TYPE;
@@ -66,48 +54,44 @@ export class MeridiemSidebarView extends ItemView {
   }
 
   override async onOpen(): Promise<void> {
-    this.contentEl.addClass('mr-scope', 'mr-sidebar-view');
-    await this.refresh();
+    this.contentEl.addClass('mr-sidebar-view');
+    await super.onOpen();
   }
 
-  override onClose(): Promise<void> {
-    this.refreshSeq += 1;
-    this.contentEl.empty();
-    return Promise.resolve();
-  }
-
-  async refresh(): Promise<void> {
-    const seq = (this.refreshSeq += 1);
+  protected override async page(): Promise<Page> {
     const settings = this.host.getSettings();
     const today = localDay(new Date());
-    const grid = monthGrid(this.displayYear, this.displayMonth);
-    const monthDates = grid.flat().filter((d): d is IsoDate => d !== null);
-
-    const [records, palette, externalToday] = await Promise.all([
-      this.host.loadRange(monthDates),
-      this.host.getAccentFor(today),
-      monthDates.includes(today) ? Promise.resolve(null) : this.host.readRecord(today),
+    const [thisYear, thisMonth] = today.split('-').map(Number) as [number, number];
+    const { year, month } = this.month ?? { year: thisYear, month: thisMonth };
+    const grid = monthGrid(year, month);
+    const dates = grid.flat().filter((date): date is IsoDate => date !== null);
+    const [records, todayRecord] = await Promise.all([
+      this.host.loadRange(dates),
+      this.host.readRecord(today),
     ]);
-    if (seq !== this.refreshSeq) return;
-
-    const todayRecord = monthDates.includes(today) ? (records.get(today) ?? null) : externalToday;
     const streak = this.host.getStreak(today);
+    return {
+      day: today,
+      content: [today, year, month, settings, streak, todayRecord, [...records.values()]],
+      draw: () => {
+        this.renderHeader(settings, streak, year, month);
+        this.renderCalendar(grid, records, today, settings);
+        this.renderTodayCard(today, todayRecord);
+        this.renderActions(today);
+      },
+    };
+  }
 
-    this.contentEl.setCssProps({
-      '--mr-accent': palette.accent,
-      '--mr-accent-glow': palette.glow,
-    });
-
-    this.contentEl.empty();
-    this.renderHeader(settings, streak);
-    this.renderCalendar(grid, records, today, settings);
-    this.renderTodayCard(today, todayRecord);
-    this.renderActions(today);
+  private turn(year: number, month: number, delta: number): void {
+    this.month = shiftYearMonth(year, month, delta);
+    void this.refresh();
   }
 
   private renderHeader(
     settings: MeridiemSettings,
-    streak: ReturnType<AlmanacHost['getStreak']>,
+    streak: HabitStreak,
+    year: number,
+    month: number,
   ): void {
     const head = this.contentEl.createDiv({ cls: 'mr-sb-head' });
 
@@ -117,16 +101,11 @@ export class MeridiemSidebarView extends ItemView {
       attr: { type: 'button', 'aria-label': 'Previous month' },
     });
     setIcon(prevBtn, 'chevron-left');
-    prevBtn.addEventListener('click', () => {
-      const shifted = shiftYearMonth(this.displayYear, this.displayMonth, -1);
-      this.displayYear = shifted.year;
-      this.displayMonth = shifted.month;
-      void this.refresh();
-    });
+    prevBtn.addEventListener('click', () => this.turn(year, month, -1));
 
     nav.createSpan({
       cls: 'mr-sb-month-label',
-      text: monthTitle(this.displayYear, this.displayMonth),
+      text: monthTitle(year, month),
     });
 
     const nextBtn = nav.createEl('button', {
@@ -134,12 +113,7 @@ export class MeridiemSidebarView extends ItemView {
       attr: { type: 'button', 'aria-label': 'Next month' },
     });
     setIcon(nextBtn, 'chevron-right');
-    nextBtn.addEventListener('click', () => {
-      const shifted = shiftYearMonth(this.displayYear, this.displayMonth, 1);
-      this.displayYear = shifted.year;
-      this.displayMonth = shifted.month;
-      void this.refresh();
-    });
+    nextBtn.addEventListener('click', () => this.turn(year, month, 1));
 
     const activeCount = streak.today === true ? streak.days : streak.carried;
     const tone = streak.today === true ? 'good' : streak.today === false ? 'reset' : 'idle';
@@ -173,7 +147,8 @@ export class MeridiemSidebarView extends ItemView {
           daysEl.createDiv({ cls: 'mr-sb-pad', attr: { 'aria-hidden': 'true' } });
           continue;
         }
-        const record = records.get(date) ?? null;
+        const found = records.get(date);
+        const record = found && hasEntry(found) ? found : null;
         const btn = daysEl.createEl('button', {
           cls: `mr-sb-day${date === today ? ' is-today' : ''}${record ? ' is-logged' : ''}`,
           attr: {
@@ -243,6 +218,8 @@ export class MeridiemSidebarView extends ItemView {
     setIcon(todayBtn.createSpan({ cls: 'mr-icon' }), 'sun');
     todayBtn.createSpan({ text: 'Today' });
     todayBtn.addEventListener('click', (event) => {
+      this.month = null;
+      void this.refresh();
       void this.host.openDay(today, Boolean(Keymap.isModEvent(event)));
     });
 

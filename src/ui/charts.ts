@@ -58,13 +58,33 @@ function renderEmptyChart(parent: HTMLElement, cls: string, message: string): HT
   return wrap;
 }
 
-function onActivate(el: Element, handler: () => void): void {
-  el.addEventListener('click', handler);
-  el.addEventListener('keydown', (event) => {
-    const keyEvent = event as KeyboardEvent;
-    if (keyEvent.key !== 'Enter' && keyEvent.key !== ' ') return;
-    keyEvent.preventDefault();
-    handler();
+/** One drawing unit per screen pixel, so labels keep their size however narrow the pane is. */
+function chartWidth(el: HTMLElement): number {
+  return Math.min(960, Math.max(220, el.clientWidth || 640));
+}
+
+const HEAT_STEPS: Record<string, number> = {
+  ArrowLeft: -1,
+  ArrowRight: 1,
+  ArrowUp: -7,
+  ArrowDown: 7,
+};
+
+/** Makes the days one stop for the Tab key, with the arrow keys moving between them. */
+function arrowKeys(grid: HTMLElement, across: boolean): void {
+  const cells = grid.findAll('button');
+  const start = cells.find((cell) => cell.hasClass('is-today')) ?? cells[0];
+  for (const cell of cells) cell.tabIndex = cell === start ? 0 : -1;
+  grid.addEventListener('keydown', (event) => {
+    let step = HEAT_STEPS[event.key];
+    if (step === undefined) return;
+    // The year runs down each week and then across, so its arrows are swapped.
+    if (!across) step = Math.abs(step) === 7 ? step / 7 : step * 7;
+    const next = cells[cells.indexOf(event.target as HTMLElement) + step];
+    event.preventDefault();
+    if (!next) return;
+    for (const cell of cells) cell.tabIndex = cell === next ? 0 : -1;
+    next.focus();
   });
 }
 
@@ -94,7 +114,8 @@ export function createWeightChart(
   const first = points[0]!;
   const last = points[points.length - 1]!;
 
-  const width = 640;
+  const wrap = parent.createDiv({ cls: 'mr-chart mr-weight-chart' });
+  const width = chartWidth(wrap);
   const height = 180;
   const padLeft = 48;
   const padRight = 20;
@@ -122,7 +143,6 @@ export function createWeightChart(
   const toY = (val: number): number => padTop + (1 - (val - minVal) / (maxVal - minVal)) * plotH;
 
   const doc = parent.doc;
-  const wrap = parent.createDiv({ cls: 'mr-chart mr-weight-chart' });
   const svg = svgEl(doc, 'svg', {
     class: 'mr-chart-svg',
     viewBox: `0 0 ${width} ${height}`,
@@ -138,10 +158,10 @@ export function createWeightChart(
 
   const grad = svgEl(doc, 'linearGradient', { id: gradId, x1: 0, y1: 0, x2: 0, y2: 1 });
   grad.appendChild(
-    svgEl(doc, 'stop', { offset: '0%', 'stop-color': 'var(--mr-accent)', 'stop-opacity': '0.28' }),
+    svgEl(doc, 'stop', { offset: '0%', 'stop-color': 'var(--mr-accent-ink)', 'stop-opacity': '0.28' }),
   );
   grad.appendChild(
-    svgEl(doc, 'stop', { offset: '100%', 'stop-color': 'var(--mr-accent)', 'stop-opacity': '0' }),
+    svgEl(doc, 'stop', { offset: '100%', 'stop-color': 'var(--mr-accent-ink)', 'stop-opacity': '0' }),
   );
   defs.appendChild(grad);
 
@@ -199,11 +219,13 @@ export function createWeightChart(
         opacity: 0.9,
       }),
     );
+    // At the end where the weight is further from the goal, so the line doesn't run through it.
+    const atStart = Math.abs(first.weight - goal) > Math.abs(last.weight - goal);
     const goalLabel = svgEl(doc, 'text', {
       class: 'mr-chart-goal-label',
-      x: padLeft + plotW - 4,
+      x: atStart ? padLeft + 4 : padLeft + plotW - 4,
       y: goalY - 5 < padTop + 8 ? goalY + 12 : goalY - 5,
-      'text-anchor': 'end',
+      'text-anchor': atStart ? 'start' : 'end',
       fill: 'var(--mr-moss-ink)',
       'font-size': 10,
       'font-family': 'var(--mr-mono)',
@@ -250,7 +272,7 @@ export function createWeightChart(
         class: 'mr-chart-line',
         points: coords.join(' '),
         fill: 'none',
-        stroke: 'var(--mr-accent)',
+        stroke: 'var(--mr-accent-ink)',
         'stroke-width': 2,
         'stroke-linecap': 'round',
         'stroke-linejoin': 'round',
@@ -268,9 +290,10 @@ export function createWeightChart(
       cx,
       cy,
       r: dotRadius,
-      fill: 'var(--mr-accent)',
+      fill: 'var(--mr-accent-ink)',
       stroke: 'var(--mr-bg)',
-      'stroke-width': 1.5,
+      // Packed close together, the outlines would cut the line into speckles.
+      'stroke-width': points.length > 60 ? 0 : 1.5,
     });
     const tip = svgEl(doc, 'title');
     tip.textContent = `${formatDate(p.date, 'ddd, MMM D, YYYY')}: ${formatNumber(p.weight)}`;
@@ -345,7 +368,8 @@ export function createStepsChart(
     );
   }
 
-  const width = 640;
+  const wrap = parent.createDiv({ cls: 'mr-chart mr-steps-chart' });
+  const width = chartWidth(wrap);
   const height = 180;
   const padLeft = 48;
   const padRight = 16;
@@ -359,7 +383,6 @@ export function createStepsChart(
   const toY = (val: number): number => padTop + (1 - val / yMax) * plotH;
 
   const doc = parent.doc;
-  const wrap = parent.createDiv({ cls: 'mr-chart mr-steps-chart' });
   const svg = svgEl(doc, 'svg', {
     class: 'mr-chart-svg',
     viewBox: `0 0 ${width} ${height}`,
@@ -429,17 +452,15 @@ export function createStepsChart(
   const slotW = plotW / dates.length;
   const gap = Math.min(6, Math.max(1.5, slotW * 0.24));
   const barW = Math.max(2, slotW - gap);
-  const labelStride = dates.length <= 7 ? 1 : Math.ceil(dates.length / 7);
+  const labelCount = Math.min(7, Math.floor(plotW / 52));
+  const labelStride = dates.length <= 7 ? 1 : Math.ceil(dates.length / labelCount);
 
   for (let i = 0; i < dates.length; i += 1) {
     const date = dates[i]!;
     const steps = byDate.get(date)?.data.steps ?? null;
     const x = padLeft + i * slotW + gap / 2;
-    const hit = svgEl(doc, 'g', {
-      class: 'mr-chart-bar-hit',
-      tabindex: 0,
-      role: 'button',
-    });
+    // A shortcut for the pointer only; the heatmap below opens the same days from the keyboard.
+    const hit = svgEl(doc, 'g', { class: 'mr-chart-bar-hit' });
     const tip = svgEl(doc, 'title');
     tip.textContent = `${formatDate(date, 'ddd, MMM D, YYYY')}: ${
       steps !== null ? `${formatNumber(steps)} steps` : 'Not logged'
@@ -465,7 +486,7 @@ export function createStepsChart(
         svgEl(doc, 'path', {
           class: `mr-chart-bar${metGoal ? ' is-goal' : ''}`,
           d: roundedTopBarPath(x, baseY - h, barW, h, 4),
-          fill: metGoal ? 'var(--mr-moss)' : 'var(--mr-accent)',
+          fill: metGoal ? 'var(--mr-moss)' : 'var(--mr-accent-ink)',
         }),
       );
     } else {
@@ -482,7 +503,7 @@ export function createStepsChart(
       );
     }
 
-    onActivate(hit, () => onSelectDay(date));
+    hit.addEventListener('click', () => onSelectDay(date));
     svg.appendChild(hit);
 
     const isLast = i === dates.length - 1;
@@ -534,7 +555,7 @@ function formatMetricReadout(
     case 'deepWork':
       return data.deepWorkHours === null ? 'Not logged' : `${formatNumber(data.deepWorkHours)} h`;
     case 'workout':
-      return data.workoutDone === null ? 'Not logged' : data.workoutDone ? 'Done' : 'Missed';
+      return data.workoutDone === null ? 'Not logged' : data.workoutDone ? 'Done' : 'Not done';
     case 'calories':
       if (data.caloriesIn === null) return 'Not logged';
       return data.caloriesTarget === null
@@ -607,10 +628,12 @@ export function createHeatmapGrid(
         for (const date of week) createCell(grid, date);
       }
     }
+    arrowKeys(grid, true);
   } else {
     const lead = weekdayIndex(firstDate);
     const totalCols = Math.ceil((lead + dates.length) / 7);
-    const monthTrack = wrap.createDiv({ cls: 'mr-heatmap-months' });
+    const scroller = wrap.createDiv({ cls: 'mr-heatmap-scroll' });
+    const monthTrack = scroller.createDiv({ cls: 'mr-heatmap-months' });
     monthTrack.setCssProps({ '--mr-cols': String(totalCols) });
 
     let lastMonth = '';
@@ -628,7 +651,7 @@ export function createHeatmapGrid(
       }
     }
 
-    const body = wrap.createDiv({ cls: 'mr-heatmap-year-body' });
+    const body = scroller.createDiv({ cls: 'mr-heatmap-year-body' });
     const dayLabels = body.createDiv({ cls: 'mr-heatmap-day-labels' });
     for (const initial of WEEKDAY_INITIALS) {
       dayLabels.createSpan({ cls: 'mr-heatmap-day-label', text: initial });
@@ -637,6 +660,10 @@ export function createHeatmapGrid(
     grid.setCssProps({ '--mr-cols': String(totalCols) });
     for (let i = 0; i < lead; i += 1) createCell(grid, null);
     for (const date of dates) createCell(grid, date);
+    arrowKeys(grid, false);
+    // On a phone the year is wider than the screen; start at the part that has been lived.
+    const now = grid.find('.is-today');
+    if (now) scroller.scrollLeft = now.offsetLeft - scroller.clientWidth * 0.75;
   }
 
   const legend = wrap.createDiv({ cls: 'mr-heatmap-legend' });
@@ -655,7 +682,7 @@ export function createHeatmapGrid(
 export function createSparkline(
   parent: HTMLElement,
   values: readonly (number | null)[],
-  color = 'var(--mr-accent)',
+  color = 'var(--mr-accent-ink)',
 ): HTMLElement {
   const wrap = parent.createSpan({ cls: 'mr-sparkline', attr: { 'aria-hidden': 'true' } });
   const width = 96;

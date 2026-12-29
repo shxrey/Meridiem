@@ -1,6 +1,7 @@
 import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
+import { readPresets } from './core/nutrition';
 import type MeridiemPlugin from './main';
 import type { MeridiemSettings, MeridiemTheme } from './types';
 
@@ -24,16 +25,13 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   reviewFolder: 'Reviews',
   defaultFocusMinutes: 50,
   mealPresets: [],
-  geminiApiKey: '',
 };
 
 export function readSettings(saved: unknown): MeridiemSettings {
   const partial = (saved as Partial<MeridiemSettings> | null) ?? {};
-  return {
-    ...DEFAULT_SETTINGS,
-    ...partial,
-    mealPresets: Array.isArray(partial.mealPresets) ? partial.mealPresets : [],
-  };
+  const settings = { ...DEFAULT_SETTINGS, ...partial, mealPresets: readPresets(partial.mealPresets) };
+  delete (settings as { geminiApiKey?: unknown }).geminiApiKey;
+  return settings;
 }
 
 type NumberKey =
@@ -251,18 +249,23 @@ export class MeridiemSettingTab extends PluginSettingTab {
       'Countdown length started from the check-in panel or command palette.',
       false,
     );
+    const { device } = this.plugin;
+    if (!device.keepsSecrets) return;
     new Setting(parent)
       .setName('Gemini API key (optional)')
       .setDesc(
-        'Stored locally in this vault only. Enables the optional meal estimator inside the meal logger when filled in; leave blank to stay completely offline.',
+        'Adds a meal estimator to the meal logger. The key is kept in Obsidian’s secret storage on this device, never in your vault. What you type is sent to Google only when you press Estimate. Leave blank to stay offline.',
       )
       .addText((text) => {
         text.inputEl.type = 'password';
         text.inputEl.autocomplete = 'off';
         text
           .setPlaceholder('Disabled')
-          .setValue(this.plugin.settings.geminiApiKey)
-          .onChange((value) => this.save({ geminiApiKey: value.trim() }));
+          .setValue(device.geminiKey)
+          .onChange((value) => {
+            if (device.setGeminiKey(value.trim())) return;
+            new Notice("Obsidian couldn't store the key safely on this device, so it wasn't saved.");
+          });
       });
   }
 
@@ -291,7 +294,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
             const number = Number(trimmed);
             const valid = trimmed !== '' && Number.isFinite(number) && number > 0;
             text.inputEl.toggleClass('mr-setting-invalid', !valid);
-            if (valid) this.save({ [key]: key === 'defaultFocusMinutes' ? Math.min(240, Math.round(number)) : number });
+            if (valid) {
+              const minutes = Math.min(240, Math.max(1, Math.round(number)));
+              this.save({ [key]: key === 'defaultFocusMinutes' ? minutes : number });
+            }
           });
       });
   }

@@ -25,25 +25,29 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 
 ### Almanac, Charts & Tools
 - **Weekly Review / Monthly Atlas / Year in Pixels** (`Meridiem: Open weekly review`, `Open monthly atlas`, `Open year in pixels`):
-  - Zero-dependency inline SVG **weight trend + OLS linear regression slope (`kg/wk`) + projected goal date**.
+  - Zero-dependency inline SVG **weight trend + OLS linear regression slope (per week) + projected goal date**.
   - Clickable **daily steps bar chart** vs goal.
   - **Month & 365-day Year-in-Pixels heatmaps** switchable across Rating, Steps, Habit, Deep work, Workout, and Calories.
   - **Highlights feed** collecting every `Win`, `Tomorrow`, alias, rating, and `Big 3` score.
-  - One-click **Save Markdown Snapshot**, **CSV export**, and **JSON export**.
+  - One-click **Save Markdown Snapshot**, **CSV export**, and **JSON export**. Saving a snapshot again updates its numbers and keeps anything you wrote in it.
 - **Sidebar Calendar** (`Meridiem: Open sidebar calendar`): compact month grid with habit/rating dots, live streak pill, Today summary card, and `Today / Review / Capture` actions.
 - **Quick Capture modal** (`Meridiem: Quick capture`): add a `To-Do`, timestamped `Scratchpad` note, or update any metric from anywhere in the vault.
-- **Additive Meal Logger** (`+ Meal` right on the Calories card, or `Meridiem: Log a meal`): type `450 32` to add kcal + protein, save one-click **meal presets**, and optionally enable a local-only BYO free-tier **Gemini API key** for plain-English meal estimation (disabled by default; zero network calls without your key).
-- **Focus Timer & Status Bar**: wall-clock Pomodoro / deep work countdown (`25–240 min`) inside Check-in and the status bar that auto-logs focused hours into `deepWorkHours`.
+- **Additive Meal Logger** (`+ Meal` right on the Calories card, or `Meridiem: Log a meal`): type `450 32` to add kcal + protein, save one-click **meal presets**, and optionally add your own **Gemini API key** for plain-English meal estimates (off by default; no network calls without a key).
+- **Focus Timer & Status Bar**: a deep work countdown (`1–240 min`) inside Check-in and the status bar that keeps running through a restart and logs focused hours into `deepWorkHours`.
 
 | | |
 | :---: | :---: |
 | ![Daily note and sidebar](docs/screenshots/v02-daily-and-sidebar.png) | ![Monthly Atlas](docs/screenshots/v02-review-month.png) |
 | ![Year in Pixels](docs/screenshots/v02-review-year.png) | ![Quick Capture](docs/screenshots/v02-quick-capture.png) |
 | ![Meal Logger](docs/screenshots/v02-meal-modal.png) | ![Light Paper theme](docs/screenshots/v02-light-paper.png) |
+| ![Focus timer in the check-in](docs/screenshots/v02-checkin-timer.png) | ![Monthly Atlas in Light Paper](docs/screenshots/v02-review-light-paper.png) |
 
 | | |
 | :---: | :---: |
 | ![Phone](docs/screenshots/phone.png) | ![Phone check-in](docs/screenshots/phone-check-in.png) |
+| ![Review on a phone, dark and Light Paper](docs/screenshots/v02-phone-review.png) | ![Sidebar calendar on a phone](docs/screenshots/v02-phone-sidebar.png) |
+
+![Quick Capture and the Meal Logger on a phone](docs/screenshots/v02-phone-modals.png)
 
 ![All seven weekdays](docs/screenshots/weekdays.png)
 
@@ -112,7 +116,7 @@ dayRating:
 
 No accounts, no telemetry, nothing sent anywhere. Network calls only occur when you explicitly click:
 1. **Settings → Download** (fetches the 7 wallpapers from this GitHub repo), or
-2. **Meal modal → Estimate** (only if you enter your own Gemini API key in Settings; key stays in your local `data.json`).
+2. **Meal modal → Estimate** (only if you enter your own Gemini API key in Settings). The meal description goes to Google; the key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer.
 
 ## Development
 
@@ -122,7 +126,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~117 KB, zero runtime dependencies)
+npm run build      # production main.js (~118 KB, zero runtime dependencies)
 ```
 
 ## License

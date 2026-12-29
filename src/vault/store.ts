@@ -6,6 +6,12 @@ export type FrontmatterWriter<F> = (
 
 type Patch = Record<string, unknown>;
 
+interface Amendment {
+  change: (current: Readonly<Patch>) => Patch;
+  resolve: (patch: Patch) => void;
+  reject: (error: unknown) => void;
+}
+
 interface Entry {
   /** Typed but not yet handed to the writer. */
   pending: Patch;
@@ -13,8 +19,10 @@ interface Entry {
   writing: Patch;
   /** Written, but Obsidian's metadata cache hasn't caught up yet. */
   written: Patch;
+  /** Changes that depend on what the file holds, waiting for their turn. */
+  amendments: Amendment[];
   timer: ReturnType<typeof setTimeout> | null;
-  running: Promise<void> | null;
+  running: Promise<boolean> | null;
 }
 
 export interface StoreOptions<F> {
@@ -48,6 +56,19 @@ export class FrontmatterStore<F extends object> {
     entry.timer = setTimeout(() => void this.flush(file), this.delay);
   }
 
+  /**
+   * Adds to what the file holds at the moment of writing. A total worked out from Obsidian's cache
+   * can be based on an old value, and would then overwrite a newer one. Resolves with the new
+   * values, and rejects when they could not be saved.
+   */
+  amend<P extends Patch>(file: F, change: (current: Readonly<Patch>) => P): Promise<P> {
+    const entry = this.entry(file);
+    return new Promise<P>((resolve, reject) => {
+      entry.amendments.push({ change, resolve: (patch) => resolve(patch as P), reject });
+      void this.flush(file);
+    });
+  }
+
   /** The newest known values that may not be in the metadata cache yet. */
   overlay(file: F): Patch {
     const entry = this.entries.get(file);
@@ -70,10 +91,13 @@ export class FrontmatterStore<F extends object> {
     this.entries.delete(file);
   }
 
-  /** Writes now. Resolves once everything queued for the file, including late arrivals, is saved. */
-  flush(file: F): Promise<void> {
+  /**
+   * Writes now. Resolves once everything queued for the file, including late arrivals, is saved, or
+   * with `false` when a write failed and its values are still waiting.
+   */
+  flush(file: F): Promise<boolean> {
     const entry = this.entries.get(file);
-    if (!entry) return Promise.resolve();
+    if (!entry) return Promise.resolve(true);
     this.stopTimer(entry);
     entry.running ??= this.drain(file, entry).finally(() => {
       entry.running = null;
@@ -85,8 +109,12 @@ export class FrontmatterStore<F extends object> {
     await Promise.all([...this.entries.keys()].map((file) => this.flush(file)));
   }
 
-  private async drain(file: F, entry: Entry): Promise<void> {
-    while (Object.keys(entry.pending).length > 0) {
+  private async drain(file: F, entry: Entry): Promise<boolean> {
+    while (Object.keys(entry.pending).length > 0 || entry.amendments.length > 0) {
+      if (Object.keys(entry.pending).length === 0) {
+        await this.applyAmendment(file, entry, entry.amendments.shift()!);
+        continue;
+      }
       this.stopTimer(entry);
       const patch = entry.pending;
       entry.writing = patch;
@@ -99,16 +127,32 @@ export class FrontmatterStore<F extends object> {
         // Keep the values: the next edit or flush retries them, and newer typing still wins.
         entry.pending = { ...patch, ...entry.pending };
         entry.writing = {};
+        for (const { reject } of entry.amendments.splice(0)) reject(error);
         this.onError(file, error);
-        return;
+        return false;
       }
+    }
+    return true;
+  }
+
+  private async applyAmendment(file: F, entry: Entry, amendment: Amendment): Promise<void> {
+    let patch: Patch = {};
+    try {
+      await this.write(file, (frontmatter) => {
+        patch = amendment.change(frontmatter);
+        Object.assign(frontmatter, patch);
+      });
+      entry.written = { ...entry.written, ...patch };
+      amendment.resolve(patch);
+    } catch (error) {
+      amendment.reject(error);
     }
   }
 
   private entry(file: F): Entry {
     let entry = this.entries.get(file);
     if (!entry) {
-      entry = { pending: {}, writing: {}, written: {}, timer: null, running: null };
+      entry = { pending: {}, writing: {}, written: {}, amendments: [], timer: null, running: null };
       this.entries.set(file, entry);
     }
     return entry;

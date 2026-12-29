@@ -4,7 +4,7 @@ import type { ThrowbackNote } from '../vault/notes';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
 import { Banner } from './banner';
-import { nameControl } from './dom';
+import { applyPalette, clearPalette, nameControl } from './dom';
 import { HeroHud } from './hud';
 
 /**
@@ -24,9 +24,7 @@ export class NoteHeader {
   private readonly throwbackList: HTMLElement;
   private readonly rollover: HTMLElement;
   private readonly rolloverText: HTMLElement;
-  private rolloverChecked = false;
-  private rolloverDismissed = false;
-  private rolloverItems: string[] = [];
+  private rolloverRun = 0;
   /**
    * Phones and themes pad the scroller differently, and the padding changes again when a phone is
    * rotated. The banner starts at the scroller's edge, so the header has to know the distance.
@@ -83,10 +81,7 @@ export class NoteHeader {
       this.alias.blur();
     });
 
-    this.hud = new HeroHud(this.el, {
-      ...actions,
-      openMeals: () => this.plugin.openMealModal(this.file),
-    });
+    this.hud = new HeroHud(this.el, actions);
 
     this.rollover = this.el.createDiv({ cls: 'mr-rollover' });
     this.rolloverText = this.rollover.createSpan({ cls: 'mr-rollover-text' });
@@ -102,15 +97,12 @@ export class NoteHeader {
       attr: { type: 'button' },
     });
     pullBtn.addEventListener('click', () => {
-      if (!this.date || this.rolloverItems.length === 0) return;
-      const items = [...this.rolloverItems];
-      this.rolloverDismissed = true;
-      this.rollover.hide();
-      void this.plugin.pullRollover(this.date, items);
+      if (!this.date) return;
+      pullBtn.disabled = true;
+      void this.plugin.pullRollover(this.date).finally(() => (pullBtn.disabled = false));
     });
     dismissBtn.addEventListener('click', () => {
-      this.rolloverDismissed = true;
-      this.rollover.hide();
+      if (this.date) this.plugin.dismissRollover(this.date);
     });
     this.rollover.hide();
 
@@ -153,10 +145,6 @@ export class NoteHeader {
     );
     if (date !== this.date) {
       this.date = date;
-      this.rolloverChecked = false;
-      this.rolloverDismissed = false;
-      this.rolloverItems = [];
-      this.rollover.hide();
       void this.repaint();
     }
     this.el.toggleClass('has-date', date !== null);
@@ -173,15 +161,15 @@ export class NoteHeader {
     const { url, palette } = await this.plugin.wallpapers.forDay(this.date ?? localDay(new Date()));
     if (paint !== this.paint) return; // A newer repaint, or destroy(), has taken over.
     this.banner.show(url);
-    this.scope.setCssProps({ '--mr-accent': palette.accent, '--mr-accent-glow': palette.glow });
+    applyPalette(this.scope, palette);
   }
 
   destroy(): void {
     this.paint += 1;
+    this.rolloverRun += 1;
     this.inset.disconnect();
     this.el.remove();
-    this.scope.style.removeProperty('--mr-accent');
-    this.scope.style.removeProperty('--mr-accent-glow');
+    clearPalette(this.scope);
   }
 
   private updateNav(date: IsoDate): void {
@@ -235,19 +223,12 @@ export class NoteHeader {
   }
 
   private async updateRollover(date: IsoDate): Promise<void> {
-    if (!this.plugin.settings.showRolloverPrompt || this.rolloverDismissed || this.rolloverChecked) {
-      if (!this.plugin.settings.showRolloverPrompt) this.rollover.hide();
-      return;
-    }
-    if (date !== localDay(new Date())) return;
-    this.rolloverChecked = true;
-    const prev = navDates(date).previous;
-    const tasks = await this.plugin.notes.uncheckedTasks(prev);
-    if (this.rolloverDismissed || this.date !== date || tasks.length === 0) return;
-    this.rolloverItems = tasks.map((task) => task.text);
-    const label = tasks.length === 1 ? '1 unfinished task' : `${tasks.length} unfinished tasks`;
+    const run = (this.rolloverRun += 1);
+    const count = (await this.plugin.rolloverFor(date)).length;
+    if (run !== this.rolloverRun) return;
+    const label = count === 1 ? '1 unfinished task' : `${count} unfinished tasks`;
     this.rolloverText.setText(`${label} from yesterday`);
-    this.rollover.show();
+    this.rollover.toggle(count > 0);
   }
 
   private updateThrowback(date: IsoDate): void {
