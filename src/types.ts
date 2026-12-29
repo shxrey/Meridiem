@@ -11,6 +11,8 @@ export interface DailyFrontmatter {
   caloriesIn: number | null;
   caloriesTarget: number | null;
   proteinG: number | null;
+  waterL: number | null;
+  sleepHours: number | null;
   deepWorkHours: number | null;
   workoutDone: boolean | null;
   dayRating: number | null;
@@ -25,9 +27,26 @@ export type NumberField =
   | 'caloriesIn'
   | 'caloriesTarget'
   | 'proteinG'
+  | 'waterL'
+  | 'sleepHours'
   | 'deepWorkHours';
 
 export type WallpaperMode = 'weekday' | 'daily-rotate';
+export type MeridiemTheme = 'dark' | 'light-paper';
+export type ReviewPeriod = 'week' | 'month' | 'year';
+export type HeatmapMetric =
+  | 'rating'
+  | 'steps'
+  | 'habit'
+  | 'deepWork'
+  | 'workout'
+  | 'calories';
+
+export interface MealPreset {
+  name: string;
+  calories: number;
+  proteinG: number;
+}
 
 export interface MeridiemSettings {
   dailyFolder: string;
@@ -37,10 +56,21 @@ export interface MeridiemSettings {
   wallpaperMode: WallpaperMode;
   autoAccent: boolean;
   fallbackAccent: string;
+  theme: MeridiemTheme;
   weightGoal: number | null;
   stepGoal: number | null;
   habitLabel: string;
   defaultCalorieTarget: number | null;
+  showSleepAndWater: boolean;
+  waterGoalL: number | null;
+  sleepGoalH: number | null;
+  showStatusBar: boolean;
+  showRolloverPrompt: boolean;
+  reviewFolder: string;
+  defaultFocusMinutes: number;
+  mealPresets: MealPreset[];
+  /** Optional BYO free-tier API key for natural-language meal estimation. Blank = disabled. */
+  geminiApiKey: string;
 }
 
 export interface AccentPalette {

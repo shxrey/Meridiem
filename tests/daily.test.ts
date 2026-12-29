@@ -64,6 +64,8 @@ describe('readDaily', () => {
       caloriesIn: null,
       caloriesTarget: null,
       proteinG: null,
+      waterL: null,
+      sleepHours: null,
       deepWorkHours: null,
       workoutDone: null,
       dayRating: null,
@@ -91,6 +93,17 @@ describe('readDaily', () => {
     expect(readDaily({ dayRating: 7 }).dayRating).toBe(7);
     expect(readDaily({ dayRating: 0 }).dayRating).toBeNull();
     expect(readDaily({ dayRating: 11 }).dayRating).toBeNull();
+  });
+
+  it('reads waterL and sleepHours faithfully', () => {
+    expect(readDaily({ waterL: 4.5, sleepHours: '7.25' })).toMatchObject({
+      waterL: 4.5,
+      sleepHours: 7.25,
+    });
+    expect(readDaily({ waterL: 0, sleepHours: 'bad' })).toMatchObject({
+      waterL: 0,
+      sleepHours: null,
+    });
   });
 });
 
@@ -137,5 +150,10 @@ describe('parseInput', () => {
     expect(value('1e9', 'steps')).toBe('invalid');
     expect(value('12.5', 'steps')).toBe('invalid');
     expect(value('25', 'deepWorkHours')).toBe('invalid');
+    expect(value('4.5', 'waterL')).toBe(4.5);
+    expect(value('4,5', 'waterL')).toBe(4.5);
+    expect(value('25.1', 'waterL')).toBe('invalid');
+    expect(value('7.5', 'sleepHours')).toBe(7.5);
+    expect(value('24.1', 'sleepHours')).toBe('invalid');
   });
 });

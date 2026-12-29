@@ -22,6 +22,11 @@ export class NoteHeader {
   private readonly throwbackToggle: HTMLButtonElement;
   private readonly throwbackCount: HTMLElement;
   private readonly throwbackList: HTMLElement;
+  private readonly rollover: HTMLElement;
+  private readonly rolloverText: HTMLElement;
+  private rolloverChecked = false;
+  private rolloverDismissed = false;
+  private rolloverItems: string[] = [];
   /**
    * Phones and themes pad the scroller differently, and the padding changes again when a phone is
    * rotated. The banner starts at the scroller's edge, so the header has to know the distance.
@@ -78,7 +83,36 @@ export class NoteHeader {
       this.alias.blur();
     });
 
-    this.hud = new HeroHud(this.el, actions);
+    this.hud = new HeroHud(this.el, {
+      ...actions,
+      openMeals: () => this.plugin.openMealModal(this.file),
+    });
+
+    this.rollover = this.el.createDiv({ cls: 'mr-rollover' });
+    this.rolloverText = this.rollover.createSpan({ cls: 'mr-rollover-text' });
+    const rolloverActions = this.rollover.createDiv({ cls: 'mr-rollover-actions' });
+    const pullBtn = rolloverActions.createEl('button', {
+      cls: 'mr-rollover-btn is-primary',
+      text: 'Pull in',
+      attr: { type: 'button' },
+    });
+    const dismissBtn = rolloverActions.createEl('button', {
+      cls: 'mr-rollover-btn',
+      text: 'Dismiss',
+      attr: { type: 'button' },
+    });
+    pullBtn.addEventListener('click', () => {
+      if (!this.date || this.rolloverItems.length === 0) return;
+      const items = [...this.rolloverItems];
+      this.rolloverDismissed = true;
+      this.rollover.hide();
+      void this.plugin.pullRollover(this.date, items);
+    });
+    dismissBtn.addEventListener('click', () => {
+      this.rolloverDismissed = true;
+      this.rollover.hide();
+    });
+    this.rollover.hide();
 
     this.throwback = this.el.createDiv({ cls: 'mr-throwback' });
     this.throwbackToggle = this.throwback.createEl('button', {
@@ -119,12 +153,17 @@ export class NoteHeader {
     );
     if (date !== this.date) {
       this.date = date;
+      this.rolloverChecked = false;
+      this.rolloverDismissed = false;
+      this.rolloverItems = [];
+      this.rollover.hide();
       void this.repaint();
     }
     this.el.toggleClass('has-date', date !== null);
     if (date) {
       this.updateNav(date);
       this.updateThrowback(date);
+      void this.updateRollover(date);
     }
   }
 
@@ -185,6 +224,30 @@ export class NoteHeader {
         void app.workspace.getLeaf(Keymap.isModEvent(event)).openFile(weekly);
       });
     }
+    const reviewBtn = this.weekStrip.createEl('button', {
+      cls: 'mr-weekly-note',
+      text: 'Open week review',
+      attr: { type: 'button' },
+    });
+    reviewBtn.addEventListener('click', () => {
+      void this.plugin.openReview('week', date);
+    });
+  }
+
+  private async updateRollover(date: IsoDate): Promise<void> {
+    if (!this.plugin.settings.showRolloverPrompt || this.rolloverDismissed || this.rolloverChecked) {
+      if (!this.plugin.settings.showRolloverPrompt) this.rollover.hide();
+      return;
+    }
+    if (date !== localDay(new Date())) return;
+    this.rolloverChecked = true;
+    const prev = navDates(date).previous;
+    const tasks = await this.plugin.notes.uncheckedTasks(prev);
+    if (this.rolloverDismissed || this.date !== date || tasks.length === 0) return;
+    this.rolloverItems = tasks.map((task) => task.text);
+    const label = tasks.length === 1 ? '1 unfinished task' : `${tasks.length} unfinished tasks`;
+    this.rolloverText.setText(`${label} from yesterday`);
+    this.rollover.show();
   }
 
   private updateThrowback(date: IsoDate): void {

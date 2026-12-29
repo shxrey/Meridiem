@@ -2,7 +2,7 @@ import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import type MeridiemPlugin from './main';
-import type { MeridiemSettings } from './types';
+import type { MeridiemSettings, MeridiemTheme } from './types';
 
 export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   dailyFolder: 'Daily',
@@ -11,17 +11,38 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   wallpaperMode: 'weekday',
   autoAccent: true,
   fallbackAccent: FALLBACK_ACCENT,
+  theme: 'dark',
   weightGoal: null,
   stepGoal: 10000,
   habitLabel: 'Habit',
   defaultCalorieTarget: null,
+  showSleepAndWater: true,
+  waterGoalL: null,
+  sleepGoalH: null,
+  showStatusBar: true,
+  showRolloverPrompt: true,
+  reviewFolder: 'Reviews',
+  defaultFocusMinutes: 50,
+  mealPresets: [],
+  geminiApiKey: '',
 };
 
 export function readSettings(saved: unknown): MeridiemSettings {
-  return { ...DEFAULT_SETTINGS, ...(saved as Partial<MeridiemSettings> | null) };
+  const partial = (saved as Partial<MeridiemSettings> | null) ?? {};
+  return {
+    ...DEFAULT_SETTINGS,
+    ...partial,
+    mealPresets: Array.isArray(partial.mealPresets) ? partial.mealPresets : [],
+  };
 }
 
-type NumberKey = 'weightGoal' | 'stepGoal' | 'defaultCalorieTarget';
+type NumberKey =
+  | 'weightGoal'
+  | 'stepGoal'
+  | 'defaultCalorieTarget'
+  | 'waterGoalL'
+  | 'sleepGoalH'
+  | 'defaultFocusMinutes';
 
 export class MeridiemSettingTab extends PluginSettingTab {
   constructor(
@@ -35,8 +56,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     this.noteSettings(containerEl);
+    this.appearanceSettings(containerEl);
     this.wallpaperSettings(containerEl);
     this.goalSettings(containerEl);
+    this.focusAndMealsSettings(containerEl);
   }
 
   private save(change: Partial<MeridiemSettings>): void {
@@ -78,6 +101,57 @@ export class MeridiemSettingTab extends PluginSettingTab {
       );
     parent.append(example);
     showExample(null);
+
+    new Setting(parent)
+      .setName('Reviews and exports folder')
+      .setDesc('Where Markdown snapshots and CSV/JSON exports are saved.')
+      .addText((text) =>
+        text.setValue(settings.reviewFolder).onChange((value) => {
+          this.save({ reviewFolder: value.trim() || 'Reviews' });
+        }),
+      );
+  }
+
+  private appearanceSettings(parent: HTMLElement): void {
+    const { settings } = this.plugin;
+    new Setting(parent).setName('Appearance').setHeading();
+
+    new Setting(parent)
+      .setName('Surface theme')
+      .setDesc('Choose matte charcoal or warm editorial light paper for Meridiem surfaces.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions({ dark: 'Matte charcoal', 'light-paper': 'Light paper' })
+          .setValue(settings.theme)
+          .onChange((value) => {
+            const theme: MeridiemTheme = value === 'light-paper' ? 'light-paper' : 'dark';
+            this.save({ theme });
+          }),
+      );
+    new Setting(parent)
+      .setName('Status bar summary')
+      .setDesc('Show today’s compact metrics or active focus countdown in the status bar.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.showStatusBar)
+          .onChange((value) => this.save({ showStatusBar: value })),
+      );
+    new Setting(parent)
+      .setName('Roll over unfinished tasks')
+      .setDesc('Offer a one-click banner when yesterday has unchecked Big 3 or To-Do items.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.showRolloverPrompt)
+          .onChange((value) => this.save({ showRolloverPrompt: value })),
+      );
+    new Setting(parent)
+      .setName('Show sleep and water row')
+      .setDesc('Display compact sleep and water inputs inside the check-in panel.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.showSleepAndWater)
+          .onChange((value) => this.save({ showSleepAndWater: value })),
+      );
   }
 
   private wallpaperSettings(parent: HTMLElement): void {
@@ -153,6 +227,8 @@ export class MeridiemSettingTab extends PluginSettingTab {
       'Default calorie target',
       'Written into each new note, where you can still change it for the day. Optional.',
     );
+    this.numberSetting(parent, 'sleepGoalH', 'Sleep goal (hours)', 'Optional.');
+    this.numberSetting(parent, 'waterGoalL', 'Water goal (litres)', 'Optional.');
     new Setting(parent)
       .setName('Habit name')
       .setDesc('The one habit whose streak you want to see.')
@@ -166,20 +242,56 @@ export class MeridiemSettingTab extends PluginSettingTab {
       );
   }
 
-  private numberSetting(parent: HTMLElement, key: NumberKey, name: string, desc: string): void {
+  private focusAndMealsSettings(parent: HTMLElement): void {
+    new Setting(parent).setName('Focus timer and meals').setHeading();
+    this.numberSetting(
+      parent,
+      'defaultFocusMinutes',
+      'Default focus timer (minutes)',
+      'Countdown length started from the check-in panel or command palette.',
+      false,
+    );
+    new Setting(parent)
+      .setName('Gemini API key (optional)')
+      .setDesc(
+        'Stored locally in this vault only. Enables the optional meal estimator inside the meal logger when filled in; leave blank to stay completely offline.',
+      )
+      .addText((text) => {
+        text.inputEl.type = 'password';
+        text.inputEl.autocomplete = 'off';
+        text
+          .setPlaceholder('Disabled')
+          .setValue(this.plugin.settings.geminiApiKey)
+          .onChange((value) => this.save({ geminiApiKey: value.trim() }));
+      });
+  }
+
+  private numberSetting(
+    parent: HTMLElement,
+    key: NumberKey,
+    name: string,
+    desc: string,
+    nullable = true,
+  ): void {
     new Setting(parent)
       .setName(name)
       .setDesc(desc)
       .addText((text) => {
         text.inputEl.inputMode = 'decimal';
         text
-          .setPlaceholder('None')
+          .setPlaceholder(nullable ? 'None' : '50')
           .setValue(String(this.plugin.settings[key] ?? ''))
           .onChange((value) => {
-            const number = Number(value.trim());
-            const valid = value.trim() === '' || (Number.isFinite(number) && number > 0);
+            const trimmed = value.trim();
+            if (trimmed === '' && nullable) {
+              text.inputEl.removeClass('mr-setting-invalid');
+              this.save({ [key]: null });
+              return;
+            }
+            const number = Number(trimmed);
+            const valid = trimmed !== '' && Number.isFinite(number) && number > 0;
             text.inputEl.toggleClass('mr-setting-invalid', !valid);
-            if (valid) this.save({ [key]: value.trim() === '' ? null : number });
+            if (valid) this.save({ [key]: key === 'defaultFocusMinutes' ? Math.min(240, Math.round(number)) : number });
           });
       });
   }
