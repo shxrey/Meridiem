@@ -1,11 +1,12 @@
 import { Keymap, setIcon, type TFile } from 'obsidian';
 import { formatDate, localDay, longTitle, navDates } from '../core/dates';
-import { habitValue, nextHabitState } from '../core/habits';
+import { habitValue } from '../core/habits';
 import type { ThrowbackNote } from '../vault/notes';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
 import { Banner } from './banner';
 import { applyPalette, clearPalette, nameControl } from './dom';
+import { HabitBar } from './habitBar';
 import { HeroHud } from './hud';
 
 /**
@@ -16,8 +17,7 @@ export class NoteHeader {
   readonly el: HTMLElement;
   private readonly banner: Banner;
   private readonly hud: HeroHud;
-  private readonly habitsBar: HTMLElement;
-  private habitsKey = '';
+  private readonly habits: HabitBar;
   private readonly nav: Record<'previous' | 'week' | 'next', HTMLButtonElement>;
   private readonly weekStrip: HTMLElement;
   private readonly alias: HTMLInputElement;
@@ -85,9 +85,7 @@ export class NoteHeader {
     });
 
     this.hud = new HeroHud(this.el, actions);
-    this.habitsBar = this.el.createDiv({ cls: 'mr-habits-bar', attr: { role: 'group' } });
-    nameControl(this.habitsBar, 'Extra habits');
-    this.habitsBar.hide();
+    this.habits = new HabitBar(this.el, (id) => void plugin.cycleHabit(file, id));
 
     this.rollover = this.el.createDiv({ cls: 'mr-rollover' });
     this.rolloverText = this.rollover.createSpan({ cls: 'mr-rollover-text' });
@@ -149,7 +147,13 @@ export class NoteHeader {
       date ? notes.streak(date) : { today: daily.habit, days: 0, carried: 0 },
       settings,
     );
-    this.updateHabits(daily, date);
+    this.habits.update(
+      settings.extraHabits.map((habit) => ({
+        ...habit,
+        value: habitValue(daily, habit.id),
+        streak: date ? notes.extraHabitStreak(date, habit.id) : { today: null, days: 0, carried: 0 },
+      })),
+    );
     if (date !== this.date) {
       this.date = date;
       void this.repaint();
@@ -227,64 +231,6 @@ export class NoteHeader {
     reviewBtn.addEventListener('click', () => {
       void this.plugin.openReview('week', date);
     });
-  }
-
-  private updateHabits(daily: ReturnType<MeridiemPlugin['notes']['read']>, date: IsoDate | null): void {
-    const defs = this.plugin.settings.extraHabits;
-    if (defs.length === 0) {
-      this.habitsBar.hide();
-      this.habitsKey = '';
-      return;
-    }
-    this.habitsBar.show();
-    const key = defs
-      .map((def) => {
-        const value = habitValue(daily, def.id);
-        const streak = date
-          ? this.plugin.notes.extraHabitStreak(date, def.id)
-          : { today: value, days: value === true ? 1 : 0, carried: 0 };
-        return `${def.id}:${def.label}:${String(value)}:${streak.days}:${streak.carried}`;
-      })
-      .join('|');
-    if (key === this.habitsKey) return;
-    this.habitsKey = key;
-    this.habitsBar.empty();
-    for (const def of defs) {
-      const value = habitValue(daily, def.id);
-      const streak = date
-        ? this.plugin.notes.extraHabitStreak(date, def.id)
-        : { today: value, days: value === true ? 1 : 0, carried: 0 };
-      const state = value === true ? 'clean' : value === false ? 'reset' : 'unlogged';
-      const streakText =
-        value === true
-          ? `${streak.days} d`
-          : value === false
-            ? 'Reset'
-            : streak.carried > 0
-              ? `${streak.carried} d*`
-              : '—';
-      const pill = this.habitsBar.createEl('button', {
-        cls: 'mr-habit-pill',
-        attr: {
-          type: 'button',
-          'data-state': state,
-          'aria-pressed': String(value === true),
-          title:
-            value === true
-              ? `${def.label}: clean (${streak.days} d) — click to mark reset`
-              : value === false
-                ? `${def.label}: reset — click to clear`
-                : `${def.label}: not logged — click to mark clean`,
-        },
-      });
-      pill.createSpan({ cls: 'mr-habit-dot', attr: { 'aria-hidden': 'true' } });
-      pill.createSpan({ cls: 'mr-habit-name', text: def.label });
-      pill.createSpan({ cls: 'mr-habit-streak', text: streakText });
-      pill.addEventListener('click', () => {
-        const current = habitValue(this.plugin.notes.read(this.file), def.id);
-        void this.plugin.setHabit(this.file, def.id, nextHabitState(current));
-      });
-    }
   }
 
   private async updateRollover(date: IsoDate): Promise<void> {

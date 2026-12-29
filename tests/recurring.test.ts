@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { noteContent } from '../src/core/daily';
 import {
   readRecurringTasks,
   recurringTasksForDate,
   scheduleLabel,
+  seedTasks,
   taskMatchesDate,
 } from '../src/core/recurring';
 
@@ -36,6 +38,43 @@ describe('readRecurringTasks', () => {
   });
 });
 
+describe('the same task written twice', () => {
+  it('counts once, whatever its case or spacing', () => {
+    expect(
+      readRecurringTasks([
+        { text: '  Review \n flashcards ', days: 'daily' },
+        { text: 'review flashcards', days: 'weekends' },
+        { text: 'Review   Flashcards', days: [1] },
+      ]),
+    ).toEqual([{ text: 'Review flashcards', days: 'daily' }]);
+  });
+});
+
+describe('seedTasks', () => {
+  const todo = (...rows: string[]) => `## To-Do\n${rows.join('\n')}\n\n## Scratchpad\n- \n`;
+
+  it('adds only what is missing, above the blank rows', () => {
+    // The Tasks plugin hides the text of any task that comes after a blank one.
+    expect(seedTasks(todo('- [x] Gym', '- [ ] '), ['Gym', 'Read'])).toEqual({
+      text: todo('- [x] Gym', '- [ ] Read', '- [ ] '),
+      added: 1,
+    });
+  });
+
+  it('changes nothing the second time, or once the Tasks plugin has dated a ticked task', () => {
+    const once = seedTasks(noteContent('2027-01-04'), ['Gym', 'Read']);
+    expect(once.added).toBe(2);
+    expect(seedTasks(once.text, ['Gym', 'Read'])).toEqual({ text: once.text, added: 0 });
+    const ticked = once.text.replace('- [ ] Gym', '- [x] Gym ✅ 2027-01-04');
+    expect(seedTasks(ticked, ['Gym', 'Read'])).toEqual({ text: ticked, added: 0 });
+  });
+
+  it('counts a Big 3 row as already there', () => {
+    const note = noteContent('2027-01-04').replace('**01** ', '**01** Gym');
+    expect(seedTasks(note, ['Gym'])).toEqual({ text: note, added: 0 });
+  });
+});
+
 describe('taskMatchesDate and recurringTasksForDate', () => {
   // 2027-01-04 is Monday (0), 2027-01-08 is Friday (4), 2027-01-09 is Saturday (5).
   const tasks = [
@@ -43,8 +82,6 @@ describe('taskMatchesDate and recurringTasksForDate', () => {
     { text: 'DSA practice', days: 'weekdays' as const },
     { text: 'Call home', days: 'weekends' as const },
     { text: 'Leg day', days: [0, 4] },
-    { text: '  ', days: 'daily' as const },
-    { text: 'Water plants', days: 'daily' as const },
   ];
 
   it('matches daily, weekdays, weekends, and specific weekday indexes', () => {
@@ -57,7 +94,7 @@ describe('taskMatchesDate and recurringTasksForDate', () => {
     expect(taskMatchesDate(tasks[3]!, '2027-01-05')).toBe(false);
   });
 
-  it('returns deduplicated matching task text', () => {
+  it('returns the text of the matching tasks', () => {
     expect(recurringTasksForDate(tasks, '2027-01-04')).toEqual([
       'Water plants',
       'DSA practice',

@@ -120,7 +120,7 @@ describe('toJson', () => {
         win: 'Line 1\nLine 2',
         tomorrow: 'Ship it',
         mood: 'locked-in',
-        habits: '{"read":true}',
+        habits: { read: true },
       },
       {
         date: '2027-01-05',

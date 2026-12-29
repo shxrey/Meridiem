@@ -3,6 +3,9 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
 
 const sectionKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** Text for a single list item. A line break inside it could start a heading or a whole section. */
+export const oneLine = (text: string): string => text.replace(/\s*[\r\n]\s*/g, ' ').trim();
+
 /** The line ending a file already uses, so an edit never mixes two kinds. */
 export function lineEnding(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';

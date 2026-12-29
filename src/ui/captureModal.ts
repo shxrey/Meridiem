@@ -1,6 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { isDecimalField, parseInput } from '../core/daily';
 import { clockTime } from '../core/dates';
+import { oneLine } from '../core/markdown';
 import { formatNumber } from '../core/metrics';
 import type { DailyFrontmatter, DailyPatch, MeridiemSettings, NumberField } from '../types';
 import { ChoiceRow, nameControl } from './dom';
@@ -36,10 +37,6 @@ const NUMERIC_METRICS: readonly NumericMetricDef[] = [
 
 const RATINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SAVE_DEBOUNCE_MS = 180;
-
-function collapseLines(text: string): string {
-  return text.replace(/\s*\r?\n+\s*/g, ' ').trim();
-}
 
 export class QuickCaptureModal extends Modal {
   private activeTab: CaptureTab;
@@ -234,7 +231,7 @@ export class QuickCaptureModal extends Modal {
     field: HTMLInputElement | HTMLTextAreaElement,
     add: (text: string) => Promise<string>,
   ): Promise<boolean> {
-    const text = collapseLines(field.value);
+    const text = oneLine(field.value);
     field.value = '';
     field.focus();
     if (text === '') return Promise.resolve(true);

@@ -36,7 +36,9 @@ export function redraw(el: HTMLElement, draw: () => void): void {
   const focused = buttons().findIndex((button) => button === doc.activeElement);
   el.empty();
   draw();
-  if (focused >= 0) buttons()[focused]?.focus({ preventScroll: true });
+  const now = buttons();
+  // The last one stands in when the pressed button is gone, such as a removed row's.
+  if (focused >= 0) (now[focused] ?? now.at(-1))?.focus({ preventScroll: true });
   el.scrollTop = scrollTop;
 }
 

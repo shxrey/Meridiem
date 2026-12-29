@@ -1,4 +1,4 @@
-import { findLevel2Heading, findSectionEnd, lineEnding } from './markdown';
+import { findLevel2Heading, findSectionEnd, lineEnding, oneLine } from './markdown';
 import { big3Marker, classifyLines } from './tasks';
 
 export interface UncheckedTask {
@@ -74,7 +74,7 @@ export function extractSectionDetails(text: string): SectionDetails {
 }
 
 export function insertTodoLines(text: string, items: readonly string[]): string {
-  const clean = items.map((item) => item.trim()).filter((item) => item !== '');
+  const clean = items.map(oneLine).filter((item) => item !== '');
   if (clean.length === 0) return text;
   const eol = lineEnding(text);
   const formatted = clean.map((item) => `- [ ] ${item}`);
@@ -103,7 +103,7 @@ export function insertTodoLines(text: string, items: readonly string[]): string 
 }
 
 export function insertScratchpadLine(text: string, line: string, timestamp?: string): string {
-  const trimmed = line.trim();
+  const trimmed = oneLine(line);
   if (trimmed === '') return text;
   const eol = lineEnding(text);
   const stamp = timestamp?.trim() ?? '';
@@ -129,8 +129,23 @@ export function insertScratchpadLine(text: string, line: string, timestamp?: str
   return lines.join(eol);
 }
 
-/** The open tasks a note doesn't have yet, each once, so pulling twice can't duplicate anything. */
-export function tasksToPull(open: readonly UncheckedTask[], present: readonly string[]): string[] {
-  const known = new Set(present);
-  return [...new Set(open.map((task) => task.text))].filter((text) => !known.has(text));
+/** The Tasks plugin adds these to a task by itself when it is made, ticked or cancelled. */
+const TASKS_STAMP =
+  /[➕✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2}|[[(](?:created|completion|cancelled)::[^\])]*[\])]/gu;
+
+/** What makes two tasks the same one: their words, whatever the case, spacing or added dates. */
+export const taskKey = (text: string): string =>
+  text.replace(TASKS_STAMP, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The tasks a note doesn't have yet, each once, so adding them twice can't duplicate anything. */
+export function tasksToPull(wanted: readonly string[], present: readonly string[]): string[] {
+  const known = new Set(present.map(taskKey));
+  const missing: string[] = [];
+  for (const text of wanted) {
+    const key = taskKey(text);
+    if (known.has(key)) continue;
+    known.add(key);
+    missing.push(text);
+  }
+  return missing;
 }
