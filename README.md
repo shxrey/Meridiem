@@ -53,13 +53,15 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 - **Recurring tasks.** Define daily, weekday, or weekend tasks in Settings. New daily notes auto-seed matching items above blank checkboxes, and **Meridiem: Seed recurring tasks** backfills missing items into today without duplicates.
 - **Mood / energy check-in.** One-tap `Locked in | Steady | Tired | Stressed | Low` chips inside Check-in, saved as `mood` frontmatter, shown as badges in the Review Highlights feed, and appended to CSV/JSON exports (so existing column positions stay intact).
 - **Phone widget links (`obsidian://meridiem`).** Wire iOS Shortcuts, Android widgets, or desktop launchers directly into Meridiem (also copyable in Settings):
-  - `obsidian://meridiem?action=open-today`
-  - `obsidian://meridiem?action=add-todo&text=Buy%20milk`
-  - `obsidian://meridiem?action=add-note&text=Quick%20thought`
-  - `obsidian://meridiem?action=log-metric&field=steps&value=2000&mode=add`
-  - `obsidian://meridiem?action=set-habit&id=primary&state=clean`
-  - `obsidian://meridiem?action=set-mood&value=locked-in`
-  - `obsidian://meridiem?action=start-focus&minutes=50`
+  - `obsidian://meridiem?do=open-today`
+  - `obsidian://meridiem?do=add-todo&text=Buy%20milk`
+  - `obsidian://meridiem?do=add-note&text=Quick%20thought`
+  - `obsidian://meridiem?do=log-metric&field=steps&value=2000&mode=add`
+  - `obsidian://meridiem?do=set-habit&id=primary&state=clean`
+  - `obsidian://meridiem?do=set-mood&value=locked-in`
+  - `obsidian://meridiem?do=start-focus&minutes=50`
+
+  Write a space as `%20`. `field` can be `weight`, `steps`, `waterL`, `sleepHours`, `deepWorkHours`, `caloriesIn`, `caloriesTarget`, `proteinG`, `carbsG` or `fatG`; without `mode=add` the value replaces the day's total. A habit's `id` is shown next to it in Settings. Links act on the vault you used last, so add `&vault=My%20vault` if you have more than one.
 
 | | |
 | :---: | :---: |
