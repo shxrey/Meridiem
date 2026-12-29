@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FrontmatterStore } from '../src/vault/store';
+
+type Disk = Record<string, unknown>;
+
+function setup(writeMs = 50) {
+  const file = { disk: { weight: null, note: 'kept' } as Disk };
+  const calls: Disk[] = [];
+  const errors: unknown[] = [];
+  let active = 0;
+  let failNext = false;
+  const store = new FrontmatterStore<typeof file>({
+    delay: 400,
+    onError: (_file, error) => errors.push(error),
+    write: async (target, change) => {
+      active += 1;
+      expect(active).toBe(1); // Writes to one file must never overlap.
+      const next = { ...target.disk };
+      await new Promise((resolve) => setTimeout(resolve, writeMs));
+      active -= 1;
+      if (failNext) {
+        failNext = false;
+        throw new Error('disk busy');
+      }
+      change(next);
+      target.disk = next;
+      calls.push({ ...next });
+    },
+  });
+  return { file, store, calls, errors, fail: () => (failNext = true) };
+}
+
+describe('FrontmatterStore', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('turns a burst of keystrokes into one write with every digit', async () => {
+    const { file, store, calls } = setup();
+    for (const typed of [1, 12, 124, 1243, 12431]) {
+      store.set(file, { steps: typed });
+      await vi.advanceTimersByTimeAsync(40);
+    }
+    expect(calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls).toHaveLength(1);
+    expect(file.disk).toEqual({ weight: null, note: 'kept', steps: 12431 });
+  });
+
+  it('keeps typing that arrives during a slow write', async () => {
+    const { file, store, calls } = setup(1000);
+    store.set(file, { steps: 12 });
+    await vi.advanceTimersByTimeAsync(600); // The first write is now in flight.
+    store.set(file, { steps: 12431, weight: 71.4 });
+    const saved = store.flush(file);
+    await vi.advanceTimersByTimeAsync(5000);
+    await saved;
+    expect(calls).toHaveLength(2);
+    expect(file.disk).toMatchObject({ steps: 12431, weight: 71.4 });
+  });
+
+  it('never loses the last value under random typing and slow disks', async () => {
+    let seed = 7;
+    const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let round = 0; round < 25; round += 1) {
+      const { file, store } = setup(Math.floor(random() * 900));
+      const last: Disk = {};
+      for (let key = 0; key < 60; key += 1) {
+        const field = ['weight', 'steps', 'caloriesIn'][Math.floor(random() * 3)]!;
+        last[field] = Math.floor(random() * 100000);
+        store.set(file, { [field]: last[field] });
+        if (random() < 0.1) void store.flush(file);
+        await vi.advanceTimersByTimeAsync(Math.floor(random() * 700));
+      }
+      expect(store.overlay(file)).toMatchObject(last);
+      const saved = store.flushAll();
+      await vi.advanceTimersByTimeAsync(5000);
+      await saved;
+      expect(file.disk).toMatchObject(last);
+    }
+  });
+
+  it('shows the newest value until the metadata cache catches up', async () => {
+    const { file, store } = setup();
+    expect(store.overlay(file)).toEqual({});
+    store.set(file, { steps: 5 });
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+    await vi.advanceTimersByTimeAsync(420);
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+    store.settle(file);
+    expect(store.overlay(file)).toEqual({});
+  });
+
+  it('keeps unsaved typing when the cache settles early', () => {
+    const { file, store } = setup();
+    store.set(file, { steps: 5 });
+    store.settle(file);
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+  });
+
+  it('reports a failed write, keeps the value and saves it on the next flush', async () => {
+    const { file, store, errors, fail } = setup();
+    fail();
+    store.set(file, { steps: 5 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(errors).toHaveLength(1);
+    expect(store.overlay(file)).toEqual({ steps: 5 });
+    const saved = store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    await saved;
+    expect(file.disk).toMatchObject({ steps: 5 });
+  });
+
+  it('drops a deleted file’s queue and ignores files it has never seen', async () => {
+    const { file, store, calls } = setup();
+    store.set(file, { steps: 5 });
+    store.forget(file);
+    store.forget(file);
+    store.settle(file);
+    await store.flush(file);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps files independent', async () => {
+    const { file, store } = setup();
+    const other = { disk: {} as Disk };
+    store.set(file, { steps: 1 });
+    store.set(other, { steps: 2 });
+    await vi.advanceTimersByTimeAsync(40);
+    const saved = store.flush(file);
+    await vi.advanceTimersByTimeAsync(60);
+    await saved;
+    expect(file.disk).toMatchObject({ steps: 1 });
+    expect(other.disk).toEqual({});
+  });
+
+  it('uses a short default delay', async () => {
+    const write = vi.fn(() => Promise.resolve());
+    const store = new FrontmatterStore<object>({ write, onError: vi.fn() });
+    store.set({}, { steps: 1 });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(write).toHaveBeenCalledOnce();
+  });
+});

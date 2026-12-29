@@ -1,0 +1,9 @@
+node_modules/
+coverage/
+main.js
+*.map
+data.json
+.DS_Store
+
+# Full-size wallpaper masters stay local; the repo ships the optimized .webp set.
+assets/wallpapers/*.jpg

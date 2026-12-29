@@ -1,0 +1,138 @@
+import { parseInput } from '../core/daily';
+import { formatNumber } from '../core/metrics';
+import type { NumberField } from '../types';
+
+let names = 0;
+
+/**
+ * Names a control for screen readers through hidden text. Obsidian turns every `aria-label` into a
+ * hover tooltip, which would only repeat what is already on screen.
+ */
+export function nameControl(control: HTMLElement, name: string): HTMLElement {
+  const id = `mr-name-${(names += 1)}`;
+  const text = createSpan({ cls: 'mr-hidden', text: name, attr: { id } });
+  control.setAttribute('aria-labelledby', id);
+  control.before(text);
+  return text;
+}
+
+interface NumberInputOptions {
+  field: NumberField;
+  label: string;
+  className: string;
+  placeholder?: string;
+  onChange: (value: number | null) => void;
+  /** Leaving the field, or pressing Enter: save without waiting for the typing pause. */
+  onCommit: () => void;
+}
+
+/**
+ * A number you click and type over. At rest it shows a formatted value; while focused it belongs to
+ * the person typing, and no update from disk may touch it.
+ */
+export class NumberInput {
+  readonly el: HTMLInputElement;
+  private value: number | null = null;
+
+  constructor(parent: HTMLElement, options: NumberInputOptions) {
+    const { field, label, className, placeholder = '—', onChange, onCommit } = options;
+    this.el = parent.createEl('input', {
+      cls: `mr-input ${className}`,
+      type: 'text',
+      placeholder,
+      attr: {
+        inputmode: field === 'weight' || field === 'deepWorkHours' ? 'decimal' : 'numeric',
+        autocomplete: 'off',
+        enterkeyhint: 'done',
+        spellcheck: 'false',
+      },
+    });
+    nameControl(this.el, label);
+    this.el.addEventListener('focus', () => {
+      this.el.value = this.value === null ? '' : String(this.value);
+      this.fit();
+      this.el.select();
+    });
+    this.el.addEventListener('input', () => {
+      const parsed = parseInput(this.el.value, field);
+      this.el.toggleClass('is-invalid', !parsed.valid);
+      this.el.setAttribute('aria-invalid', String(!parsed.valid));
+      this.fit();
+      if (!parsed.valid || parsed.value === this.value) return;
+      this.value = parsed.value;
+      onChange(parsed.value);
+    });
+    this.el.addEventListener('keydown', (event) => {
+      if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.el.blur();
+    });
+    this.el.addEventListener('blur', () => {
+      this.el.removeClass('is-invalid');
+      this.el.removeAttribute('aria-invalid');
+      this.render();
+      onCommit();
+    });
+  }
+
+  set(value: number | null): void {
+    if (this.el.doc.activeElement === this.el) return;
+    this.value = value;
+    this.render();
+  }
+
+  private render(): void {
+    this.el.value = this.value === null ? '' : formatNumber(this.value);
+    this.fit();
+  }
+
+  /** The field is only as wide as its digits, so units and captions sit right beside it. */
+  private fit(): void {
+    const length = (this.el.value || this.el.placeholder).length;
+    this.el.setCssProps({ '--mr-digits': String(Math.max(1, length)) });
+  }
+}
+
+interface ToggleOption<T> {
+  value: T;
+  label: string;
+  tone?: 'good' | 'reset';
+}
+
+/** A row of choices where pressing the active one again clears it back to "not logged". */
+export class ChoiceRow<T extends string | number | boolean> {
+  readonly el: HTMLElement;
+  /** The hidden text that names this group. */
+  readonly name: HTMLElement;
+  private readonly buttons = new Map<T, HTMLButtonElement>();
+  private value: T | null = null;
+
+  constructor(
+    parent: HTMLElement,
+    label: string,
+    className: string,
+    options: ToggleOption<T>[],
+    onChange: (value: T | null) => void,
+  ) {
+    this.el = parent.createDiv({ cls: className, attr: { role: 'group' } });
+    this.name = nameControl(this.el, label);
+    for (const { value, label: text, tone } of options) {
+      const button = this.el.createEl('button', {
+        cls: 'mr-choice',
+        text,
+        attr: { type: 'button', 'aria-pressed': 'false', ...(tone && { 'data-tone': tone }) },
+      });
+      button.addEventListener('click', () => onChange(this.value === value ? null : value));
+      this.buttons.set(value, button);
+    }
+  }
+
+  set(value: T | null, isLit = (option: T): boolean => option === value): void {
+    this.value = value;
+    for (const [option, button] of this.buttons) {
+      button.toggleClass('is-lit', isLit(option));
+      button.setAttribute('aria-pressed', String(option === value));
+    }
+  }
+}
