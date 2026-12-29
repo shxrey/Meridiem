@@ -1,0 +1,10 @@
+{
+  "id": "meridiem",
+  "name": "Meridiem",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.7",
+  "description": "A quiet daily journal: rotating wallpapers, one inline-edit HUD, and notes that stay pure Markdown.",
+  "author": "Shrey",
+  "authorUrl": "https://github.com/shxrey",
+  "isDesktopOnly": false
+}

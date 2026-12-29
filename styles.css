@@ -1,0 +1,880 @@
+/* Meridiem | MIT
+   `.mr-scope` is the view that holds a daily note, so nothing here reaches any other note. */
+
+body {
+  --mr-accent: #d3ad58;
+  --mr-accent-glow: rgba(211, 173, 88, 0.15);
+}
+
+.mr-scope {
+  --mr-bg: #0a0b08;
+  --mr-elevated: #131511;
+  --mr-card: #181a15;
+  --mr-hover: #20231c;
+  --mr-line: rgba(255, 255, 255, 0.07);
+  --mr-line-strong: rgba(255, 255, 255, 0.15);
+  --mr-ink: #f4f5f0;
+  --mr-muted: #969c8c;
+  --mr-dim: #858c7e;
+  --mr-moss: #369973;
+  --mr-moss-ink: #6fc9a4;
+  --mr-danger: #e45228;
+  --mr-sans: 'Inter', var(--font-interface-theme, ''), ui-sans-serif, system-ui, sans-serif;
+  --mr-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, 'SF Mono', monospace;
+  --mr-banner: clamp(190px, 36cqw, 320px);
+  --mr-tap: 32px;
+
+  /* A text font chosen in Obsidian's settings still wins. */
+  --font-text: var(--font-text-override, 'Inter'), 'Inter', ui-sans-serif, system-ui, sans-serif;
+
+  /* Obsidian's own variables, so the note's text follows in light and dark themes alike. */
+  --background-primary: var(--mr-bg);
+  --background-primary-alt: var(--mr-elevated);
+  --background-secondary: var(--mr-elevated);
+  --background-modifier-hover: var(--mr-hover);
+  --background-modifier-border: var(--mr-line-strong);
+  --background-modifier-active-hover: var(--mr-accent-glow);
+  --text-normal: var(--mr-ink);
+  --text-muted: var(--mr-muted);
+  --text-faint: var(--mr-dim);
+  --text-selection: var(--mr-accent-glow);
+  --text-accent: var(--mr-accent);
+  --text-accent-hover: var(--mr-ink);
+  --link-color: var(--mr-accent);
+  --link-color-hover: var(--mr-ink);
+  --link-external-color: var(--mr-accent);
+  --bold-color: var(--mr-ink);
+  --caret-color: var(--mr-accent);
+  --list-marker-color: var(--mr-dim);
+  --icon-color: var(--mr-muted);
+  --code-background: var(--mr-card);
+  --code-normal: var(--mr-ink);
+  --blockquote-border-color: var(--mr-line-strong);
+  --hr-color: var(--mr-line);
+  --checkbox-color: var(--mr-moss);
+  --checkbox-color-hover: var(--mr-moss-ink);
+  --checkbox-border-color: var(--mr-dim);
+  --checkbox-border-color-hover: var(--mr-ink);
+  --checkbox-marker-color: var(--mr-bg);
+  --checklist-done-color: var(--mr-muted);
+  --checklist-done-decoration: none; /* The tick and the quieter text already say it. */
+  --h1-color: var(--mr-ink);
+  --h2-color: var(--mr-ink);
+  --h3-color: var(--mr-ink);
+  --h1-size: 1.6em;
+  --h2-size: 1.1em;
+
+  background-color: var(--mr-bg);
+  color: var(--mr-ink);
+  color-scheme: dark;
+}
+
+/* Phones fade the note out behind their floating buttons. Without this, a light theme's white page
+   would show through the fade and wash out the wallpaper. */
+.workspace-leaf-content:has(> .mr-scope),
+.is-phone .workspace:has(.mod-root .workspace-leaf.mod-active .mr-scope) {
+  background-color: #0a0b08;
+}
+
+.mr-scope .markdown-source-view,
+.mr-scope .markdown-reading-view {
+  container: mr-pane / inline-size;
+}
+
+/* The header already shows these, and Source mode still has every property. */
+.mr-scope .markdown-source-view.is-live-preview .cm-sizer > .inline-title,
+.mr-scope .markdown-source-view.is-live-preview .cm-sizer > .metadata-container,
+.mr-scope .mod-header > .inline-title,
+.mr-scope .mod-header > .metadata-container {
+  display: none;
+}
+
+/* ---------- Header ---------- */
+
+.mr-header {
+  padding-top: max(0px, calc(var(--mr-banner) - var(--mr-inset, 32px) - 60px));
+  padding-bottom: 20px;
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.cm-sizer > .mr-header {
+  padding-bottom: 0; /* The editor already leaves an empty line before the title. */
+}
+
+.mr-hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.mr-banner {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--mr-banner);
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(90% 120% at 72% 0%, var(--mr-accent-glow), transparent 70%),
+    linear-gradient(to bottom, #20231c, #0a0b08);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 38%,
+    rgba(0, 0, 0, 0.72) 58%,
+    rgba(0, 0, 0, 0.28) 80%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 38%,
+    rgba(0, 0, 0, 0.72) 58%,
+    rgba(0, 0, 0, 0.28) 80%,
+    transparent 100%
+  );
+}
+
+.mr-scope .mr-banner img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+  object-position: 50% 32%;
+  opacity: 0;
+  transition: opacity 320ms ease-out;
+}
+
+.mr-scope .mr-banner img.is-ready {
+  opacity: 1;
+}
+
+.mr-nav,
+.mr-week,
+.mr-alias,
+.mr-hud,
+.mr-throwback {
+  position: relative;
+}
+
+.mr-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+}
+
+.mr-scope button:is(.mr-nav-button, .mr-day, .mr-weekly-note, .mr-choice, .mr-throwback-toggle, .mr-memory) {
+  height: auto;
+  min-height: var(--mr-tap);
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mr-scope button.mr-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  text-shadow: 0 1px 6px rgba(10, 11, 8, 0.9);
+}
+
+.mr-scope button.mr-nav-button:first-child {
+  justify-self: start;
+  margin-left: -10px;
+}
+
+.mr-scope button.mr-nav-button:last-child {
+  justify-self: end;
+  margin-right: -10px;
+}
+
+.mr-icon,
+.mr-chevron {
+  display: inline-flex;
+  --icon-size: 15px;
+}
+
+.mr-scope button.mr-nav-button:hover,
+.mr-scope button.mr-nav-button[aria-expanded='true'] {
+  background: rgba(10, 11, 8, 0.55);
+  color: var(--mr-accent);
+}
+
+.mr-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.mr-scope button.mr-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 0;
+  color: var(--mr-ink);
+  font-size: 12px;
+}
+
+.mr-day-number {
+  font-family: var(--mr-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope button.mr-day.is-missing {
+  color: var(--mr-dim);
+}
+
+.mr-scope button.mr-day.is-today .mr-day-number {
+  text-decoration: underline;
+  text-decoration-color: var(--mr-accent);
+  text-underline-offset: 4px;
+}
+
+.mr-scope button.mr-day:hover {
+  background: var(--mr-hover);
+}
+
+.mr-scope button.mr-day.is-current {
+  background: var(--mr-accent-glow);
+  color: var(--mr-accent);
+}
+
+.mr-scope button.mr-weekly-note {
+  grid-column: 1 / -1;
+  padding: 4px 10px;
+  color: var(--mr-accent);
+}
+
+.mr-scope input.mr-alias {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  margin: 2px 0 10px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: inherit;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+}
+
+.mr-scope input.mr-alias::placeholder {
+  color: var(--mr-muted);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.mr-scope input.mr-alias:is(:hover, :focus) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mr-scope input.mr-alias:focus {
+  box-shadow: 0 1px 0 var(--mr-accent);
+}
+
+/* ---------- Hero HUD: one strip, four instruments ---------- */
+
+.mr-hud {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr 1.2fr;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--mr-line);
+  border-radius: 10px;
+  background: var(--mr-line);
+}
+
+.mr-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 12px 14px;
+  background: var(--mr-elevated);
+  cursor: text;
+}
+
+.mr-cell:last-child {
+  cursor: default;
+}
+
+.mr-cell:hover,
+.mr-cell:focus-within {
+  background: var(--mr-card);
+}
+
+.mr-label {
+  color: var(--mr-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mr-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+}
+
+/* Centred for equal row heights, then nudged so small text shares the figure's baseline. */
+.mr-value > :is(.mr-unit, .mr-target) {
+  position: relative;
+  top: 2px;
+}
+
+.mr-figure {
+  color: var(--mr-ink);
+  font-family: var(--mr-mono);
+  font-size: 22px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--mr-tap);
+}
+
+.mr-figure.is-blank {
+  color: var(--mr-dim);
+}
+
+.mr-unit,
+.mr-note,
+.mr-muted {
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-note {
+  min-height: 18px;
+  margin-bottom: 6px;
+}
+
+.mr-cell[data-tone='good'] :is(.mr-note, .mr-figure) {
+  color: var(--mr-moss-ink);
+}
+
+.mr-cell[data-tone='reset'] .mr-note {
+  color: #ef7a56; /* The reset flame, lifted to stay readable as small text. */
+}
+
+.mr-scope input.mr-input {
+  box-sizing: content-box;
+  width: calc(var(--mr-digits, 1) * 1ch);
+  min-width: 1ch;
+  max-width: 100%;
+  height: var(--mr-tap);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: var(--mr-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: text;
+}
+
+.mr-scope input.mr-input:is(:hover, :focus) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mr-scope input.mr-input:focus {
+  box-shadow: 0 2px 0 var(--mr-accent);
+}
+
+.mr-scope input.mr-input.is-invalid {
+  box-shadow: 0 2px 0 var(--mr-danger);
+}
+
+.mr-scope input.mr-input::placeholder {
+  color: var(--mr-dim);
+  opacity: 1;
+}
+
+.mr-scope input.mr-input.mr-figure {
+  min-width: 2ch;
+  font-size: 22px;
+}
+
+.mr-cell[data-tone='good'] input.mr-input.mr-figure {
+  color: var(--mr-moss-ink);
+}
+
+.mr-cell[data-tone='good']:nth-child(3) input.mr-input.mr-figure {
+  color: var(--mr-ink); /* "On target" describes the gap, not the amount eaten. */
+}
+
+.mr-scope input.mr-input.mr-small {
+  min-width: 2ch;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.mr-target,
+.mr-protein {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--mr-muted);
+  font-size: 13px;
+  cursor: text;
+}
+
+.mr-protein {
+  align-items: center;
+  margin-top: auto;
+}
+
+.mr-progress {
+  height: 3px;
+  margin-top: auto;
+  margin-bottom: 14px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--mr-line-strong);
+}
+
+.mr-progress::after {
+  display: block;
+  height: 100%;
+  background: var(--mr-accent);
+  content: '';
+  transform: scaleX(var(--mr-fill, 0));
+  transform-origin: left;
+  transition: transform 240ms ease-out;
+}
+
+.mr-cell[data-tone='good'] .mr-progress::after {
+  background: var(--mr-moss);
+}
+
+.mr-progress.is-hidden {
+  visibility: hidden;
+}
+
+.mr-choices {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.mr-scope button.mr-choice {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--mr-hover);
+  color: var(--mr-muted);
+  white-space: nowrap;
+}
+
+.mr-scope button.mr-choice:hover {
+  background: var(--mr-hover);
+  box-shadow: inset 0 0 0 1px var(--mr-line-strong);
+  color: var(--mr-ink);
+}
+
+.mr-scope button.mr-choice.is-lit {
+  background: var(--mr-accent-glow);
+  box-shadow: inset 0 0 0 1px var(--mr-accent);
+  color: var(--mr-accent);
+}
+
+.mr-scope button.mr-choice.is-lit[data-tone='good'] {
+  background: rgba(54, 153, 115, 0.18);
+  box-shadow: inset 0 0 0 1px var(--mr-moss);
+  color: var(--mr-moss-ink);
+}
+
+.mr-scope button.mr-choice.is-lit[data-tone='reset'] {
+  background: rgba(228, 82, 40, 0.16);
+  box-shadow: inset 0 0 0 1px var(--mr-danger);
+  color: #ef7a56;
+}
+
+/* ---------- On this day ---------- */
+
+.mr-throwback {
+  margin-top: 8px;
+}
+
+.mr-scope button.mr-throwback-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 4px 0;
+  color: var(--mr-ink);
+}
+
+.mr-throwback-toggle .mr-muted {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.mr-scope button.mr-throwback-toggle:disabled {
+  color: var(--mr-muted);
+  cursor: default;
+  opacity: 1;
+}
+
+.mr-throwback-toggle:disabled .mr-chevron {
+  display: none;
+}
+
+.mr-chevron {
+  color: var(--mr-muted);
+  transition: transform 160ms ease-out;
+}
+
+.mr-throwback-toggle[aria-expanded='true'] .mr-chevron {
+  transform: rotate(90deg);
+}
+
+.mr-throwback-list {
+  padding-left: 12px;
+  border-left: 1px solid var(--mr-line-strong);
+  margin: 2px 0 0 7px;
+}
+
+.mr-scope button.mr-memory {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+}
+
+.mr-scope button.mr-memory:hover {
+  background: var(--mr-elevated);
+}
+
+.mr-memory-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.mr-memory-when {
+  color: var(--mr-accent);
+  font-weight: 500;
+}
+
+.mr-memory-rating {
+  margin-left: auto;
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-memory-task.is-done {
+  color: var(--mr-muted);
+}
+
+/* ---------- Check-in ---------- */
+
+.mr-checkin {
+  padding: 8px 0 12px; /* Padding, not margin: the editor measures widget height without margins. */
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  text-indent: 0;
+  white-space: normal;
+  cursor: default;
+  user-select: none;
+}
+
+/* A grid of its own: Obsidian forces direct children of the editor to `display: block`. */
+.mr-checkin-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 1px;
+}
+
+.mr-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 10px 14px 14px;
+  background: var(--mr-elevated);
+  box-shadow: 0 0 0 1px var(--mr-line);
+}
+
+.mr-work {
+  border-radius: 10px 0 0;
+}
+
+.mr-workout {
+  border-radius: 0 10px 0 0;
+}
+
+.mr-rating {
+  grid-column: 1 / -1;
+  border-radius: 0 0 10px 10px;
+}
+
+.mr-group-head {
+  display: flex;
+  min-height: var(--mr-tap);
+  align-items: center;
+  gap: 6px;
+}
+
+.mr-group-head .mr-label {
+  margin-right: auto;
+}
+
+.mr-work input.mr-input {
+  text-align: right;
+}
+
+.mr-rating-text {
+  color: var(--mr-accent);
+  font-family: var(--mr-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-rating-text.is-blank {
+  color: var(--mr-muted);
+}
+
+.mr-scale {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.mr-work .mr-choice,
+.mr-scale .mr-choice {
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope .mr-work button.mr-choice,
+.mr-scope .mr-scale button.mr-choice {
+  font-family: var(--mr-mono);
+}
+
+.mr-scope .mr-scale button.mr-choice.is-lit {
+  box-shadow: none;
+}
+
+.mr-scope .mr-scale button.mr-choice[aria-pressed='true'] {
+  background: var(--mr-accent);
+  color: var(--mr-bg);
+}
+
+/* ---------- Big 3 and To-Do ---------- */
+
+.mr-chip,
+.mr-big3-list > li > strong:first-of-type,
+.mr-big3-list > li > p > strong:first-of-type {
+  display: inline-block;
+  min-width: 2ch;
+  margin-right: 10px;
+  color: var(--mr-accent);
+  font-family: var(--mr-mono);
+  font-size: 0.85em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-indent: 0;
+}
+
+/* The long selectors outrank Obsidian's own spacing for lines that follow a heading. */
+.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.HyperMD-header-2.HyperMD-header-2 {
+  padding-bottom: 10px;
+}
+
+.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-big3-line.mr-big3-line {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  border-left: 2px solid var(--mr-accent);
+  background: var(--mr-elevated);
+}
+
+.mr-scope .cm-line.mr-big3-line:not(.is-last) {
+  box-shadow: inset 0 -1px 0 var(--mr-line);
+}
+
+.mr-scope .cm-line.mr-big3-line.is-first {
+  border-top-right-radius: 10px;
+}
+
+.mr-scope .cm-line.mr-big3-line.is-last {
+  border-bottom-right-radius: 10px;
+}
+
+.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-todo-line.mr-todo-line {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  box-shadow: inset 0 -1px 0 var(--mr-line);
+}
+
+.mr-scope ul:is(.mr-big3-list, .mr-todo-list) {
+  margin-block: 0;
+  padding-inline-start: 0;
+}
+
+.mr-scope ul.mr-big3-list {
+  overflow: hidden;
+  border-left: 2px solid var(--mr-accent);
+  border-radius: 0 10px 10px 0;
+  background: var(--mr-elevated);
+}
+
+.mr-scope ul.mr-big3-list > li {
+  margin-inline-start: 0;
+  padding: 9px 14px 9px 40px;
+}
+
+.mr-scope ul.mr-todo-list > li {
+  margin-inline-start: 0;
+  padding: 7px 0 7px 30px;
+}
+
+.mr-scope ul.mr-big3-list > li:not(:last-child),
+.mr-scope ul.mr-todo-list > li {
+  border-bottom: 1px solid var(--mr-line);
+}
+
+/* ---------- Focus, touch, narrow panes, motion ---------- */
+
+.mr-scope button:is(.mr-nav-button, .mr-day, .mr-weekly-note, .mr-choice, .mr-throwback-toggle, .mr-memory):focus-visible {
+  outline: 2px solid var(--mr-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.is-mobile .mr-scope {
+  --mr-tap: 44px;
+}
+
+@container mr-pane (max-width: 600px) {
+  .mr-header,
+  .mr-checkin {
+    --mr-tap: 44px;
+  }
+
+  .mr-hud {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mr-cell {
+    padding: 12px;
+  }
+
+  /* Into the note's side margins, so all seven days keep a full-size target even at 320px. */
+  .mr-week {
+    gap: 0;
+    margin-inline: -24px;
+  }
+
+  .mr-nav {
+    gap: 0;
+  }
+
+  .mr-scope button.mr-nav-button {
+    padding-inline: 6px;
+  }
+
+  .mr-scope button.mr-nav-button:first-child {
+    margin-left: -6px;
+  }
+
+  .mr-scope button.mr-nav-button:last-child {
+    margin-right: -6px;
+  }
+
+
+  .mr-checkin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mr-group {
+    padding: 8px 12px 12px;
+  }
+
+  .mr-work {
+    border-radius: 10px 10px 0 0;
+  }
+
+  .mr-workout {
+    border-radius: 0;
+  }
+
+  .mr-scale {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* The smallest phones: keep "2,200 / 2,200" on one line. */
+@container mr-pane (max-width: 340px) {
+  .mr-cell {
+    padding-inline: 10px;
+  }
+
+  .mr-value {
+    column-gap: 4px;
+  }
+
+  .mr-target {
+    gap: 3px;
+  }
+
+  .mr-scope input.mr-input.mr-figure,
+  .mr-figure {
+    font-size: 20px;
+  }
+
+  .mr-scope .mr-target input.mr-input.mr-small {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-scope .mr-banner img,
+  .mr-progress::after,
+  .mr-chevron {
+    transition: none;
+  }
+}
+
+/* ---------- Settings ---------- */
+
+.mr-setting-example {
+  padding-bottom: 12px;
+}
+
+.mr-setting-example.mod-warning,
+input.mr-setting-invalid {
+  color: var(--text-error);
+}

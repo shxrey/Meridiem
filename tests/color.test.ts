@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CARD_SURFACE,
+  FALLBACK_ACCENT,
+  MIN_CONTRAST,
+  accentPalette,
+  contrastRatio,
+  dominantColor,
+  ensureReadable,
+  parseHex,
+  toHex,
+  type Rgb,
+} from '../src/core/color';
+
+const card = parseHex(CARD_SURFACE)!;
+const pixels = (...groups: [Rgb, number, number?][]): number[] =>
+  groups.flatMap(([rgb, count, alpha = 255]) =>
+    Array.from({ length: count }, () => [...rgb, alpha]).flat(),
+  );
+const contrastOf = (hex: string): number => contrastRatio(parseHex(hex)!, card);
+
+describe('hex colours', () => {
+  it('reads long, short and unprefixed forms', () => {
+    expect(parseHex('#D3AD58')).toEqual([211, 173, 88]);
+    expect(parseHex('fff')).toEqual([255, 255, 255]);
+    expect(parseHex('gold')).toBeNull();
+    expect(toHex([211, 173, 88])).toBe('#D3AD58');
+  });
+});
+
+describe('contrastRatio', () => {
+  it('matches the WCAG reference points in either order', () => {
+    expect(contrastRatio([0, 0, 0], [255, 255, 255])).toBeCloseTo(21, 5);
+    expect(contrastRatio([255, 255, 255], [0, 0, 0])).toBeCloseTo(21, 5);
+    expect(contrastRatio(card, card)).toBe(1);
+  });
+
+  it('keeps the fixed text colours readable on every surface', () => {
+    for (const surface of ['#0A0B08', '#131511', '#181A15', '#20231C']) {
+      for (const text of ['#F4F5F0', '#969C8C', '#858C7E', '#6FC9A4']) {
+        expect(contrastRatio(parseHex(text)!, parseHex(surface)!)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
+
+describe('ensureReadable', () => {
+  it('leaves readable colours alone', () => {
+    expect(ensureReadable([211, 173, 88], card)).toEqual([211, 173, 88]);
+  });
+
+  it('lifts dark colours just far enough', () => {
+    for (const dark of [[0, 0, 0], [20, 20, 90], [90, 0, 0], [0, 0, 255]] as Rgb[]) {
+      const ratio = contrastRatio(ensureReadable(dark, card), card);
+      expect(ratio).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      expect(ratio).toBeLessThan(6);
+    }
+  });
+});
+
+describe('dominantColor', () => {
+  it('finds the mood colour behind mostly dark pixels', () => {
+    const [r, g, b] = dominantColor(pixels([[10, 11, 8], 900], [[224, 90, 84], 100]))!;
+    expect(r).toBeGreaterThan(g);
+    expect(r).toBeGreaterThan(b);
+  });
+
+  it('follows the stronger of two hues', () => {
+    const [r, , b] = dominantColor(pixels([[70, 110, 220], 300], [[220, 150, 60], 60]))!;
+    expect(b).toBeGreaterThan(r);
+  });
+
+  it('prefers a bright glow over a larger, dimmer area', () => {
+    const [r, g, b] = dominantColor(pixels([[80, 84, 118], 300], [[120, 176, 172], 120]))!;
+    expect(g).toBeGreaterThan(r);
+    expect(Math.abs(g - b)).toBeLessThan(30);
+  });
+
+  it('ignores transparent pixels', () => {
+    const [r, , b] = dominantColor(pixels([[255, 0, 0], 500, 0], [[60, 90, 220], 50]))!;
+    expect(b).toBeGreaterThan(r);
+  });
+
+  it('declines to guess from grey, black, empty or barely coloured images', () => {
+    expect(dominantColor(pixels([[128, 128, 128], 100]))).toBeNull();
+    expect(dominantColor(pixels([[0, 0, 0], 100]))).toBeNull();
+    expect(dominantColor([])).toBeNull();
+    expect(dominantColor(pixels([[90, 90, 90], 999], [[255, 0, 0], 1]))).toBeNull();
+  });
+});
+
+describe('accentPalette', () => {
+  it('is readable for every hue, from the darkest usable shade to neon', () => {
+    for (let step = 0; step < 72; step += 1) {
+      const turn = (step / 72) * 2 * Math.PI;
+      for (const depth of [70, 127]) {
+        const color: Rgb = [0, 2.0944, 4.1888].map((offset) =>
+          Math.round(depth + (depth - 5) * Math.cos(turn - offset)),
+        ) as unknown as Rgb;
+        const { accent, glow } = accentPalette(pixels([color, 50]), FALLBACK_ACCENT);
+        expect(contrastOf(accent)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+        expect(glow).toMatch(/^rgba\(\d+, \d+, \d+, 0\.15\)$/);
+      }
+    }
+  });
+
+  it('falls back to the chosen colour, then to the built-in one', () => {
+    expect(accentPalette(null, '#7FB3D5').accent).toBe('#7FB3D5');
+    expect(accentPalette(pixels([[128, 128, 128], 10]), FALLBACK_ACCENT).accent).toBe('#D3AD58');
+    expect(accentPalette(null, 'not a colour').accent).toBe('#D3AD58');
+  });
+
+  it('makes even a black fallback readable', () => {
+    expect(contrastOf(accentPalette(null, '#000').accent)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+  });
+});
