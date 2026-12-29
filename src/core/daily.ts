@@ -25,6 +25,8 @@ export function readDaily(raw: Record<string, unknown> | null | undefined): Dail
     caloriesIn: readNumber(source.caloriesIn),
     caloriesTarget: readNumber(source.caloriesTarget),
     proteinG: readNumber(source.proteinG),
+    carbsG: readNumber(source.carbsG),
+    fatG: readNumber(source.fatG),
     waterL: readNumber(source.waterL),
     sleepHours: readNumber(source.sleepHours),
     deepWorkHours: readNumber(source.deepWorkHours),
@@ -86,6 +88,8 @@ const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {
   caloriesIn: { decimal: false, max: 99_999 },
   caloriesTarget: { decimal: false, max: 99_999 },
   proteinG: { decimal: false, max: 9999 },
+  carbsG: { decimal: false, max: 9999 },
+  fatG: { decimal: false, max: 9999 },
   waterL: { decimal: true, max: 25 },
   sleepHours: { decimal: true, max: 24 },
   deepWorkHours: { decimal: true, max: 24 },
@@ -93,6 +97,13 @@ const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {
 
 /** Whether a field takes decimals, which also decides the keypad a phone shows. */
 export const isDecimalField = (field: NumberField): boolean => FIELD_RULES[field].decimal;
+
+/** Rounds a number from outside to what a field can hold, or `null` when it says nothing. */
+export function fitField(value: number, field: NumberField): number | null {
+  const { decimal, max } = FIELD_RULES[field];
+  const rounded = decimal ? Math.round(value * 100) / 100 : Math.round(value);
+  return rounded > 0 && rounded <= max ? rounded : null;
+}
 
 export type ParsedInput = { valid: true; value: number | null } | { valid: false };
 

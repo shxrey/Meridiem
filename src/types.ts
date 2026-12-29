@@ -11,6 +11,8 @@ export interface DailyFrontmatter {
   caloriesIn: number | null;
   caloriesTarget: number | null;
   proteinG: number | null;
+  carbsG: number | null;
+  fatG: number | null;
   waterL: number | null;
   sleepHours: number | null;
   deepWorkHours: number | null;
@@ -27,6 +29,8 @@ export type NumberField =
   | 'caloriesIn'
   | 'caloriesTarget'
   | 'proteinG'
+  | 'carbsG'
+  | 'fatG'
   | 'waterL'
   | 'sleepHours'
   | 'deepWorkHours';
@@ -46,7 +50,13 @@ export interface MealPreset {
   name: string;
   calories: number;
   proteinG: number;
+  /** `null` when it was never entered, which older saved meals never did. */
+  carbsG: number | null;
+  fatG: number | null;
 }
+
+/** Who estimates a meal from a photo or a description. Neither is asked until a button is pressed. */
+export type VisionProvider = 'gemini' | 'custom';
 
 export interface MeridiemSettings {
   dailyFolder: string;
@@ -69,6 +79,12 @@ export interface MeridiemSettings {
   reviewFolder: string;
   defaultFocusMinutes: number;
   mealPresets: MealPreset[];
+  /** Whether each meal also gets a row in the note's `## Meals` table. */
+  logMealHistory: boolean;
+  visionProvider: VisionProvider;
+  /** An OpenAI-compatible server, such as Ollama. Blank turns it off. */
+  visionEndpoint: string;
+  visionModel: string;
 }
 
 export interface AccentPalette {

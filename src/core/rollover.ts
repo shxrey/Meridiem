@@ -1,3 +1,4 @@
+import { findLevel2Heading, findSectionEnd, lineEnding } from './markdown';
 import { big3Marker, classifyLines } from './tasks';
 
 export interface UncheckedTask {
@@ -6,64 +7,11 @@ export interface UncheckedTask {
   raw: string;
 }
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
 const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/;
 const EMPTY_TASK = /^\s*[-*+] \[ \]\s*$/;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
 const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/i;
 const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/i;
-
-const sectionKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-function lineEnding(text: string): string {
-  return text.includes('\r\n') ? '\r\n' : '\n';
-}
-
-function findSectionEnd(lines: readonly string[], headingIndex: number): number {
-  let fence: string | null = null;
-  for (let index = headingIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index] as string;
-    const marker = FENCE.exec(line)?.[1] ?? null;
-    if (fence !== null) {
-      if (marker?.startsWith(fence)) fence = null;
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading && (heading[1] as string).length <= 2) return index;
-  }
-  return lines.length;
-}
-
-function findLevel2Heading(lines: readonly string[], key: string): number {
-  let fence: string | null = null;
-  let inFrontmatter = lines[0]?.trimEnd() === '---';
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] as string;
-    if (inFrontmatter) {
-      if (index > 0 && line.trimEnd() === '---') inFrontmatter = false;
-      continue;
-    }
-    const marker = FENCE.exec(line)?.[1] ?? null;
-    if (fence !== null) {
-      if (marker?.startsWith(fence)) fence = null;
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading && (heading[1] as string).length === 2 && sectionKey(heading[2] as string) === key) {
-      return index;
-    }
-  }
-  return -1;
-}
 
 export interface SectionDetails {
   win: string;

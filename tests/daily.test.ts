@@ -70,6 +70,8 @@ describe('readDaily', () => {
       caloriesIn: null,
       caloriesTarget: null,
       proteinG: null,
+      carbsG: null,
+      fatG: null,
       waterL: null,
       sleepHours: null,
       deepWorkHours: null,
