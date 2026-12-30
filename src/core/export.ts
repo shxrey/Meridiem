@@ -28,6 +28,7 @@ const CSV_HEADERS = [
   'studyHours',
   'journal',
   'schedule',
+  'photos',
 ] as const;
 
 /** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
@@ -86,6 +87,7 @@ function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], Ce
         text,
       })),
     ),
+    photos: filled(record.pictures.map(({ target, caption }) => ({ file: target, caption }))),
   };
 }
 

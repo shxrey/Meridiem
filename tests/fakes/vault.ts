@@ -38,6 +38,8 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
   const files = new Map<string, { file: TFile; text: string }>();
   const folders = new Set<string>();
   const waiting: (() => void)[] = [];
+  /** What goes wrong from now on, as on a full disk. */
+  const broken = new Set<'photos' | 'notes'>();
   const listeners = new Map<string, (...args: unknown[]) => void>();
   let ready = false;
   /** Like a real disk, every step takes a moment, so two callers can get in each other's way. */
@@ -45,10 +47,20 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
   const at = (file: TFile) => files.get(file.path)!;
   const process = async (file: TFile, change: (text: string) => string): Promise<string> => {
     await moment();
+    if (broken.has('notes')) throw new Error('Not enough space.');
     const entry = at(file);
     entry.text = change(entry.text);
     file.stat = { mtime: file.stat.mtime + 1 };
     return entry.text;
+  };
+  const create = async (path: string, text: string): Promise<TFile> => {
+    await moment();
+    if (files.has(path)) throw new Error('File already exists.');
+    const [folder, name] = [path.replace(/\/?[^/]*$/, ''), path.replace(/^.*\//, '')];
+    const [, basename, extension] = /^(.*)\.(\w+)$/.exec(name)!;
+    const file = Object.assign(new TFile(), { path, basename, extension, parent: { path: folder } });
+    files.set(path, { file, text });
+    return file;
   };
   const on = (name: string, run: (...args: unknown[]) => void) => listeners.set(name, run);
   const app = {
@@ -56,23 +68,25 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
       configDir: '.obsidian',
       on,
       process,
+      create,
+      createBinary: (path: string, data: ArrayBuffer) =>
+        broken.has('photos')
+          ? Promise.reject(new Error('Not enough space.'))
+          : create(path, new TextDecoder('latin1').decode(data)),
+      adapter: { exists: (path: string) => Promise.resolve(files.has(path)) },
       getFileByPath: (path: string) => files.get(path)?.file ?? null,
       getFolderByPath: (path: string) => (folders.has(path) ? {} : null),
       createFolder: async (path: string) => void folders.add(path),
-      getMarkdownFiles: () => [...files.values()].map(({ file }) => file),
+      getMarkdownFiles: () =>
+        [...files.values()].map(({ file }) => file).filter(({ path }) => path.endsWith('.md')),
       cachedRead: async (file: TFile) => {
         await moment();
         return at(file).text;
       },
-      create: async (path: string, text: string) => {
-        await moment();
-        if (files.has(path)) throw new Error('File already exists.');
-        const file = Object.assign(new TFile(), { path, basename: path.replace(/^.*\/|\.md$/g, '') });
-        files.set(path, { file, text });
-        return file;
-      },
     },
     fileManager: {
+      getAvailablePathForAttachment: (name: string) => Promise.resolve(`Attachments/${name}`),
+      generateMarkdownLink: ({ path }: TFile) => `[[${path}]]`,
       processFrontMatter: (file: TFile, change: (values: Values) => void) =>
         process(file, (text) => {
           const values = readValues(text);
@@ -85,6 +99,7 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
       on,
       containerEl: { doc: {} },
       getLeavesOfType: () => [],
+      getActiveViewOfType: () => null,
       getLeaf: () => ({ openFile: () => Promise.resolve() }),
       onLayoutReady: (run: () => void) => void (ready ? run() : waiting.push(run)),
     },
@@ -97,6 +112,8 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
   return {
     plugin,
     saved,
+    broken,
+    paths: () => [...files.keys()],
     notices: Notice.shown,
     timer: () => (plugin as unknown as { timer: FocusTimer }).timer,
     /** What the Review and the sidebar are given to work with. */
@@ -115,8 +132,10 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
       ready = true;
       for (const run of waiting.splice(0)) run();
     },
-    add: async (path: string, text: string) => app.vault.create(path, text),
+    add: create,
     text: (path: string) => files.get(path)?.text,
+    /** What Obsidian says when a file changes on disk. */
+    touch: (path: string) => listeners.get('modify')!(files.get(path)!.file),
     /** What Obsidian says once it has read a file again. */
     reread: (path: string, text: string) => listeners.get('changed')!(files.get(path)!.file, text),
   };

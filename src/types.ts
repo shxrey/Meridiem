@@ -52,7 +52,7 @@ export type NumberField =
   | 'deepWorkHours';
 
 /** The parts of a daily note that can be turned on and off. */
-export type SectionId = 'schedule' | 'study' | 'expenses' | 'journal';
+export type SectionId = 'schedule' | 'study' | 'expenses' | 'journal' | 'pictures';
 
 export type WallpaperMode = 'weekday' | 'daily-rotate';
 export type MeridiemTheme = 'dark' | 'light-paper';
@@ -116,6 +116,8 @@ export interface MeridiemSettings {
   monthlyBudget: number | null;
   morningPrompts: string[];
   eveningPrompts: string[];
+  /** Vault folder for new photos. Blank uses the one Obsidian keeps attachments in. */
+  photoFolder: string;
 }
 
 export interface AccentPalette {

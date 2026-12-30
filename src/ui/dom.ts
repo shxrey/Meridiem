@@ -1,3 +1,4 @@
+import { Notice } from 'obsidian';
 import { isDecimalField, parseInput } from '../core/daily';
 import { formatNumber } from '../core/metrics';
 import type { AccentPalette, NumberField } from '../types';
@@ -40,6 +41,50 @@ export function redraw(el: HTMLElement, draw: () => void): void {
   // The last one stands in when the pressed button is gone, such as a removed row's.
   if (focused >= 0) (now[focused] ?? now.at(-1))?.focus({ preventScroll: true });
   el.scrollTop = scrollTop;
+}
+
+/**
+ * Takes files that are dropped on an element, which has the class `is-dropping` while they hover.
+ * They are kept from the note underneath, which would save them by itself.
+ */
+export function acceptDrops(
+  area: HTMLElement,
+  take: (files: File[]) => void,
+  lit: HTMLElement = area,
+): void {
+  area.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    lit.addClass('is-dropping');
+  });
+  area.addEventListener('dragleave', (event) => {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !area.contains(to)) lit.removeClass('is-dropping');
+  });
+  area.addEventListener('drop', (event) => {
+    lit.removeClass('is-dropping');
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    take(files);
+  });
+}
+
+/** A notice that stays until it is dealt with, with a way to try again. */
+export function offerRetry(problem: string, retry: () => void): void {
+  const message = createFragment((el) => {
+    el.createDiv({ text: problem });
+    const button = el.createEl('button', {
+      cls: 'mr-notice-retry',
+      text: 'Try again',
+      attr: { type: 'button' },
+    });
+    button.addEventListener('click', retry); // Any click on a notice also closes it.
+  });
+  new Notice(message, 0);
 }
 
 interface NumberInputOptions {

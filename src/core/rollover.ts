@@ -6,6 +6,7 @@ import {
   oneLine,
 } from './markdown';
 import { sumExpenses } from './expenses';
+import { readPictures, type Picture } from './pictures';
 import { readBlock, type TimeBlock } from './schedule';
 import { sectionsAfter } from './sections';
 import { readStudy, type StudyEntry } from './study';
@@ -35,6 +36,7 @@ export interface SectionDetails {
   study: StudyEntry[];
   /** The journal's answers, without the win and tomorrow above. */
   journal: JournalEntry[];
+  pictures: Picture[];
 }
 
 export function extractSectionDetails(text: string): SectionDetails {
@@ -91,6 +93,7 @@ export function extractSectionDetails(text: string): SectionDetails {
     ),
     study: lines.flatMap((line, index) => readStudy(line, roles[index] ?? null) ?? []),
     journal: journal.filter(({ prompt, text: answer }) => taken.get(prompt.toLowerCase()) !== answer),
+    pictures: readPictures(lines).pictures,
   };
 }
 

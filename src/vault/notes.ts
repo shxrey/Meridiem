@@ -12,6 +12,7 @@ import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
 import type { MealEntry } from '../core/nutrition';
+import type { Picture } from '../core/pictures';
 import { recurringTasksForDate, seedTasks } from '../core/recurring';
 import {
   extractSectionDetails,
@@ -45,8 +46,10 @@ export class DailyNotes {
   private readonly creating = new Map<string, Promise<TFile>>();
   /** Obsidian empties a file's cache for a moment after each write; the last answer stands in. */
   private readonly lastSeen = new WeakMap<TFile, Record<string, unknown>>();
-  /** What each note's text says, kept until the file changes: a year view reads 365 of them. */
-  private readonly sections = new WeakMap<TFile, { mtime: number; details: SectionDetails }>();
+  /** The newest read of each note. Obsidian keeps the texts, so asking again costs next to nothing. */
+  private readonly reads = new WeakMap<TFile, Promise<string>>();
+  /** What each note's text says, kept until it is another text: a year view goes through 365 of them. */
+  private readonly sections = new WeakMap<TFile, { text: string; details: SectionDetails }>();
 
   constructor(
     private readonly app: App,
@@ -191,6 +194,11 @@ export class DailyNotes {
     await this.app.vault.process(file, (text) => addMealRow(text, meal, time));
   }
 
+  /** The photos under a note's Pictures heading. */
+  async pictures(file: TFile): Promise<Picture[]> {
+    return (await this.details(file)).pictures;
+  }
+
   async readMeals(file: TFile): Promise<MealRow[]> {
     return readMealRows(await this.app.vault.cachedRead(file));
   }
@@ -270,7 +278,8 @@ export class DailyNotes {
     return creation;
   }
 
-  private async ensureFolders(path: string): Promise<void> {
+  /** Makes the folders that a path is in. */
+  async ensureFolders(path: string): Promise<void> {
     const folders = path.split('/').slice(0, -1);
     for (let depth = 1; depth <= folders.length; depth += 1) {
       const folder = folders.slice(0, depth).join('/');
@@ -297,7 +306,7 @@ export class DailyNotes {
     date: IsoDate,
     find = (day: IsoDate): TFile | null | undefined => this.find(day),
   ): Promise<DayRecord> {
-    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal } =
+    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal, pictures } =
       await this.details(file);
     const studyNear = async (days: number): Promise<StudyEntry[]> => {
       const other = find(addDays(date, days));
@@ -319,15 +328,31 @@ export class DailyNotes {
       spent,
       study: studyOn(date, study, clock, { before, after }),
       journal,
+      pictures,
     };
   }
 
   private async details(file: TFile): Promise<SectionDetails> {
-    const { mtime } = file.stat;
+    let read = this.app.vault.cachedRead(file);
+    this.reads.set(file, read);
+    for (;;) {
+      const text = await read.catch((error: unknown) => {
+        if (this.reads.get(file) === read) throw error;
+        return null;
+      });
+      // A slow read can come in after a newer one, which says more.
+      const latest = this.reads.get(file)!;
+      if (text !== null && latest === read) return this.detailsOf(file, text);
+      read = latest;
+    }
+  }
+
+  /** Goes by the text and not by its time, which can be the same after a backup or a sync. */
+  private detailsOf(file: TFile, text: string): SectionDetails {
     const known = this.sections.get(file);
-    if (known?.mtime === mtime) return known.details;
-    const details = extractSectionDetails(await this.app.vault.cachedRead(file));
-    this.sections.set(file, { mtime, details });
+    if (known?.text === text) return known.details;
+    const details = extractSectionDetails(text);
+    this.sections.set(file, { text, details });
     return details;
   }
 
