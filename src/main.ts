@@ -6,7 +6,7 @@ import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
-import { periodSlug, type DayRecord } from './core/rollups';
+import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
 import {
   addDeepWork,
   elapsedToHours,
@@ -48,6 +48,8 @@ export default class MeridiemPlugin extends Plugin {
   /** Saves and settings reloads can still finish after the plugin is turned off. */
   private unloaded = false;
   private today: IsoDate = localDay(new Date());
+  /** What `checkPlans` last saw. */
+  private study = '';
   private modal: Modal | null = null;
   private drawnLook = '';
   /** A year of notes is too much to look through on every keystroke. */
@@ -462,8 +464,12 @@ export default class MeridiemPlugin extends Plugin {
           new Notice("Meridiem couldn't save this review. Check the reviews folder in settings.");
         }
       },
+      // Read again, because the review leaves out what is turned off and an export doesn't.
       exportData: (format, summary) =>
-        this.exportRecords(format, periodSlug(summary), () => Promise.resolve(summary.days)),
+        this.exportRecords(format, periodSlug(summary), async () => {
+          const { dates } = periodRange(summary.start, summary.period);
+          return [...(await this.notes.loadRange(dates)).values()].filter(hasEntry);
+        }),
       getAccentFor: async (date) => (await this.wallpapers.forDay(date)).palette,
     };
   }
@@ -737,9 +743,19 @@ export default class MeridiemPlugin extends Plugin {
   /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */
   private checkDay(): void {
     const today = localDay(new Date());
-    if (today === this.today) return;
+    if (today === this.today) return void this.checkPlans();
     this.today = today;
     this.refresh();
+  }
+
+  /** A block in the schedule turns into study time when it ends, without the note changing. */
+  private async checkPlans(): Promise<void> {
+    if (!this.settings.sections.study) return;
+    const days = await this.notes.loadRange([addDays(this.today, -1), this.today]);
+    const study = JSON.stringify([...days.values()].map((day) => day.study));
+    if (study === this.study) return;
+    this.study = study;
+    this.refreshViews();
   }
 
   private queueSync(): void {

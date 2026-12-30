@@ -1,7 +1,7 @@
 import { formatMoney, sumExpenses } from './expenses';
 import { findLevel2Heading, insertSection } from './markdown';
 import { readStudy, toHours } from './study';
-import { hasPrompt, type LineRole } from './tasks';
+import { checkinAsks, type LineRole } from './tasks';
 import type { SectionId } from '../types';
 
 export const SECTION_IDS: readonly SectionId[] = ['schedule', 'study', 'expenses', 'journal'];
@@ -37,7 +37,10 @@ export const sectionsAfter = (key: string): string[] => ORDER.slice(ORDER.indexO
 
 const MAX_PROMPTS = 8;
 
-/** Prompts from settings: one line each, without the Markdown they are written with. */
+/**
+ * Prompts from settings: one line each, without the Markdown they are written with. An empty list
+ * was emptied by someone, but one with nothing readable in it is damaged.
+ */
 export function readPrompts(raw: unknown, fallback: readonly string[] = []): string[] {
   if (!Array.isArray(raw)) return [...fallback];
   const prompts = new Map<string, string>();
@@ -45,6 +48,7 @@ export function readPrompts(raw: unknown, fallback: readonly string[] = []): str
     const text = typeof item === 'string' ? item.replace(/[\s*:]+/g, ' ').trim() : '';
     if (text && !prompts.has(text.toLowerCase())) prompts.set(text.toLowerCase(), text);
   }
+  if (prompts.size === 0 && raw.length > 0) return [...fallback];
   return [...prompts.values()].slice(0, MAX_PROMPTS);
 }
 
@@ -66,7 +70,7 @@ function journalLines(plan: NotePlan, text: string): string[] {
   ] as const;
   const lines = parts.flatMap(([name, prompts]) => {
     // The check-in may ask for the win and tomorrow already.
-    const missing = prompts.filter((prompt) => !hasPrompt(text, prompt));
+    const missing = prompts.filter((prompt) => !checkinAsks(text, prompt));
     return missing.length === 0
       ? []
       : [`### ${name}`, ...missing.map((prompt) => `- **${prompt}:** `), ''];

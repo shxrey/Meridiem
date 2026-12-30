@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   budgetBurn,
   budgetMonths,
+  eachDay,
   formatMoney,
   readCurrency,
   readExpense,
@@ -27,6 +28,8 @@ describe('readExpense', () => {
     ['  - [x] 40 bus', 40],
     ['- 0 free lunch', 0],
     ['- 0.1 + 0.2', 0.1],
+    ['- 120, eggs', 120],
+    ['- 12,34,567 car', 1234567],
   ])('reads %s', (line, amount) => {
     expect(readExpense(line)).toBe(amount);
   });
@@ -39,6 +42,10 @@ describe('readExpense', () => {
     '- 10:30 bus',
     '- 5% tip',
     '- 9999999999 typo',
+    '- 12,34,56 shoes',
+    '- 1,,250 shoes',
+    '- 1,2500 shoes',
+    '- 1,250,, shoes',
     '120 eggs',
   ])('finds no amount in %s', (line) => {
     expect(readExpense(line)).toBeNull();
@@ -98,6 +105,17 @@ describe('budgetBurn', () => {
     });
   });
 
+  it('never reads as all of it, or as inside it, when it is not', () => {
+    const percent = (spent: number, budget: number): number =>
+      budgetBurn(spent, budget, dates, '2026-12-19').percent;
+    expect([percent(1005, 1000), percent(1000.01, 1000), percent(1000, 1000)]).toEqual([101, 101, 100]);
+    expect(budgetBurn(1005, 1000, dates, '2026-12-19').left).toBe(-5);
+    for (let spent = 1; spent < 100; spent += 1) {
+      expect(percent(spent, 100)).toBe(spent);
+      expect(percent(spent / 100, 1)).toBe(spent);
+    }
+  });
+
   it('has nothing to spend once it is over, and no pace in another month', () => {
     expect(budgetBurn(3240, 3000, dates, '2026-12-19')).toMatchObject({
       percent: 108,
@@ -117,5 +135,13 @@ describe('budgetMonths', () => {
       { date: '2026-03-01', spent: 100.5 },
     ];
     expect(budgetMonths(days, 100)).toEqual({ within: 1, total: 2 });
+  });
+});
+
+describe('eachDay', () => {
+  it('keeps the cents, so a small average is not shown as nothing', () => {
+    expect(formatMoney(eachDay(0.98, 2), '$')).toBe('$0.49');
+    expect(formatMoney(eachDay(100, 3), '$')).toBe('$33.33');
+    expect(formatMoney(eachDay(100, 4), '$')).toBe('$25');
   });
 });

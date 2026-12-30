@@ -1,5 +1,6 @@
 import { findDate, longTitle } from './dates';
 import { readHabitMap, readMood } from './habits';
+import { plainNumber } from './metrics';
 import { addSections, type NotePlan } from './sections';
 import type { DailyFrontmatter, IsoDate, NumberField } from '../types';
 
@@ -7,20 +8,6 @@ export const NOTE_TYPE = 'meridiem-daily';
 
 const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
-
-const PLAIN = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
-/** Thousands in threes, set apart by commas or spaces, or by commas the Indian way: `12,34,567`. */
-const GROUPED =
-  /^(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?:[ \u00A0\u202F]\d{3})+|[1-9]\d?(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
-
-/**
- * A number somebody finished writing, or `null`. Commas in places nobody puts them are a slip, and
- * reading `1,5` as 15 would turn a small slip into a wrong total.
- */
-export function plainNumber(text: string): number | null {
-  const typed = text.trim();
-  return PLAIN.test(typed) || GROUPED.test(typed) ? Number(typed.replace(/[,\s]/g, '')) : null;
-}
 
 /** Numbers someone typed as text (`"71.4"`, `"8,000"`) still count; anything else is not logged. */
 const readNumber = (value: unknown): number | null =>

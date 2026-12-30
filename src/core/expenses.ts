@@ -1,9 +1,9 @@
-import { formatNumber } from './metrics';
+import { formatNumber, plainNumber } from './metrics';
 import type { IsoDate } from '../types';
 
 /** An amount first, with or without a currency: `120 eggs`, `₹1,840.50 shoes`, `-50 refund`. */
 const ROW =
-  /^\s*[-*+] (?:\[(.)\] )?([-−]?)\s*(?:\p{L}{0,3}\p{Sc}|[A-Z]{3}(?=[\s\d])|Rs\.?)?\s*(\d[\d,]*(?:\.\d+)?)\s?\p{Sc}?(?=\s|$)/u;
+  /^\s*[-*+] (?:\[(.)\] )?([-−]?)\s*(?:\p{L}{0,3}\p{Sc}|[A-Z]{3}(?=[\s\d])|Rs\.?)?\s*(\d[\d,]*?(?:\.\d+)?),?\s?\p{Sc}?(?=\s|$)/u;
 const BLANK_ROW = /^\s*[-*+](?: \[.\])?\s*$/;
 const MAX_AMOUNT = 1e9;
 
@@ -15,10 +15,10 @@ export function readExpense(line: string): number | null {
   if (!match) return null;
   const [, box, minus, digits] = match as unknown as string[];
   if (box !== undefined && !/x/i.test(box)) return null;
-  // `4,50` is a decimal comma; `1,840` and `1,20,000` are groups of digits.
-  const plain = /^\d+,\d{1,2}$/.test(digits!) ? digits!.replace(',', '.') : digits!.replace(/,/g, '');
-  const amount = round2(Number(plain));
-  if (amount > MAX_AMOUNT) return null;
+  // `4,50` is a decimal comma; `1,840` and `1,20,000` are groups of digits; `12,34,56` is a slip.
+  const value = plainNumber(digits!.replace(/^(\d+),(\d{1,2})$/, '$1.$2'));
+  if (value === null || value > MAX_AMOUNT) return null;
+  const amount = round2(value);
   return minus ? -amount : amount;
 }
 
@@ -60,8 +60,11 @@ export function formatMoney(amount: number, currency: string): string {
 export const readCurrency = (raw: unknown): string =>
   typeof raw === 'string' && raw.trim() !== '' ? raw.trim().slice(0, 5) : '$';
 
+/** What each of a number of days comes to. */
+export const eachDay = (amount: number, days: number): number => round2(amount / days);
+
 export interface BudgetBurn {
-  /** Percent of the budget spent, rounded down so 99.9% never reads as all of it. */
+  /** Percent of the budget spent, rounded away from 100 so only all of it reads as all of it. */
   percent: number;
   /** What is left, or by how much it went over when negative. */
   left: number;
@@ -76,10 +79,11 @@ export function budgetBurn(
   today: IsoDate,
 ): BudgetBurn {
   const left = round2(budget - spent);
+  const percent = Math.floor(round2((spent / budget) * 100));
   const day = month.indexOf(today) + 1;
   const daysLeft = month.length - day + 1;
   return {
-    percent: Math.floor((spent / budget) * 100),
+    percent: left > 0 ? Math.min(99, percent) : left < 0 ? Math.max(101, percent) : 100,
     left,
     pace:
       day === 0
@@ -87,7 +91,7 @@ export function budgetBurn(
         : {
             percent: Math.round((day / month.length) * 100),
             daysLeft,
-            perDay: round2(Math.max(0, left) / daysLeft),
+            perDay: eachDay(Math.max(0, left), daysLeft),
           },
   };
 }

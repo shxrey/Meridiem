@@ -1,10 +1,10 @@
 /** Pure line logic for the note's sections. Nothing here knows about an editor. */
 import type { SectionId } from '../types';
-import { HEADING, findSectionEnd, readBlocks, sectionKey } from './markdown';
+import { HEADING, readBlocks, sectionKey } from './markdown';
 
 type Section = 'big3' | 'todo' | 'checkin' | SectionId;
 
-export type LineRole = `${Section}-heading` | `${Exclude<Section, 'checkin'>}-row`;
+export type LineRole = `${Section}-${'heading' | 'row'}`;
 
 export interface Position {
   line: number;
@@ -63,7 +63,7 @@ export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
       section = level === 2 ? (SECTIONS[sectionKey(heading[2]!)] ?? null) : null;
       return section ? (`${section}-heading` as const) : null;
     }
-    if (section === null || section === 'checkin') return null;
+    if (section === null) return null;
     const row = section === 'big3' ? BIG3_ROW : section === 'todo' ? TASK : LIST_ROW;
     return row.test(line) ? (`${section}-row` as const) : null;
   });
@@ -137,25 +137,28 @@ const PROMPT_ROW = /^\s*[-*+] \*\*([^*]+?):?\*\*:?\s*(.*)$/s;
 
 const samePrompt = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-export const hasPrompt = (text: string, prompt: string): boolean =>
-  text.split(/\r?\n/).some((line) => samePrompt(PROMPT_ROW.exec(line)?.[1] ?? '', prompt));
+/** Whether the check-in asks this. The same words anywhere else in a note don't ask anything. */
+export function checkinAsks(text: string, prompt: string): boolean {
+  const lines = text.split(/\r?\n/);
+  const roles = classifyLines(lines);
+  return lines.some(
+    (line, index) =>
+      roles[index] === 'checkin-row' && samePrompt(PROMPT_ROW.exec(line)?.[1] ?? '', prompt),
+  );
+}
 
 /** The prompts someone answered: the check-in's first, then the journal's. */
 export function readAnswers(
   lines: readonly string[],
   roles: readonly (LineRole | null)[],
 ): { checkin: JournalEntry[]; journal: JournalEntry[] } {
-  const read = (rows: readonly string[]): JournalEntry[] =>
-    rows.flatMap((line) => {
-      const match = PROMPT_ROW.exec(line);
+  const read = (role: LineRole): JournalEntry[] =>
+    lines.flatMap((line, index) => {
+      const match = roles[index] === role ? PROMPT_ROW.exec(line) : null;
       const text = match?.[2]!.trim();
       return text ? [{ prompt: match![1]!, text }] : [];
     });
-  const start = roles.indexOf('checkin-heading');
-  return {
-    checkin: start < 0 ? [] : read(lines.slice(start, findSectionEnd(lines, start))),
-    journal: read(lines.filter((_, index) => roles[index] === 'journal-row')),
-  };
+  return { checkin: read('checkin-row'), journal: read('journal-row') };
 }
 
 /** The first answer to a prompt, or `''`. */

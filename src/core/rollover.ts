@@ -6,6 +6,7 @@ import {
   oneLine,
 } from './markdown';
 import { sumExpenses } from './expenses';
+import { readBlock, type TimeBlock } from './schedule';
 import { sectionsAfter } from './sections';
 import { readStudy, type StudyEntry } from './study';
 import { answerTo, big3Marker, classifyLines, readAnswers, type JournalEntry } from './tasks';
@@ -30,8 +31,9 @@ export interface SectionDetails {
   tasks: string[];
   /** Money written down under Expenses, or `null` when there is none. */
   spent: number | null;
+  schedule: TimeBlock[];
   study: StudyEntry[];
-  /** The journal's answers, without the win and tomorrow. */
+  /** The journal's answers, without the win and tomorrow above. */
   journal: JournalEntry[];
 }
 
@@ -70,16 +72,25 @@ export function extractSectionDetails(text: string): SectionDetails {
 
   const { checkin, journal } = readAnswers(lines, roles);
   const answers = [...checkin, ...journal];
+  const win = answerTo(answers, 'Win');
+  const tomorrow = answerTo(answers, 'Tomorrow');
+  const taken = new Map([
+    ['win', win],
+    ['tomorrow', tomorrow],
+  ]);
   return {
-    win: answerTo(answers, 'Win'),
-    tomorrow: answerTo(answers, 'Tomorrow'),
+    win,
+    tomorrow,
     big3Done,
     big3Total,
     unchecked,
     tasks,
     spent: sumExpenses(lines.filter((_, index) => roles[index] === 'expenses-row')).spent,
+    schedule: lines.flatMap((line, index) =>
+      roles[index] === 'schedule-row' ? (readBlock(line) ?? []) : [],
+    ),
     study: lines.flatMap((line, index) => readStudy(line, roles[index] ?? null) ?? []),
-    journal: journal.filter(({ prompt }) => !/^(win|tomorrow)$/i.test(prompt)),
+    journal: journal.filter(({ prompt, text: answer }) => taken.get(prompt.toLowerCase()) !== answer),
   };
 }
 

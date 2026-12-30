@@ -2,8 +2,10 @@ import type { AccentPalette } from '../types';
 
 export type Rgb = readonly [red: number, green: number, blue: number];
 
-/** The card surface that accent text and controls sit on. */
-export const CARD_SURFACE = '#181A15';
+/** The lightest dark surface that accent text sits on: a hovered row. */
+export const HOVER_SURFACE = '#20231C';
+/** How much of the accent is in the tint behind a tag, a badge or a pressed button. */
+export const TINT = 0.15;
 /** The darkest paper that light-theme accent text sits on: a hovered row under an accent tint. */
 export const PAPER_SURFACE = '#D6D5CE';
 export const FALLBACK_ACCENT = '#D3AD58';
@@ -90,14 +92,28 @@ function fromLch(l: number, chroma: number, hue: number): Rgb {
   return [channel(r), channel(g), channel(b)];
 }
 
-/** Moves a colour's lightness away from the surface, keeping its hue, until it is readable there. */
-export function ensureReadable(rgb: Rgb, surface: Rgb, minimum = MIN_CONTRAST): Rgb {
-  const [step, limit] = luminance(surface) > 0.18 ? [-0.01, 0] : [0.01, 1];
+/** A surface with the accent's own tint over it. */
+export const tinted = (surface: Rgb, accent: Rgb): Rgb => {
+  const mix = (index: 0 | 1 | 2): number => accent[index] * TINT + surface[index] * (1 - TINT);
+  return [mix(0), mix(1), mix(2)];
+};
+
+/**
+ * Moves a colour's lightness away from the surface, keeping its hue, until it is readable there.
+ * The surface can depend on the colour, as a tint of it does.
+ */
+export function ensureReadable(
+  rgb: Rgb,
+  on: Rgb | ((color: Rgb) => Rgb),
+  minimum = MIN_CONTRAST,
+): Rgb {
+  const surface = typeof on === 'function' ? on : (): Rgb => on;
+  const [step, limit] = luminance(surface(rgb)) > 0.18 ? [-0.01, 0] : [0.01, 1];
   const { l, a, b } = toOklab(rgb);
   const chroma = Math.hypot(a, b);
   const hue = Math.atan2(b, a);
   let result = rgb;
-  for (let light = l; contrastRatio(result, surface) < minimum && light !== limit; ) {
+  for (let light = l; contrastRatio(result, surface(result)) < minimum && light !== limit; ) {
     light = clamp(light + step, 0, 1);
     result = fromLch(light, chroma, hue);
   }
@@ -149,10 +165,10 @@ export function dominantColor(pixels: ArrayLike<number>): Rgb | null {
 
 /** Turns a colour into the day's accents: one readable on charcoal and one readable on paper. */
 export function toPalette(color: Rgb): AccentPalette {
-  const accent = ensureReadable(color, parseHex(CARD_SURFACE)!);
+  const accent = ensureReadable(color, (candidate) => tinted(parseHex(HOVER_SURFACE)!, candidate));
   return {
     accent: toHex(accent),
-    glow: `rgba(${accent.join(', ')}, 0.15)`,
+    glow: `rgba(${accent.join(', ')}, ${TINT})`,
     rgb: accent.join(', '),
     paperRgb: ensureReadable(accent, parseHex(PAPER_SURFACE)!).join(', '),
   };

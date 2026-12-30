@@ -1,15 +1,24 @@
 import { Keymap, setIcon, type ViewStateResult } from 'obsidian';
 import { findDate, formatDate, localDay } from '../core/dates';
-import { budgetBurn, budgetMonths, formatMoney, sumMoney, type BudgetBurn } from '../core/expenses';
+import {
+  budgetBurn,
+  budgetMonths,
+  eachDay,
+  formatMoney,
+  sumMoney,
+  type BudgetBurn,
+} from '../core/expenses';
 import { moodLabel, sanitizeHabitId } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import {
   computeRollup,
   periodRange,
+  planText,
   shiftPeriod,
   type DayRecord,
   type PeriodSummary,
 } from '../core/rollups';
+import { plannedMinutes } from '../core/schedule';
 import { toHours } from '../core/study';
 import type { HeatmapMetric, IsoDate, MeridiemSettings, ReviewPeriod } from '../types';
 import { AlmanacView, type Page } from './almanacView';
@@ -571,7 +580,7 @@ export class MeridiemReviewView extends AlmanacView {
       return;
     }
     const lines =
-      count === 0 ? [] : [`${money(Math.round((spent ?? 0) / count))} on average per day logged`];
+      count === 0 ? [] : [`${money(eachDay(spent ?? 0, count))} on average per day logged`];
     if (monthlyBudget === null) {
       lines.push('Set a monthly budget in settings to see how much is left.');
     } else {
@@ -631,7 +640,10 @@ export class MeridiemReviewView extends AlmanacView {
         badges.createSpan({ cls: 'mr-badge', text: formatMoney(record.spent, currency) });
       }
 
+      const { schedule } = record;
+      const plan = schedule.length === 0 ? '' : planText(schedule.length, plannedMinutes(schedule));
       const lines = [
+        { prompt: 'Schedule', text: plan },
         { prompt: 'Win', text: record.win },
         ...record.journal,
         { prompt: 'Tomorrow', text: record.tomorrow },
