@@ -1,6 +1,9 @@
 import type { App } from 'obsidian';
+import { vi } from 'vitest';
 import MeridiemPlugin from '../../src/main';
 import type { MeridiemSettings } from '../../src/types';
+import type { AlmanacHost } from '../../src/ui/almanacView';
+import type { CaptureHost } from '../../src/ui/captureModal';
 import type { FocusTimer } from '../../src/ui/timer';
 import { Notice, TFile, type Plugin } from './obsidian';
 
@@ -82,6 +85,7 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
       on,
       containerEl: { doc: {} },
       getLeavesOfType: () => [],
+      getLeaf: () => ({ openFile: () => Promise.resolve() }),
       onLayoutReady: (run: () => void) => void (ready ? run() : waiting.push(run)),
     },
     loadLocalStorage: (key: string) => saved[key] ?? null,
@@ -95,6 +99,16 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
     saved,
     notices: Notice.shown,
     timer: () => (plugin as unknown as { timer: FocusTimer }).timer,
+    /** What the Review and the sidebar are given to work with. */
+    host: (plugin as unknown as { buildAlmanacHost: () => AlmanacHost }).buildAlmanacHost(),
+    /** What Quick capture saves with. */
+    captureHost: () => (plugin as unknown as { buildCaptureHost: () => CaptureHost }).buildCaptureHost(),
+    /** Counts how often open reviews are told to look again, from now on. */
+    countRefreshes: () => {
+      const inside = plugin as unknown as { refreshViews: () => void };
+      const spy = vi.spyOn(inside, 'refreshViews');
+      return () => spy.mock.calls.length;
+    },
     link: (params: Record<string, string>) => base.link(params),
     command: (id: string) => base.commands.get(id)!(),
     getReady: () => {

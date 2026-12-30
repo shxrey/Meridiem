@@ -1,4 +1,6 @@
 import type { DayRecord } from './rollups';
+import { formatClock } from './schedule';
+import { toHours } from './study';
 
 const CSV_HEADERS = [
   'date',
@@ -22,6 +24,10 @@ const CSV_HEADERS = [
   'tomorrow',
   'mood',
   'habits',
+  'spent',
+  'studyHours',
+  'journal',
+  'schedule',
 ] as const;
 
 /** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
@@ -32,7 +38,10 @@ const UTF8_MARK = '\uFEFF';
  */
 const FORMULA = /^(?:[\t\r]|\s*[=+\-@＝＋－＠])/;
 
-type Cell = string | number | boolean | Record<string, boolean> | null;
+type Values = Record<string, string | number | boolean>;
+type Cell = string | number | boolean | Values | Values[] | null;
+
+const filled = (values: Values | Values[]): Cell => (Object.keys(values).length > 0 ? values : null);
 
 function csvCell(value: Cell): string {
   if (value === null) return '';
@@ -63,7 +72,20 @@ function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], Ce
     win: record.win,
     tomorrow: record.tomorrow,
     mood: record.data.mood,
-    habits: Object.keys(record.data.habits).length > 0 ? record.data.habits : null,
+    habits: filled(record.data.habits),
+    spent: record.spent,
+    studyHours: filled(
+      Object.fromEntries(record.study.map(({ subject, minutes }) => [subject, toHours(minutes)])),
+    ),
+    // Lists, because the morning and the evening can ask the same thing.
+    journal: filled(record.journal.map(({ prompt, text }) => ({ prompt, text }))),
+    schedule: filled(
+      record.schedule.map(({ start, end, text }) => ({
+        start: formatClock(start),
+        end: formatClock(end),
+        text,
+      })),
+    ),
   };
 }
 

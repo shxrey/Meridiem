@@ -71,9 +71,16 @@ body {
   --checklist-done-decoration: none; /* The tick and the quieter text already say it. */
   --h1-color: var(--mr-ink);
   --h2-color: var(--mr-ink);
-  --h3-color: var(--mr-ink);
+  --h3-color: var(--mr-muted);
   --h1-size: 1.6em;
   --h2-size: 1.1em;
+  --h3-size: 1em;
+  --tag-color: var(--mr-accent-ink);
+  --tag-color-hover: var(--mr-accent-ink);
+  --tag-background: var(--mr-tint);
+  --tag-background-hover: var(--mr-tint);
+  --tag-border-color: transparent;
+  --tag-border-color-hover: var(--mr-line-strong);
 
   background-color: var(--mr-bg);
   color: var(--mr-ink);
@@ -790,6 +797,182 @@ body {
   border-bottom: 1px solid var(--mr-line);
 }
 
+/* Obsidian's notices are outside every view. */
+.mr-notice-retry {
+  margin-top: 8px;
+}
+
+/* ---------- Schedule, study and expenses ---------- */
+
+/* The timeline and the totals are made `hidden`, so a day shown inside another note does without. */
+.mr-scope .mr-timeline {
+  display: block;
+  padding: 4px 0 12px; /* Padding, not margin, for the same reason as the check-in. */
+  font-family: var(--mr-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  text-indent: 0;
+  white-space: normal;
+  cursor: default;
+  user-select: none;
+}
+
+.mr-scope .mr-timeline-track {
+  position: relative;
+  height: calc(var(--mr-lanes) * 32px + 4px);
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--mr-elevated);
+  box-shadow: inset 0 0 0 1px var(--mr-line);
+}
+
+.mr-scope .mr-timeline-line {
+  position: absolute;
+  inset-block: 0;
+  left: var(--mr-left);
+  width: 1px;
+  background: var(--mr-line);
+}
+
+.mr-scope .mr-timeline-block {
+  position: absolute;
+  top: calc(var(--mr-lane) * 32px + 4px);
+  left: var(--mr-left);
+  width: calc(var(--mr-width) - 2px); /* Back-to-back blocks stay apart. */
+  min-width: 4px;
+  height: 28px;
+  overflow: hidden;
+  border-left: 3px solid var(--mr-accent-ink);
+  border-radius: 4px;
+  background: var(--mr-tint);
+  color: var(--mr-ink);
+}
+
+.mr-scope .mr-timeline-block span {
+  display: block;
+  overflow: hidden;
+  padding: 0 6px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-scope .mr-timeline-axis {
+  position: relative;
+  height: 20px;
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Five characters wide, centred on its hour unless that would leave the bar. */
+.mr-scope .mr-timeline-axis span {
+  position: absolute;
+  bottom: 0;
+  left: clamp(0px, var(--mr-left) - 2.5ch, 100% - 5ch);
+  white-space: nowrap;
+}
+
+.mr-scope .mr-section-total {
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.mr-scope span.mr-section-total {
+  display: inline;
+  margin-left: 12px;
+}
+
+/* Reading view puts it under the list, in line with the text. */
+.mr-scope div.mr-section-total {
+  display: block;
+  padding-inline-start: 34px;
+}
+
+.mr-scope .mr-budget-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-scope .mr-budget-line .is-over {
+  color: var(--mr-danger-ink);
+}
+
+.mr-scope .mr-budget-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--mr-tint);
+}
+
+.mr-scope .mr-budget-bar::before {
+  display: block;
+  width: var(--mr-width);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mr-accent-ink);
+  content: '';
+}
+
+.mr-scope .mr-budget-bar.is-over::before {
+  background: var(--mr-danger-ink);
+}
+
+/* Today's place in the month: past it, money is going faster than the days are. */
+.mr-scope .mr-budget-pace {
+  position: absolute;
+  inset-block: -4px;
+  left: var(--mr-left);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--mr-ink);
+  box-shadow: 0 0 0 2px var(--mr-elevated);
+}
+
+.mr-scope ul.mr-subjects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mr-scope li.mr-subject {
+  display: grid;
+  grid-template-columns: minmax(64px, 26%) minmax(0, 1fr) 7ch;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--mr-ink);
+  font-size: 13px;
+}
+
+.mr-scope .mr-subject-name {
+  overflow-wrap: anywhere;
+}
+
+.mr-scope .mr-subject-bar {
+  width: var(--mr-width);
+  min-width: 2px;
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+  background: var(--mr-accent-ink);
+}
+
+.mr-scope .mr-subject > .mr-mono {
+  text-align: right;
+}
+
 /* ---------- Focus, touch, narrow panes, motion ---------- */
 
 .mr-scope button[class*='mr-']:focus-visible {
@@ -1236,6 +1419,7 @@ input.mr-setting-invalid {
 
 .mr-modal-tabs {
   display: inline-flex;
+  max-width: 100%;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--mr-line);
@@ -1246,7 +1430,8 @@ input.mr-setting-invalid {
 .mr-scope button.mr-tab {
   height: auto;
   min-height: var(--mr-tap-s);
-  padding: 4px 12px;
+  flex: 0 1 auto;
+  padding: 4px clamp(6px, 3vw, 12px); /* Four tabs still fit the narrowest phones. */
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2419,7 +2604,8 @@ input.mr-setting-invalid {
 
 .mr-feed-line {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -2427,11 +2613,15 @@ input.mr-setting-invalid {
 .mr-feed-key {
   color: var(--mr-muted);
   font-weight: 500;
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
+/* Beside its prompt, or below one that takes up most of the line. */
 .mr-feed-val {
+  flex: 1 1 60%;
+  min-width: 0;
   color: var(--mr-ink);
+  overflow-wrap: anywhere;
 }
 
 @container mr-review (max-width: 720px) {
@@ -2874,6 +3064,10 @@ input.mr-setting-invalid {
   background: var(--background-secondary);
 }
 
+.mr-setting-row.is-current {
+  border-color: var(--interactive-accent);
+}
+
 .mr-setting-row-main {
   display: flex;
   flex: 1;
@@ -2902,6 +3096,13 @@ input.mr-setting-invalid {
 }
 
 @container mr-pane (max-width: 600px) {
+  /* Cut off at the edge, a short name says more than its first letter and dots. */
+  .mr-scope .mr-timeline-block span {
+    padding: 0 4px;
+    font-size: 11px;
+    text-overflow: clip;
+  }
+
   .mr-scope button.mr-habit-pill {
     min-height: 44px;
     padding-inline: 12px;

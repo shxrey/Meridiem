@@ -1,12 +1,10 @@
 /** Pure line logic for the note's sections. Nothing here knows about an editor. */
+import type { SectionId } from '../types';
 import { HEADING, readBlocks, sectionKey } from './markdown';
 
-export type LineRole =
-  | 'big3-heading'
-  | 'big3-row'
-  | 'todo-heading'
-  | 'todo-row'
-  | 'checkin-heading';
+type Section = 'big3' | 'todo' | 'checkin' | SectionId;
+
+export type LineRole = `${Section}-${'heading' | 'row'}`;
 
 export interface Position {
   line: number;
@@ -22,11 +20,16 @@ export interface EnterEdit {
 
 const TASK = /^(\s*)([-*+]) \[(.)\]( |$)(.*)$/s;
 const BIG3_ROW = /^(\s*[-*+] \[.\] )(\*\*0?[1-3]\*\*)( ?)(.*)$/s;
+const LIST_ROW = /^\s*[-*+](?: |$)/;
 
-const SECTIONS: Record<string, 'big3' | 'todo' | 'checkin'> = {
+const SECTIONS: Record<string, Section> = {
   big3: 'big3',
   todo: 'todo',
   checkin: 'checkin',
+  schedule: 'schedule',
+  study: 'study',
+  expenses: 'expenses',
+  journal: 'journal',
 };
 
 /** Whether text belongs to a Meridiem daily note, judged only by its own frontmatter. */
@@ -49,7 +52,7 @@ export function isDailyText(text: string): boolean {
 
 /** Labels the lines Meridiem styles or handles. Code blocks and frontmatter are left alone. */
 export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
-  let section: 'big3' | 'todo' | 'checkin' | null = null;
+  let section: Section | null = null;
   const { hidden } = readBlocks(lines);
   return lines.map((line, index) => {
     if (hidden[index]) return null;
@@ -58,11 +61,11 @@ export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
       const level = heading[1]!.length;
       if (level > 2) return null; // Sub-headings stay inside their section.
       section = level === 2 ? (SECTIONS[sectionKey(heading[2]!)] ?? null) : null;
-      return section ? (`${section}-heading` as LineRole) : null;
+      return section ? (`${section}-heading` as const) : null;
     }
-    if (section === 'big3' && BIG3_ROW.test(line)) return 'big3-row';
-    if (section === 'todo' && TASK.test(line)) return 'todo-row';
-    return null;
+    if (section === null) return null;
+    const row = section === 'big3' ? BIG3_ROW : section === 'todo' ? TASK : LIST_ROW;
+    return row.test(line) ? (`${section}-row` as const) : null;
   });
 }
 
@@ -124,6 +127,44 @@ export function enterEdit(lines: readonly string[], cursor: Position): EnterEdit
   return null;
 }
 
+export interface JournalEntry {
+  prompt: string;
+  text: string;
+}
+
+/** `- **Win:** Shipped it`, with the colon inside or outside the bold. */
+const PROMPT_ROW = /^\s*[-*+] \*\*([^*]+?):?\*\*:?\s*(.*)$/s;
+
+const samePrompt = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** Whether the check-in asks this. The same words anywhere else in a note don't ask anything. */
+export function checkinAsks(text: string, prompt: string): boolean {
+  const lines = text.split(/\r?\n/);
+  const roles = classifyLines(lines);
+  return lines.some(
+    (line, index) =>
+      roles[index] === 'checkin-row' && samePrompt(PROMPT_ROW.exec(line)?.[1] ?? '', prompt),
+  );
+}
+
+/** The prompts someone answered: the check-in's first, then the journal's. */
+export function readAnswers(
+  lines: readonly string[],
+  roles: readonly (LineRole | null)[],
+): { checkin: JournalEntry[]; journal: JournalEntry[] } {
+  const read = (role: LineRole): JournalEntry[] =>
+    lines.flatMap((line, index) => {
+      const match = roles[index] === role ? PROMPT_ROW.exec(line) : null;
+      const text = match?.[2]!.trim();
+      return text ? [{ prompt: match![1]!, text }] : [];
+    });
+  return { checkin: read('checkin-row'), journal: read('journal-row') };
+}
+
+/** The first answer to a prompt, or `''`. */
+export const answerTo = (entries: readonly JournalEntry[], prompt: string): string =>
+  entries.find((entry) => samePrompt(entry.prompt, prompt))?.text ?? '';
+
 export interface DayExcerpt {
   win: string;
   big3: { text: string; done: boolean }[];
@@ -140,11 +181,6 @@ export function dayExcerpt(text: string): DayExcerpt {
       done: !/^\s*[-*+] \[ \]/.test(line),
     }))
     .filter((row) => row.text !== '');
-  const start = roles.indexOf('checkin-heading');
-  const winLine =
-    start < 0
-      ? undefined
-      : lines.slice(start).find((line) => /^\s*[-*+] \*\*Win:?\*\*/i.test(line));
-  const win = winLine?.replace(/^\s*[-*+] \*\*Win:?\*\*:?/i, '').trim() ?? '';
-  return { win, big3 };
+  const { checkin, journal } = readAnswers(lines, roles);
+  return { win: answerTo([...checkin, ...journal], 'Win'), big3 };
 }
