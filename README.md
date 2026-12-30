@@ -12,7 +12,7 @@ Most daily-journal setups glue five or six plugins together and paste a hundred 
 
 Meridiem is one self-contained plugin with zero runtime dependencies. Every view, chart, modal, and timer runs cleanly around your files — uninstall it and you still have crisp, readable Markdown.
 
-## What's in `0.2.0`
+## What's in `0.3.0`
 
 ### Daily Note & HUD
 - **Seven original pixel-art wallpapers**, one per weekday, fading smoothly into matte charcoal (`#0A0B08`) — or switch to warm **Light Paper (`#ECEBE5`)** in settings.
@@ -35,7 +35,7 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 - **Additive Meal Logger** (`+ Meal` right on the Calories card, or `Meridiem: Log a meal`): type `450 32` to add kcal + protein, save one-click **meal presets**, and optionally add your own **Gemini API key** for plain-English meal estimates (off by default; no network calls without a key).
 - **Focus Timer & Status Bar**: a deep work countdown (`1–240 min`) inside Check-in and the status bar that keeps running through a restart and logs focused hours into `deepWorkHours`.
 
-### Snap-to-log nutrition (coming in `0.3.0`)
+### Snap-to-log nutrition (new in `0.3.0`)
 - **Meals by photo.** Paste, drop, pick or take a photo in the Meal Logger, add a caption like `hostel dal + 2 rotis, extra ghee`, and press **Analyze**. You get each food with its portion and macros, a total like `770 ± 120 kcal`, how confident the model is, and what it couldn't see. A description on its own works too.
 - **Portion pills** from `0.5×` to `2×` rescale every number before you log it. These are estimates, so check them first.
 - **Your choice of model.** Use Google Gemini with your own API key, or a vision model on your own computer through any keyless server that speaks the OpenAI chat format, such as Ollama. Both are off until you set them up.
@@ -48,7 +48,7 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 | ![A meal photo with its estimate](docs/screenshots/v03-meal-vision.png) | ![Importing a CSV export](docs/screenshots/v03-meal-import.png) |
 | ![A meal estimate in Light Paper](docs/screenshots/v03-meal-light-paper.png) | ![Meal estimates on a phone](docs/screenshots/v03-phone-vision.png) |
 
-### Multi-habit matrix, recurring tasks, mood & phone widget URIs (coming in `0.3.0`)
+### Multi-habit matrix, recurring tasks, mood & phone widget URIs (new in `0.3.0`)
 - **Multi-habit tracking.** Keep your primary habit in the HUD and add up to 5 extra habits in Settings (`habits:` map in frontmatter). Each renders a compact pill below the HUD with its own streak (`Clean → Reset → Clear`), appears in the Review heatmap switcher, and summarizes as `X/Y habits` in Sidebar tooltips.
 - **Recurring tasks.** Define daily, weekday, or weekend tasks in Settings. New daily notes auto-seed matching items above blank checkboxes, and **Meridiem: Seed recurring tasks** backfills missing items into today without duplicates.
 - **Mood / energy check-in.** One-tap `Locked in | Steady | Tired | Stressed | Low` chips inside Check-in, saved as `mood` frontmatter, shown as badges in the Review Highlights feed, and appended to CSV/JSON exports (so existing column positions stay intact).
@@ -69,7 +69,7 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 
 ![Extra habits and mood on phones, dark and Light Paper](docs/screenshots/v03-pr2-phone.png)
 
-### Sections you can turn on & starter profiles (coming in `0.3.0`)
+### Sections you can turn on & starter profiles (new in `0.3.0`)
 All of these start off, so your new notes stay as they are until you want more.
 - **Starter profiles.** Pick **Minimal**, **Athlete**, **Student** or **Full** in Settings to set the sections in one click, then change any of them by hand. A profile also sets the sleep and water row and the meal history table. Notes you already have are never changed; **Meridiem: Add missing sections to today’s note** adds them to today when you ask.
 - **`## Schedule`.** Write `09:00–10:30 Graphs` (or `9-10:30`, `1-2:30pm`, or `11-1am` for a late night) and the day appears as a timeline above the list. Blocks that overlap get their own row.
@@ -85,7 +85,7 @@ All of these start off, so your new notes stay as they are until you want more.
 
 ![Sections, Review and starter profiles on a phone](docs/screenshots/v03-pr3-phone.png)
 
-### Photo strip & Photo Wall (coming in `0.3.0`)
+### Photo strip & Photo Wall (new in `0.3.0`)
 Off until you turn on **Pictures** in Settings or pick the **Full** profile.
 - **A strip in your note.** The images under `## Pictures` show as one row of thumbnails with their captions, in Live Preview and in Reading view. The note keeps ordinary links, `![[photo.jpg|caption]]` or `![caption](photo.jpg)`. A picture with text beside it also stays in its line, only smaller.
 - **A closer look.** Click a photo to see it large. Zoom with the wheel, two fingers or a tap, and move on with the arrow keys or a swipe. In a photo that is zoomed in, the arrow keys look around. **Edit link** goes to its line in the note, and **Open file** to the photo itself. `Ctrl`/`Cmd`-click opens the file straight away.
