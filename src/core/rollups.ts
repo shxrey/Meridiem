@@ -1,5 +1,8 @@
 import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
+import { formatMoney, sumMoney } from './expenses';
 import { habitValue } from './habits';
+import { sumSubjects, toHours, type SubjectTime } from './study';
+import type { JournalEntry } from './tasks';
 import type {
   DailyFrontmatter,
   HeatmapMetric,
@@ -15,6 +18,10 @@ export interface DayRecord {
   tomorrow: string;
   big3Done: number;
   big3Total: number;
+  /** These three stay empty while their section is turned off. */
+  spent: number | null;
+  study: SubjectTime[];
+  journal: JournalEntry[];
 }
 
 export interface LinearTrend {
@@ -56,6 +63,10 @@ export interface PeriodSummary {
   avgSleepH: number | null;
   big3Done: number;
   big3Total: number;
+  /** `null` when no day has an expense. */
+  spent: number | null;
+  spendingDays: number;
+  study: SubjectTime[];
   days: DayRecord[];
 }
 
@@ -191,12 +202,16 @@ export function linearWeightTrend(
 }
 
 /** Whether a day says anything. A new note doesn't, even with its default calorie target. */
-export function hasEntry({ data, win, tomorrow, big3Total }: DayRecord): boolean {
+export function hasEntry(record: DayRecord): boolean {
+  const { data, win, tomorrow, big3Total, spent, study, journal } = record;
   const { date: _date, caloriesTarget: _target, alias, habits, ...logged } = data;
   const text = [win, tomorrow, alias].some((value) => value !== '');
   return (
     text ||
     big3Total > 0 ||
+    spent !== null ||
+    study.length > 0 ||
+    journal.length > 0 ||
     Object.keys(habits).length > 0 ||
     Object.values(logged).some((value) => value !== null)
   );
@@ -299,6 +314,8 @@ export function computeRollup(
   const avgWaterRaw = mean(waterValues);
   const avgSleepRaw = mean(sleepValues);
 
+  const spending = days.flatMap(({ spent }) => spent ?? []);
+
   return {
     period,
     start: range.start,
@@ -331,6 +348,9 @@ export function computeRollup(
     avgSleepH: avgSleepRaw === null ? null : round2(avgSleepRaw),
     big3Done,
     big3Total,
+    spent: spending.length > 0 ? sumMoney(spending) : null,
+    spendingDays: spending.length,
+    study: sumSubjects(days.flatMap(({ study }) => study)),
     days,
   };
 }
@@ -415,12 +435,18 @@ const fmtSigned = (value: number | null, suffix = ''): string => {
   return `${value > 0 ? '+' : ''}${value}${suffix}`;
 };
 
+/** Text for a table: a bare `|` would start another column. */
+const cell = (text: string): string => text.replace(/\|/g, '\\|');
+
 /** Names a period in file names: `week-2026-12-28-to-2027-01-03`, `month-2026-12-01`. */
 export function periodSlug({ period, start, end }: PeriodSummary): string {
   return `${period}-${start}${period === 'week' ? `-to-${end}` : ''}`;
 }
 
-export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string): string {
+export function renderReviewMarkdown(
+  summary: PeriodSummary,
+  settings: Pick<MeridiemSettings, 'habitLabel' | 'currency' | 'monthlyBudget'>,
+): string {
   const weightRange =
     summary.startWeight !== null && summary.endWeight !== null
       ? `${summary.startWeight} → ${summary.endWeight} (${fmtSigned(summary.weightDelta)})`
@@ -454,7 +480,7 @@ export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string)
     `| Weight range | ${weightRange} |`,
     `| Weight trend | ${trendText} |`,
     `| Avg steps | ${fmt(summary.avgSteps)} (total ${summary.totalSteps}, goal days ${summary.stepGoalDays}) |`,
-    `| ${habitLabel.replace(/\|/g, '\\|')} | ${habitText} |`,
+    `| ${cell(settings.habitLabel)} | ${habitText} |`,
     `| Avg calories | ${fmt(summary.avgCaloriesIn)} |`,
     `| Calorie gap | avg ${fmtSigned(summary.avgCaloriesGap)} · total ${fmtSigned(summary.totalCaloriesGap)} |`,
     `| Avg protein | ${fmt(summary.avgProteinG, 'g')} |`,
@@ -464,9 +490,21 @@ export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string)
     `| Avg water | ${fmt(summary.avgWaterL, 'L')} |`,
     `| Avg sleep | ${fmt(summary.avgSleepH, 'h')} |`,
     `| Big 3 | ${summary.big3Done}/${summary.big3Total} |`,
-    '',
-    '## Wins',
   ];
+  if (summary.spent !== null) {
+    const { spent, spendingDays, period } = summary;
+    const { currency, monthlyBudget } = settings;
+    const budget =
+      period === 'month' && monthlyBudget !== null ? ` / ${formatMoney(monthlyBudget, currency)}` : '';
+    const days = `${spendingDays} ${spendingDays === 1 ? 'day' : 'days'}`;
+    lines.push(`| Spending | ${cell(formatMoney(spent, currency) + budget)} (${days}) |`);
+  }
+  if (summary.study.length > 0) {
+    const total = summary.study.reduce((sum, { minutes }) => sum + minutes, 0);
+    const parts = summary.study.map(({ subject, minutes }) => `${subject} ${toHours(minutes)}h`);
+    lines.push(`| Study | ${toHours(total)}h total (${parts.join(', ')}) |`);
+  }
+  lines.push('', '## Wins');
 
   const wins = summary.days
     .map((day) => ({ date: day.date, text: day.win.trim() }))
@@ -480,6 +518,15 @@ export function renderReviewMarkdown(summary: PeriodSummary, habitLabel: string)
     .filter((item) => item.text !== '');
   if (tomorrows.length === 0) lines.push('_No notes logged._');
   else for (const note of tomorrows) lines.push(`- **${note.date}:** ${note.text}`);
+
+  const journals = summary.days.filter((day) => day.journal.length > 0);
+  if (journals.length > 0) {
+    lines.push('', '## Journal');
+    for (const { date, journal } of journals) {
+      const text = journal.map((entry) => `${entry.prompt}: ${entry.text}`).join(' · ');
+      lines.push(`- **${date}:** ${text}`);
+    }
+  }
 
   lines.push('');
   return lines.join('\n');

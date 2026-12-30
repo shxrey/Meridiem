@@ -1,6 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { isDecimalField, parseInput } from '../core/daily';
 import { clockTime } from '../core/dates';
+import { formatMoney, readExpense } from '../core/expenses';
 import { oneLine } from '../core/markdown';
 import { formatNumber } from '../core/metrics';
 import type { DailyFrontmatter, DailyPatch, MeridiemSettings, NumberField } from '../types';
@@ -11,13 +12,15 @@ export interface CaptureHost {
   getTodayData(): DailyFrontmatter;
   addTodo(item: string): Promise<void>;
   addScratchpad(note: string, timestamp: string): Promise<void>;
+  /** Resolves with what the day comes to now. */
+  addExpense(line: string): Promise<number | null>;
   /** Resolves with `false` when the values are kept but could not be written yet. */
   saveTodayPatch(patch: DailyPatch): Promise<boolean>;
   openMealModal(): void;
   openToday(): Promise<void>;
 }
 
-export type CaptureTab = 'todo' | 'note' | 'metrics';
+export type CaptureTab = 'todo' | 'note' | 'expense' | 'metrics';
 
 interface NumericMetricDef {
   field: Exclude<NumberField, 'caloriesTarget'>;
@@ -74,6 +77,9 @@ export class QuickCaptureModal extends Modal {
     const tabDefs: ReadonlyArray<{ id: CaptureTab; label: string }> = [
       { id: 'todo', label: 'To-do' },
       { id: 'note', label: 'Note' },
+      ...(this.host.getSettings().sections.expenses
+        ? [{ id: 'expense' as const, label: 'Expense' }]
+        : []),
       { id: 'metrics', label: 'Metrics' },
     ];
     for (const def of tabDefs) {
@@ -150,6 +156,8 @@ export class QuickCaptureModal extends Modal {
       this.renderTodoTab(this.bodyEl);
     } else if (this.activeTab === 'note') {
       this.renderNoteTab(this.bodyEl);
+    } else if (this.activeTab === 'expense') {
+      this.renderExpenseTab(this.bodyEl);
     } else {
       this.renderMetricsTab(this.bodyEl);
     }
@@ -210,6 +218,39 @@ export class QuickCaptureModal extends Modal {
     });
     this.renderSubmit(form, 'Enter adds it with the time', 'Add note', () => void submit());
     window.setTimeout(() => area.focus(), 0);
+  }
+
+  private renderExpenseTab(parent: HTMLElement): void {
+    const form = parent.createDiv({ cls: 'mr-capture-form' });
+    const label = form.createEl('label', { cls: 'mr-label', text: 'Spent today' });
+    const input = form.createEl('input', {
+      cls: 'mr-capture-input',
+      type: 'text',
+      placeholder: '120 eggs + chai',
+      attr: { id: 'mr-capture-expense-input', autocomplete: 'off', enterkeyhint: 'done' },
+    });
+    label.htmlFor = input.id;
+    const submit = (): void => {
+      const line = oneLine(input.value);
+      const amount = readExpense(`- ${line}`);
+      if (line !== '' && amount === null) {
+        new Notice('Start with the amount, like “120 eggs + chai”.');
+        input.focus();
+        return;
+      }
+      void this.submit(input, async (text) => {
+        const { currency } = this.host.getSettings();
+        const total = await this.host.addExpense(text);
+        return `Added ${formatMoney(amount ?? 0, currency)}. Today comes to ${formatMoney(total ?? 0, currency)}.`;
+      });
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.key !== 'Enter') return;
+      event.preventDefault();
+      submit();
+    });
+    this.renderSubmit(form, 'Amount first, then what it was for', 'Add', submit);
+    window.setTimeout(() => input.focus(), 0);
   }
 
   private renderSubmit(form: HTMLElement, hint: string, text: string, submit: () => void): void {

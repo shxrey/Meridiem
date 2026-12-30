@@ -34,6 +34,8 @@ type: meridiem-daily
 - **Win:** Ignore this later section line
 `;
 
+const NO_EXTRAS = { spent: null, study: [], journal: [] };
+
 describe('extractSectionDetails', () => {
   it('extracts Big 3 counts, unchecked items without Big 3 prefix, and check-in bullets', () => {
     const details = extractSectionDetails(SAMPLE_NOTE);
@@ -47,6 +49,7 @@ describe('extractSectionDetails', () => {
         { section: 'todo', text: 'Buy whey isolate', raw: '- [ ] Buy whey isolate' },
       ],
       tasks: ['Finish core engine', 'Review PRs', 'Morning walk', 'Buy whey isolate'],
+      ...NO_EXTRAS,
     });
   });
 
@@ -58,6 +61,7 @@ describe('extractSectionDetails', () => {
       big3Total: 0,
       unchecked: [],
       tasks: [],
+      ...NO_EXTRAS,
     });
 
     const withFence = [

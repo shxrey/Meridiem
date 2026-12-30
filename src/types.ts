@@ -51,6 +51,9 @@ export type NumberField =
   | 'sleepHours'
   | 'deepWorkHours';
 
+/** The parts of a daily note that can be turned on and off. */
+export type SectionId = 'schedule' | 'study' | 'expenses' | 'journal';
+
 export type WallpaperMode = 'weekday' | 'daily-rotate';
 export type MeridiemTheme = 'dark' | 'light-paper';
 export type ReviewPeriod = 'week' | 'month' | 'year';
@@ -106,6 +109,13 @@ export interface MeridiemSettings {
   extraHabits: HabitDef[];
   /** Tasks seeded automatically into new daily notes (0 = Monday, 6 = Sunday). */
   recurringTasks: RecurringTask[];
+  /** Which optional sections new notes get, and Meridiem reads. All start off. */
+  sections: Record<SectionId, boolean>;
+  /** What stands in front of every amount of money. */
+  currency: string;
+  monthlyBudget: number | null;
+  morningPrompts: string[];
+  eveningPrompts: string[];
 }
 
 export interface AccentPalette {
