@@ -84,6 +84,24 @@ describe('addSections', () => {
     expect(addSections(text, FULL)).toEqual({ text, added: [] });
   });
 
+  it('only leaves out a prompt that the check-in asks', () => {
+    const elsewhere = '## Scratchpad\n- **Gratitude:** x\n\n```\n- **Lesson:** x\n```\n\n## Check-in\n- **Win:** \n- \n';
+    const { text } = addSections(elsewhere, FULL);
+    expect(text).toContain('### Morning\n- **Intention:** \n- **Gratitude:** \n');
+    expect(text).toContain('### Evening\n- **Lesson:** \n- **Tomorrow:** \n\n## Check-in');
+  });
+
+  it('stays in front of a code block that nobody closed, and adds nothing twice', () => {
+    const open = '## To-Do\n- [ ] x\n\n```\ncode\n\n## Expenses\n- 5 example\n';
+    const { text, added } = addSections(open, FULL);
+    expect(added).toEqual(['Schedule', 'Study', 'Expenses', 'Journal']);
+    expect(text.endsWith(open.slice(open.indexOf('```')))).toBe(true);
+    expect(addSections(text, FULL)).toEqual({ text, added: [] });
+    const once = insertBullet(open, 'Expenses', '40 bus');
+    const twice = insertBullet(once, 'Expenses', '60 tea');
+    expect([once, twice].map((note) => extractSectionDetails(note).spent)).toEqual([40, 100]);
+  });
+
   it('works in a note without any of the headings', () => {
     const plan = { ...FULL, sections: { ...OFF, expenses: true } };
     expect(addSections('# Mine\n', plan).text).toBe('# Mine\n\n## Expenses\n- \n');
@@ -112,6 +130,13 @@ describe('insertBullet', () => {
     expect(insertBullet('', 'Expenses', '40 bus')).toBe('## Expenses\n- 40 bus\n');
   });
 
+  it('goes below a code block in its section, whatever is in it', () => {
+    const code = '```\n## Not a heading\n```\n';
+    expect(insertBullet(`## Expenses\n${code}\n## Next\n`, 'Expenses', '5 tea')).toBe(
+      `## Expenses\n${code}- 5 tea\n\n## Next\n`,
+    );
+  });
+
   it('does nothing without text', () => {
     expect(insertBullet('x', 'Expenses', ' \n ')).toBe('x');
   });
@@ -132,17 +157,36 @@ describe('extractSectionDetails with sections', () => {
       tomorrow: 'Rest',
       spent: 160,
       study: [
-        { subject: 'os', minutes: 90, plannedUntil: 630 },
-        { subject: 'dbms', minutes: 60, plannedUntil: null },
-        { subject: 'dsa', minutes: 90, plannedUntil: null },
+        { subject: 'os', minutes: 90, planned: { start: 540, end: 630 } },
+        { subject: 'dbms', minutes: 60, planned: null },
+        { subject: 'dsa', minutes: 90, planned: null },
       ],
+      schedule: [{ start: 540, end: 630, text: '#os Paging' }],
       journal: [{ prompt: 'Intention', text: 'Calm' }],
     });
   });
 
-  it('prefers the check-in when both places have an answer', () => {
-    const note = '## Journal\n- **Win:** Later\n\n## Check-in\n- **Win:** \n- **win:** First\n';
-    expect(extractSectionDetails(note)).toMatchObject({ win: 'First', journal: [] });
+  it('prefers the check-in when both places have an answer, and keeps the other one', () => {
+    const note = (win: string): string =>
+      `## Journal\n- **Win:** ${win}\n\n## Check-in\n- **Win:** \n- **win:** First\n`;
+    expect(extractSectionDetails(note('Later'))).toMatchObject({
+      win: 'First',
+      journal: [{ prompt: 'Win', text: 'Later' }],
+    });
+    expect(extractSectionDetails(note('First'))).toMatchObject({ win: 'First', journal: [] });
+  });
+
+  it('does not take an answer out of a code block', () => {
+    const note = '## Journal\n- **Win:** Real\n\n## Check-in\n```\n- **Win:** Example\n```\n';
+    expect(extractSectionDetails(note).win).toBe('Real');
+  });
+
+  it('keeps the same question from the morning and the evening apart', () => {
+    const note = '## Journal\n### Morning\n- **Thanks:** Tea\n\n### Evening\n- **Thanks:** Sleep\n';
+    expect(extractSectionDetails(note).journal).toEqual([
+      { prompt: 'Thanks', text: 'Tea' },
+      { prompt: 'Thanks', text: 'Sleep' },
+    ]);
   });
 });
 
@@ -184,6 +228,10 @@ describe('saved settings', () => {
       'Win',
       'What went well?',
     ]);
+    // Emptied on purpose stays empty; a list with nothing readable in it is damaged.
+    expect(readPrompts([], ['Win'])).toEqual([]);
+    expect(readPrompts([null, 5, ' '], ['Win'])).toEqual(['Win']);
+    expect(readPrompts(['Lesson', 5], ['Win'])).toEqual(['Lesson']);
     expect(readPrompts(Array.from({ length: 12 }, (_, index) => `P${index}`))).toHaveLength(8);
   });
 });

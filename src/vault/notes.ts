@@ -282,8 +282,8 @@ export class DailyNotes {
   }
 
   private async record(file: TFile, date: IsoDate): Promise<DayRecord> {
-    const { win, tomorrow, big3Done, big3Total, spent, study, journal } = await this.details(file);
-    const { sections } = this.settings();
+    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal } =
+      await this.details(file);
     const now = new Date();
     const clock = { date: localDay(now), minutes: now.getHours() * 60 + now.getMinutes() };
     return {
@@ -293,9 +293,10 @@ export class DailyNotes {
       tomorrow,
       big3Done,
       big3Total,
-      spent: sections.expenses ? spent : null,
-      study: sections.study ? studyOn(date, study, clock) : [],
-      journal: sections.journal ? journal : [],
+      schedule,
+      spent,
+      study: studyOn(date, study, clock),
+      journal,
     };
   }
 

@@ -34,7 +34,7 @@ type: meridiem-daily
 - **Win:** Ignore this later section line
 `;
 
-const NO_EXTRAS = { spent: null, study: [], journal: [] };
+const NO_EXTRAS = { schedule: [], spent: null, study: [], journal: [] };
 
 describe('extractSectionDetails', () => {
   it('extracts Big 3 counts, unchecked items without Big 3 prefix, and check-in bullets', () => {
@@ -76,7 +76,7 @@ describe('extractSectionDetails', () => {
       '## Pictures',
     ].join('\n');
     expect(extractSectionDetails(withFence)).toMatchObject({
-      win: 'fenced win',
+      win: 'real win',
       tomorrow: 'real tomorrow',
     });
 

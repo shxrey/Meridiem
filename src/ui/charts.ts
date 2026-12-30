@@ -773,11 +773,11 @@ export function createSparkline(
 /** How much of a budget is gone, with a mark for how much of the month is. */
 export function createBudgetBar(
   parent: HTMLElement,
-  { percent, pace }: Pick<BudgetBurn, 'percent' | 'pace'>,
+  { percent, left, pace }: BudgetBurn,
 ): void {
   // The figures around the bar say the same in words.
   const bar = parent.createDiv({ cls: 'mr-budget-bar', attr: { 'aria-hidden': 'true' } });
-  bar.toggleClass('is-over', percent > 100);
+  bar.toggleClass('is-over', left < 0);
   bar.setCssProps({ '--mr-width': `${Math.min(100, Math.max(0, percent))}%` });
   if (!pace) return;
   bar.setCssProps({ '--mr-left': `${pace.percent}%` });

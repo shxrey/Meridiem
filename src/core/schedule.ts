@@ -1,7 +1,10 @@
-export interface TimeBlock {
-  /** Minutes after midnight. A block that runs past midnight ends after 1440. */
+export interface TimeSpan {
+  /** Minutes after midnight. One that runs past midnight ends after 1440. */
   start: number;
   end: number;
+}
+
+export interface TimeBlock extends TimeSpan {
   text: string;
 }
 
@@ -23,7 +26,7 @@ export interface Timeline {
   ticks: number[];
 }
 
-const DAY = 24 * 60;
+export const DAY = 24 * 60;
 const CLOCK = '(\\d{1,2})(?:[:.](\\d{2}))?\\s*([ap]m)?';
 const BLOCK = new RegExp(
   `^\\s*[-*+] (?:\\[.\\] )?${CLOCK}\\s*(?:[-–—]|to)\\s*${CLOCK}(?=\\s|$)\\s*(.*)$`,
@@ -31,6 +34,9 @@ const BLOCK = new RegExp(
 );
 const MIN_SPAN = 6 * 60;
 const MAX_TICKS = 6;
+
+/** The least a block takes of the timeline, in percent: about 5 pixels on the narrowest phone. */
+const MIN_WIDTH = 2;
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
 
@@ -46,6 +52,12 @@ function toMinutes(hour: string, minute = '0', half?: string): number | null {
   return total <= DAY ? total : null;
 }
 
+/** What a time can mean. Without its own am or pm it can be either, if the other time has one. */
+function readTimes(hour: string, minute?: string, half?: string, other?: string): number[] {
+  const either = !half && other && Number(hour) >= 1 && Number(hour) <= 12;
+  return (either ? ['am', 'pm'] : [half]).flatMap((side) => toMinutes(hour, minute, side) ?? []);
+}
+
 /** A link's name, and words without the marks that make them bold, struck out or code. */
 const plainText = (text: string): string =>
   text
@@ -59,13 +71,14 @@ export function readBlock(line: string): TimeBlock | null {
   const match = BLOCK.exec(line);
   if (!match) return null;
   const [, hour, minute, half, endHour, endMinute, endHalf, text] = match as unknown as string[];
-  let end = toMinutes(endHour!, endMinute, endHalf);
-  let start = toMinutes(hour!, minute, half ?? endHalf);
-  // `11-1pm` starts in the morning.
-  if (!half && start !== null && end !== null && start > end) start = toMinutes(hour!, minute);
-  if (start === null || end === null || start === end) return null;
-  if (end < start) end += DAY;
-  return { start, end, text: plainText(text!) };
+  const ends = readTimes(endHour!, endMinute, endHalf, half);
+  // The shortest reading is the one that was meant: `11-1pm` starts in the morning, `11-1am` at night.
+  const [block] = readTimes(hour!, minute, half, endHalf)
+    .flatMap((start) => ends.map((end) => ({ start, end: end < start ? end + DAY : end })))
+    .sort((a, b) => a.end - a.start - (b.end - b.start));
+  // 24:00 can end a day, but not start anything in it.
+  if (!block || block.start === block.end || block.start === DAY) return null;
+  return { ...block, text: plainText(text!) };
 }
 
 export const formatClock = (minutes: number): string =>
@@ -83,15 +96,28 @@ export function layOut(blocks: readonly TimeBlock[]): Timeline | null {
 
   const laneEnds: number[] = [];
   const items = sorted.map((block): TimelineItem => {
-    const free = laneEnds.findIndex((end) => end <= block.start);
+    // A few minutes would be too thin to see, or would be drawn over the block after them.
+    const width = Math.max(MIN_WIDTH, percent(Math.min(block.end, to) - block.start));
+    const left = Math.min(percent(block.start - from), 100 - width);
+    const free = laneEnds.findIndex((end) => end <= left + 1e-6);
     const lane = free < 0 ? laneEnds.length : free;
-    laneEnds[lane] = block.end;
-    const left = percent(block.start - from);
-    return { block, lane, left, width: percent(Math.min(block.end, to) - block.start) };
+    laneEnds[lane] = left + width;
+    return { block, lane, left, width };
   });
 
   const step = [1, 2, 3, 4].find((hours) => (to - from) / 60 / hours <= MAX_TICKS)! * 60;
   const ticks: number[] = [];
   for (let tick = Math.ceil(from / step) * step; tick < to; tick += step) ticks.push(tick);
   return { from, to, lanes: laneEnds.length, items, ticks };
+}
+
+/** Minutes with a block in them. Two at the same time are still one stretch of the day. */
+export function plannedMinutes(blocks: readonly TimeBlock[]): number {
+  let total = 0;
+  let until = 0;
+  for (const { start, end } of [...blocks].sort((a, b) => a.start - b.start)) {
+    total += Math.max(0, end - Math.max(start, until));
+    until = Math.max(until, end);
+  }
+  return total;
 }

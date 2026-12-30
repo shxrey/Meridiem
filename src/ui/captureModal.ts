@@ -1,4 +1,5 @@
 import { Modal, Notice, type App } from 'obsidian';
+import { putBack } from '../core/capture';
 import { isDecimalField, parseInput } from '../core/daily';
 import { clockTime } from '../core/dates';
 import { formatMoney, readExpense } from '../core/expenses';
@@ -265,8 +266,9 @@ export class QuickCaptureModal extends Modal {
   }
 
   /**
-   * Clears the field at once, so the next thought can be typed while this one is saved, and puts
-   * the text back if saving fails. Resolves with whether it was saved.
+   * Clears the field at once, so the next thought can be typed while this one is saved. If saving
+   * fails the text goes back, or stays in a notice when there is something new in the field.
+   * Resolves with whether it was saved.
    */
   private submit(
     field: HTMLInputElement | HTMLTextAreaElement,
@@ -276,19 +278,36 @@ export class QuickCaptureModal extends Modal {
     field.value = '';
     field.focus();
     if (text === '') return Promise.resolve(true);
-    const saved = this.captures.then(async () => {
-      try {
-        new Notice(await add(text));
-        return true;
-      } catch (error) {
-        console.error('Meridiem: quick capture failed', error);
-        new Notice(`Meridiem couldn't add “${text}”. Try again.`, 0);
-        field.value = [text, field.value].filter(Boolean).join(' ');
-        return false;
-      }
+    const save = (): Promise<boolean> => {
+      const saved = this.captures.then(async () => {
+        try {
+          new Notice(await add(text));
+          return true;
+        } catch (error) {
+          console.error('Meridiem: quick capture failed', error);
+          const problem = `Meridiem couldn't add “${text}”.`;
+          if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
+          else this.offerRetry(problem, () => void save());
+          return false;
+        }
+      });
+      this.captures = saved;
+      return saved;
+    };
+    return save();
+  }
+
+  private offerRetry(problem: string, retry: () => void): void {
+    const message = createFragment((el) => {
+      el.createDiv({ text: problem });
+      const button = el.createEl('button', {
+        cls: 'mr-notice-retry',
+        text: 'Try again',
+        attr: { type: 'button' },
+      });
+      button.addEventListener('click', retry); // Any click on a notice also closes it.
     });
-    this.captures = saved;
-    return saved;
+    new Notice(message, 0);
   }
 
   private renderMetricsTab(parent: HTMLElement): void {

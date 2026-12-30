@@ -90,6 +90,8 @@ describe('classifyLines', () => {
       'todo-heading',
       'todo-row',
       'checkin-heading',
+      'checkin-row',
+      'checkin-row',
     ]);
   });
 

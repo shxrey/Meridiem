@@ -1,6 +1,7 @@
 import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
 import { formatMoney, sumMoney } from './expenses';
 import { habitValue } from './habits';
+import { plannedMinutes, type TimeBlock } from './schedule';
 import { sumSubjects, toHours, type SubjectTime } from './study';
 import type { JournalEntry } from './tasks';
 import type {
@@ -18,7 +19,8 @@ export interface DayRecord {
   tomorrow: string;
   big3Done: number;
   big3Total: number;
-  /** These three stay empty while their section is turned off. */
+  /** What the optional sections say, also while they are turned off: see `shownRecord`. */
+  schedule: TimeBlock[];
   spent: number | null;
   study: SubjectTime[];
   journal: JournalEntry[];
@@ -66,6 +68,8 @@ export interface PeriodSummary {
   /** `null` when no day has an expense. */
   spent: number | null;
   spendingDays: number;
+  /** Blocks in the schedule, and the time they take. */
+  planned: { blocks: number; minutes: number };
   study: SubjectTime[];
   days: DayRecord[];
 }
@@ -201,15 +205,30 @@ export function linearWeightTrend(
   return { slopePerDay, slopePerWeek, intercept, projectedGoalDate };
 }
 
+/** A day without the sections that are turned off. The note, and an export of it, keep them. */
+export function shownRecord(
+  record: DayRecord,
+  { schedule, study, expenses, journal }: MeridiemSettings['sections'],
+): DayRecord {
+  return {
+    ...record,
+    schedule: schedule ? record.schedule : [],
+    study: study ? record.study : [],
+    spent: expenses ? record.spent : null,
+    journal: journal ? record.journal : [],
+  };
+}
+
 /** Whether a day says anything. A new note doesn't, even with its default calorie target. */
 export function hasEntry(record: DayRecord): boolean {
-  const { data, win, tomorrow, big3Total, spent, study, journal } = record;
+  const { data, win, tomorrow, big3Total, schedule, spent, study, journal } = record;
   const { date: _date, caloriesTarget: _target, alias, habits, ...logged } = data;
   const text = [win, tomorrow, alias].some((value) => value !== '');
   return (
     text ||
     big3Total > 0 ||
     spent !== null ||
+    schedule.length > 0 ||
     study.length > 0 ||
     journal.length > 0 ||
     Object.keys(habits).length > 0 ||
@@ -221,7 +240,7 @@ export function computeRollup(
   anchor: IsoDate,
   period: ReviewPeriod,
   lookup: (date: IsoDate) => DayRecord | null,
-  settings: Pick<MeridiemSettings, 'weightGoal' | 'stepGoal'>,
+  settings: Pick<MeridiemSettings, 'weightGoal' | 'stepGoal' | 'sections'>,
 ): PeriodSummary {
   const range = periodRange(anchor, period);
   const days: DayRecord[] = [];
@@ -248,7 +267,8 @@ export function computeRollup(
   let big3Total = 0;
 
   for (const date of range.dates) {
-    const record = lookup(date);
+    const found = lookup(date);
+    const record = found && shownRecord(found, settings.sections);
     if (!record || !hasEntry(record)) {
       currentStreak = 0;
       continue;
@@ -350,6 +370,10 @@ export function computeRollup(
     big3Total,
     spent: spending.length > 0 ? sumMoney(spending) : null,
     spendingDays: spending.length,
+    planned: {
+      blocks: days.reduce((sum, { schedule }) => sum + schedule.length, 0),
+      minutes: days.reduce((sum, { schedule }) => sum + plannedMinutes(schedule), 0),
+    },
     study: sumSubjects(days.flatMap(({ study }) => study)),
     days,
   };
@@ -438,14 +462,22 @@ const fmtSigned = (value: number | null, suffix = ''): string => {
 /** Text for a table: a bare `|` would start another column. */
 const cell = (text: string): string => text.replace(/\|/g, '\\|');
 
+/** `3 blocks, 4.5 h` */
+export const planText = (blocks: number, minutes: number): string =>
+  `${blocks} ${blocks === 1 ? 'block' : 'blocks'}, ${toHours(minutes)} h`;
+
 /** Names a period in file names: `week-2026-12-28-to-2027-01-03`, `month-2026-12-01`. */
 export function periodSlug({ period, start, end }: PeriodSummary): string {
   return `${period}-${start}${period === 'week' ? `-to-${end}` : ''}`;
 }
 
+/**
+ * The saved form of a review. A section that is turned on always has its place here, even when it
+ * is empty, so `updateReview` can tell that from one that is turned off.
+ */
 export function renderReviewMarkdown(
   summary: PeriodSummary,
-  settings: Pick<MeridiemSettings, 'habitLabel' | 'currency' | 'monthlyBudget'>,
+  settings: Pick<MeridiemSettings, 'habitLabel' | 'currency' | 'monthlyBudget' | 'sections'>,
 ): string {
   const weightRange =
     summary.startWeight !== null && summary.endWeight !== null
@@ -491,18 +523,24 @@ export function renderReviewMarkdown(
     `| Avg sleep | ${fmt(summary.avgSleepH, 'h')} |`,
     `| Big 3 | ${summary.big3Done}/${summary.big3Total} |`,
   ];
-  if (summary.spent !== null) {
+  const { sections } = settings;
+  if (sections.schedule) {
+    const { blocks, minutes } = summary.planned;
+    lines.push(`| Schedule | ${blocks === 0 ? '—' : planText(blocks, minutes)} |`);
+  }
+  if (sections.expenses) {
     const { spent, spendingDays, period } = summary;
     const { currency, monthlyBudget } = settings;
     const budget =
       period === 'month' && monthlyBudget !== null ? ` / ${formatMoney(monthlyBudget, currency)}` : '';
     const days = `${spendingDays} ${spendingDays === 1 ? 'day' : 'days'}`;
-    lines.push(`| Spending | ${cell(formatMoney(spent, currency) + budget)} (${days}) |`);
+    const text = spent === null ? '—' : `${formatMoney(spent, currency)}${budget} (${days})`;
+    lines.push(`| Spending | ${cell(text)} |`);
   }
-  if (summary.study.length > 0) {
+  if (sections.study) {
     const total = summary.study.reduce((sum, { minutes }) => sum + minutes, 0);
     const parts = summary.study.map(({ subject, minutes }) => `${subject} ${toHours(minutes)}h`);
-    lines.push(`| Study | ${toHours(total)}h total (${parts.join(', ')}) |`);
+    lines.push(`| Study | ${total === 0 ? '—' : `${toHours(total)}h total (${parts.join(', ')})`} |`);
   }
   lines.push('', '## Wins');
 
@@ -519,11 +557,12 @@ export function renderReviewMarkdown(
   if (tomorrows.length === 0) lines.push('_No notes logged._');
   else for (const note of tomorrows) lines.push(`- **${note.date}:** ${note.text}`);
 
-  const journals = summary.days.filter((day) => day.journal.length > 0);
-  if (journals.length > 0) {
-    lines.push('', '## Journal');
+  if (sections.journal) {
+    const journals = summary.days.filter((day) => day.journal.length > 0);
+    lines.push('', JOURNAL);
+    if (journals.length === 0) lines.push('_No answers logged._');
     for (const { date, journal } of journals) {
-      const text = journal.map((entry) => `${entry.prompt}: ${entry.text}`).join(' · ');
+      const text = journal.map((entry) => `**${entry.prompt}:** ${entry.text}`).join(' · ');
       lines.push(`- **${date}:** ${text}`);
     }
   }
@@ -532,6 +571,8 @@ export function renderReviewMarkdown(
   return lines.join('\n');
 }
 
+const JOURNAL = '## Journal';
+
 interface ReviewBlock {
   heading: string | null;
   lines: string[];
@@ -539,7 +580,11 @@ interface ReviewBlock {
 
 const TABLE_START = /^\|\s*Metric\s*\|\s*Value\s*\|\s*$/;
 const DATED_ITEM = /^- \*\*(\d{4}-\d{2}-\d{2}):\*\* /;
+/** People keep a journal of their own under the same heading; ours name the prompt in bold. */
+const DATED_ANSWER = /^- \*\*(\d{4}-\d{2}-\d{2}):\*\* \*\*[^*]+:\*\* /;
 const EMPTY_LIST = /^_No \w+ logged\._$/;
+/** Rows that are only written while their section is turned on. */
+const OPTIONAL_ROW = /^\|\s*(Schedule|Spending|Study)\s*\|/;
 
 /** Splits a review at its `##` headings. The first block holds everything above them. */
 function reviewBlocks(text: string): ReviewBlock[] {
@@ -561,26 +606,46 @@ function trimBlank(lines: readonly string[]): string[] {
   return lines.slice(Math.max(0, filled.indexOf(true)), filled.lastIndexOf(true) + 1);
 }
 
-/** Swaps in the new table and leaves the lines around it alone. */
+/**
+ * Swaps in the new table and leaves the lines around it alone. A row for a section that has been
+ * turned off since stays: the days it adds up are still there.
+ */
 function updateTable(lines: readonly string[], fresh: readonly string[]): string[] {
   const table = fresh.slice(fresh.findIndex((line) => TABLE_START.test(line)));
   const start = lines.findIndex((line) => TABLE_START.test(line));
   if (start < 0) return [...trimBlank(lines), '', ...table];
   const after = lines.slice(start);
   const end = after.findIndex((line) => !line.startsWith('|'));
-  return [...lines.slice(0, start), ...table, ...(end < 0 ? [] : after.slice(end))];
+  const optional = (line: string): string | undefined => OPTIONAL_ROW.exec(line)?.[1];
+  const written = table.map(optional);
+  const kept = (end < 0 ? after : after.slice(0, end)).filter((line) => {
+    const name = optional(line);
+    return name !== undefined && !written.includes(name);
+  });
+  return [...lines.slice(0, start), ...table, ...kept, ...(end < 0 ? [] : after.slice(end))];
 }
 
 /** Swaps in the new list. A line nested under a day stays with that day; other text follows. */
-function updateList(lines: readonly string[], fresh: readonly string[]): string[] {
+function updateList(
+  lines: readonly string[],
+  fresh: readonly string[],
+  heading: string,
+): string[] {
+  const isJournal = heading === JOURNAL;
+  const ours = isJournal ? DATED_ANSWER : DATED_ITEM;
   const nested = new Map<string, string[]>();
   const rest: string[] = [];
   let day = '';
   for (const line of lines) {
-    const dated = DATED_ITEM.exec(line);
-    if (dated) day = dated[1]!;
-    else if (day !== '' && /^\s+\S/.test(line)) nested.set(day, [...(nested.get(day) ?? []), line]);
-    else if (!EMPTY_LIST.test(line)) rest.push(line);
+    const dated = ours.exec(line);
+    if (dated) {
+      day = dated[1]!;
+    } else if (day !== '' && /^\s+\S/.test(line)) {
+      nested.set(day, [...(nested.get(day) ?? []), line]);
+    } else if (!EMPTY_LIST.test(line)) {
+      rest.push(line);
+      if (line.trim() !== '') day = ''; // What is nested under someone's own line stays there.
+    }
   }
   const list = fresh.flatMap((line) => {
     const date = DATED_ITEM.exec(line)?.[1] ?? '';
@@ -589,7 +654,9 @@ function updateList(lines: readonly string[], fresh: readonly string[]): string[
     return [line, ...own];
   });
   const own = trimBlank([...[...nested.values()].flat(), ...rest]);
-  return own.length > 0 ? [...list, '', ...own] : list;
+  if (own.length === 0) return list;
+  // A journal that someone only writes by hand isn't empty.
+  return isJournal && EMPTY_LIST.test(list[0]!) ? own : [...list, '', ...own];
 }
 
 /**
@@ -602,8 +669,8 @@ export function updateReview(existing: string, fresh: string): string {
     const generated = next.get(heading);
     next.delete(heading);
     if (!generated) return { heading, lines };
-    const update = heading === null ? updateTable : updateList;
-    return { heading, lines: update(lines, generated) };
+    if (heading === null) return { heading, lines: updateTable(lines, generated) };
+    return { heading, lines: updateList(lines, generated, heading) };
   });
   for (const [heading, lines] of next) blocks.push({ heading, lines });
   const text = blocks.map(({ heading, lines }) =>

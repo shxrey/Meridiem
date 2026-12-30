@@ -797,9 +797,20 @@ body {
   border-bottom: 1px solid var(--mr-line);
 }
 
+/* Obsidian's notices are outside every view. */
+.mr-notice-retry {
+  margin-top: 8px;
+}
+
 /* ---------- Schedule, study and expenses ---------- */
 
-.mr-timeline {
+/* A day shown inside another note has none of our colours there, so its plain list is enough. */
+:not(.mr-scope *).mr-timeline,
+:not(.mr-scope *).mr-section-total {
+  display: none;
+}
+
+.mr-scope .mr-timeline {
   padding: 4px 0 12px; /* Padding, not margin, for the same reason as the check-in. */
   font-family: var(--mr-sans);
   font-size: 12px;
@@ -810,7 +821,7 @@ body {
   user-select: none;
 }
 
-.mr-timeline-track {
+.mr-scope .mr-timeline-track {
   position: relative;
   height: calc(var(--mr-lanes) * 32px + 4px);
   overflow: hidden;
@@ -819,7 +830,7 @@ body {
   box-shadow: inset 0 0 0 1px var(--mr-line);
 }
 
-.mr-timeline-line {
+.mr-scope .mr-timeline-line {
   position: absolute;
   inset-block: 0;
   left: var(--mr-left);
@@ -827,7 +838,7 @@ body {
   background: var(--mr-line);
 }
 
-.mr-timeline-block {
+.mr-scope .mr-timeline-block {
   position: absolute;
   top: calc(var(--mr-lane) * 32px + 4px);
   left: var(--mr-left);
@@ -841,7 +852,7 @@ body {
   color: var(--mr-ink);
 }
 
-.mr-timeline-block span {
+.mr-scope .mr-timeline-block span {
   display: block;
   overflow: hidden;
   padding: 0 6px;
@@ -850,7 +861,7 @@ body {
   white-space: nowrap;
 }
 
-.mr-timeline-axis {
+.mr-scope .mr-timeline-axis {
   position: relative;
   height: 20px;
   color: var(--mr-muted);
@@ -860,14 +871,14 @@ body {
 }
 
 /* Five characters wide, centred on its hour unless that would leave the bar. */
-.mr-timeline-axis span {
+.mr-scope .mr-timeline-axis span {
   position: absolute;
   bottom: 0;
   left: clamp(0px, var(--mr-left) - 2.5ch, 100% - 5ch);
   white-space: nowrap;
 }
 
-.mr-section-total {
+.mr-scope .mr-section-total {
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-size: 13px;
@@ -876,16 +887,16 @@ body {
   letter-spacing: 0;
 }
 
-span.mr-section-total {
+.mr-scope span.mr-section-total {
   margin-left: 12px;
 }
 
 /* Reading view puts it under the list, in line with the text. */
-div.mr-section-total {
+.mr-scope div.mr-section-total {
   padding-inline-start: 34px;
 }
 
-.mr-budget-line {
+.mr-scope .mr-budget-line {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -894,18 +905,18 @@ div.mr-section-total {
   font-size: 13px;
 }
 
-.mr-budget-line .is-over {
+.mr-scope .mr-budget-line .is-over {
   color: var(--mr-danger-ink);
 }
 
-.mr-budget-bar {
+.mr-scope .mr-budget-bar {
   position: relative;
   height: 10px;
   border-radius: 5px;
   background: var(--mr-tint);
 }
 
-.mr-budget-bar::before {
+.mr-scope .mr-budget-bar::before {
   display: block;
   width: var(--mr-width);
   height: 100%;
@@ -914,12 +925,12 @@ div.mr-section-total {
   content: '';
 }
 
-.mr-budget-bar.is-over::before {
+.mr-scope .mr-budget-bar.is-over::before {
   background: var(--mr-danger-ink);
 }
 
 /* Today's place in the month: past it, money is going faster than the days are. */
-.mr-budget-pace {
+.mr-scope .mr-budget-pace {
   position: absolute;
   inset-block: -4px;
   left: var(--mr-left);
@@ -948,11 +959,11 @@ div.mr-section-total {
   font-size: 13px;
 }
 
-.mr-subject-name {
+.mr-scope .mr-subject-name {
   overflow-wrap: anywhere;
 }
 
-.mr-subject-bar {
+.mr-scope .mr-subject-bar {
   width: var(--mr-width);
   min-width: 2px;
   height: 14px;
@@ -960,7 +971,7 @@ div.mr-section-total {
   background: var(--mr-accent-ink);
 }
 
-.mr-subject > .mr-mono {
+.mr-scope .mr-subject > .mr-mono {
   text-align: right;
 }
 
@@ -2595,7 +2606,8 @@ input.mr-setting-invalid {
 
 .mr-feed-line {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -2603,11 +2615,15 @@ input.mr-setting-invalid {
 .mr-feed-key {
   color: var(--mr-muted);
   font-weight: 500;
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
+/* Beside its prompt, or below one that takes up most of the line. */
 .mr-feed-val {
+  flex: 1 1 60%;
+  min-width: 0;
   color: var(--mr-ink);
+  overflow-wrap: anywhere;
 }
 
 @container mr-review (max-width: 720px) {
@@ -3083,7 +3099,7 @@ input.mr-setting-invalid {
 
 @container mr-pane (max-width: 600px) {
   /* Cut off at the edge, a short name says more than its first letter and dots. */
-  .mr-timeline-block span {
+  .mr-scope .mr-timeline-block span {
     padding: 0 4px;
     font-size: 11px;
     text-overflow: clip;

@@ -2,7 +2,7 @@ import { Keymap, setIcon } from 'obsidian';
 import { formatDate, localDay } from '../core/dates';
 import { habitValue } from '../core/habits';
 import { formatNumber, type HabitStreak } from '../core/metrics';
-import { hasEntry, monthGrid, type DayRecord } from '../core/rollups';
+import { hasEntry, monthGrid, shownRecord, type DayRecord } from '../core/rollups';
 import type { IsoDate, MeridiemSettings } from '../types';
 import { AlmanacView, type Page } from './almanacView';
 
@@ -156,7 +156,7 @@ export class MeridiemSidebarView extends AlmanacView {
           continue;
         }
         const found = records.get(date);
-        const record = found && hasEntry(found) ? found : null;
+        const record = found && hasEntry(shownRecord(found, settings.sections)) ? found : null;
         const btn = daysEl.createEl('button', {
           cls: `mr-sb-day${date === today ? ' is-today' : ''}${record ? ' is-logged' : ''}`,
           attr: {

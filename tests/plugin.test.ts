@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFile } from 'obsidian';
 import { noteContent } from '../src/core/daily';
+import { computeRollup } from '../src/core/rollups';
 import { fakeVault } from './fakes/vault';
 
 const TODAY = '2027-01-05';
@@ -154,5 +155,60 @@ describe('a late message about an older version of a note', () => {
     vault.reread(NOTE, vault.text(NOTE)!);
     await settle();
     expect(notes.read(file).steps).toBe(1); // From here on, the cache is what counts.
+  });
+});
+
+describe('optional sections', () => {
+  const sections = { schedule: false, study: false, expenses: false, journal: false };
+  const note = `${noteContent(TODAY)}
+## Schedule
+- 09:00-10:02 #os Paging
+
+## Study
+- 1h #dsa Graphs
+
+## Expenses
+- 120 eggs
+
+## Journal
+- **Lesson:** Rest
+`;
+
+  it('are still in every export after a profile turned them off', async () => {
+    const vault = fakeVault({ ...settings, sections });
+    await vault.plugin.onload();
+    vault.getReady();
+    await vault.add(NOTE, note);
+    vault.command('export-json');
+    await settle();
+    const day = {
+      date: TODAY,
+      spent: 120,
+      studyHours: { dsa: 1 },
+      journal: [{ prompt: 'Lesson', text: 'Rest' }],
+      schedule: [{ start: '09:00', end: '10:02', text: '#os Paging' }],
+    };
+    expect(JSON.parse(vault.text(`Reviews/meridiem-export-all-${TODAY}.json`)!)).toMatchObject([day]);
+
+    const { host } = vault;
+    const summary = computeRollup(TODAY, 'week', () => null, host.getSettings());
+    await host.exportData('json', summary);
+    const week = vault.text('Reviews/meridiem-export-week-2027-01-04-to-2027-01-10.json')!;
+    expect(JSON.parse(week)).toMatchObject([day]);
+  });
+
+  it('update an open review when a scheduled block ends', async () => {
+    const vault = fakeVault({ ...settings, sections: { ...sections, schedule: true, study: true } });
+    await vault.plugin.onload();
+    vault.getReady();
+    await vault.add(NOTE, note);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const drawn = vault.countRefreshes();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(drawn()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(drawn()).toBe(1);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(drawn()).toBe(1);
   });
 });

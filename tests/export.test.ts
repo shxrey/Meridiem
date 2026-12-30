@@ -34,6 +34,7 @@ const SAMPLE: DayRecord[] = [
       { subject: 'os', minutes: 20 },
     ],
     journal: [{ prompt: 'Lesson', text: 'Sleep, then code' }],
+    schedule: [{ start: 1380, end: 1500, text: 'Late shift' }],
   },
   {
     date: '2027-01-05',
@@ -63,6 +64,7 @@ const SAMPLE: DayRecord[] = [
     spent: null,
     study: [],
     journal: [],
+    schedule: [],
   },
 ];
 
@@ -72,16 +74,16 @@ describe('toCsv', () => {
     expect(csv).toBe(
       '\uFEFF' +
       [
-        'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow,mood,habits,spent,studyHours,journal',
-        '2027-01-04,"Day ""One"", Start",76,15000,true,2100,2200,160,210,70,5,7.5,4.25,true,8,2,3,"Line 1\nLine 2",Ship it,locked-in,"{""read"":true}",160.5,"{""dsa"":1.5,""os"":0.33}","{""Lesson"":""Sleep, then code""}"',
-        '2027-01-05,,,,,,,,,,,,,,,0,0,,,,,,,',
+        'date,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow,mood,habits,spent,studyHours,journal,schedule',
+        '2027-01-04,"Day ""One"", Start",76,15000,true,2100,2200,160,210,70,5,7.5,4.25,true,8,2,3,"Line 1\nLine 2",Ship it,locked-in,"{""read"":true}",160.5,"{""dsa"":1.5,""os"":0.33}","[{""prompt"":""Lesson"",""text"":""Sleep, then code""}]","[{""start"":""23:00"",""end"":""01:00"",""text"":""Late shift""}]"',
+        '2027-01-05,,,,,,,,,,,,,,,0,0,,,,,,,,',
       ].join('\r\n'),
     );
   });
 
   it('writes only the header row when given no records', () => {
     expect(toCsv([])).toBe(
-      '\uFEFFdate,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow,mood,habits,spent,studyHours,journal',
+      '\uFEFFdate,alias,weight,steps,habit,caloriesIn,caloriesTarget,proteinG,carbsG,fatG,waterL,sleepHours,deepWorkHours,workoutDone,dayRating,big3Done,big3Total,win,tomorrow,mood,habits,spent,studyHours,journal,schedule',
     );
   });
 });
@@ -89,22 +91,33 @@ describe('toCsv', () => {
 describe('spreadsheet safety', () => {
   it('stops text from running as a formula, and leaves numbers alone', () => {
     const [record] = SAMPLE as [DayRecord];
-    const plain = { ...record, spent: null, study: [], journal: [] };
+    const plain = { ...record, spent: null, study: [], journal: [], schedule: [] };
     const cells = (win: string): string => toCsv([{ ...plain, win }]).split('8,2,3,')[1]!;
     expect(cells('=HYPERLINK("http://x","y")')).toBe(
-      `"'=HYPERLINK(""http://x"",""y"")",Ship it,locked-in,"{""read"":true}",,,`,
+      `"'=HYPERLINK(""http://x"",""y"")",Ship it,locked-in,"{""read"":true}",,,,`,
     );
     for (const start of ['+', '-', '@', '\t']) {
-      expect(cells(`${start}1`)).toBe(`'${start}1,Ship it,locked-in,"{""read"":true}",,,`);
+      expect(cells(`${start}1`)).toBe(`'${start}1,Ship it,locked-in,"{""read"":true}",,,,`);
     }
-    expect(cells('\r1')).toBe(`"'\r1",Ship it,locked-in,"{""read"":true}",,,`);
-    expect(cells('5 - 3')).toBe('5 - 3,Ship it,locked-in,"{""read"":true}",,,');
+    expect(cells('\r1')).toBe(`"'\r1",Ship it,locked-in,"{""read"":true}",,,,`);
+    expect(cells('5 - 3')).toBe('5 - 3,Ship it,locked-in,"{""read"":true}",,,,');
     const data = { ...record.data, weight: -1 };
     expect(toCsv([{ ...record, data }])).toContain(',-1,15000,');
   });
 });
 
 describe('toJson', () => {
+  it('keeps both answers when the morning and the evening ask the same', () => {
+    const journal = [
+      { prompt: 'Thanks', text: 'Tea' },
+      { prompt: 'Thanks', text: 'Sleep' },
+    ];
+    const day = { ...SAMPLE[1]!, journal };
+    expect(JSON.parse(toJson([day]))).toMatchObject([{ journal }]);
+    expect(toCsv([day])).toContain('""Tea""');
+    expect(toCsv([day])).toContain('""Sleep""');
+  });
+
   it('serializes clean 2-space indented JSON matching the CSV fields', () => {
     const json = toJson(SAMPLE);
     expect(json).toBe(JSON.stringify(JSON.parse(json), null, 2));
@@ -133,7 +146,8 @@ describe('toJson', () => {
         habits: { read: true },
         spent: 160.5,
         studyHours: { dsa: 1.5, os: 0.33 },
-        journal: { Lesson: 'Sleep, then code' },
+        journal: [{ prompt: 'Lesson', text: 'Sleep, then code' }],
+        schedule: [{ start: '23:00', end: '01:00', text: 'Late shift' }],
       },
       {
         date: '2027-01-05',
@@ -160,6 +174,7 @@ describe('toJson', () => {
         spent: null,
         studyHours: null,
         journal: null,
+        schedule: null,
       },
     ]);
   });
