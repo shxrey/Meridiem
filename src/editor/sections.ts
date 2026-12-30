@@ -13,8 +13,11 @@ import {
   type MarkdownPostProcessorContext,
   type TFile,
 } from 'obsidian';
+import { readBlock, type TimeBlock } from '../core/schedule';
+import { sectionTotal } from '../core/sections';
 import { big3Marker, classifyLines, isDailyText, type LineRole } from '../core/tasks';
 import type MeridiemPlugin from '../main';
+import { createTimeline, totalInfo } from '../ui/timeline';
 import { isDailyDoc } from './document';
 
 const LINE_CLASS: Partial<Record<LineRole, string>> = {
@@ -67,24 +70,85 @@ class CheckinWidget extends WidgetType {
   }
 }
 
+class TimelineWidget extends WidgetType {
+  private readonly key: string;
+
+  constructor(private readonly blocks: readonly TimeBlock[]) {
+    super();
+    this.key = JSON.stringify(blocks);
+  }
+
+  override eq(other: TimelineWidget): boolean {
+    return other.key === this.key;
+  }
+
+  override get estimatedHeight(): number {
+    return 72;
+  }
+
+  override toDOM(): HTMLElement {
+    return createTimeline(this.blocks) ?? createDiv();
+  }
+}
+
+/** What a section adds up to, beside its heading. */
+class TotalWidget extends WidgetType {
+  constructor(private readonly text: string) {
+    super();
+  }
+
+  override eq(other: TotalWidget): boolean {
+    return other.text === this.text;
+  }
+
+  override toDOM(): HTMLElement {
+    return createSpan(totalInfo(this.text));
+  }
+}
+
 interface SectionDecorations {
+  /** The settings these were drawn for. */
+  look: string;
   all: DecorationSet;
   chips: DecorationSet;
 }
 
-const NONE: SectionDecorations = { all: Decoration.none, chips: Decoration.none };
 
 function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
-  if (!state.field(editorLivePreviewField, false) || !isDailyDoc(state.doc)) return NONE;
+  const look = plugin.sectionLook();
+  if (!state.field(editorLivePreviewField, false) || !isDailyDoc(state.doc)) {
+    return { look, all: Decoration.none, chips: Decoration.none };
+  }
+  const { sections, currency } = plugin.settings;
   const lines = state.doc.toString().split('\n');
   const roles = classifyLines(lines);
   const all = new RangeSetBuilder<Decoration>();
   const chips = new RangeSetBuilder<Decoration>();
   const checkin = roles.indexOf('checkin-heading');
+  const rows = (role: LineRole): string[] => lines.filter((_, index) => roles[index] === role);
 
   roles.forEach((role, index) => {
     if (!role) return;
     const line = state.doc.line(index + 1);
+    const isFirst = roles.indexOf(role) === index;
+    if (role === 'schedule-heading' && isFirst && sections.schedule) {
+      const blocks = rows('schedule-row').flatMap((row) => readBlock(row) ?? []);
+      const widget = new TimelineWidget(blocks);
+      if (blocks.length > 0) {
+        all.add(line.to, line.to, Decoration.widget({ widget, block: true, side: 1 }));
+      }
+    }
+    const summed =
+      role === 'study-heading' && sections.study
+        ? 'study-row'
+        : role === 'expenses-heading' && sections.expenses
+          ? 'expenses-row'
+          : null;
+    const total = summed && isFirst ? sectionTotal(summed, rows(summed), currency) : '';
+    if (total) {
+      const widget = new TotalWidget(total);
+      all.add(line.to, line.to, Decoration.widget({ widget, side: 1 }));
+    }
     const rowClass = LINE_CLASS[role];
     if (rowClass) {
       const edges = [
@@ -107,7 +171,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
       all.add(line.to, line.to, Decoration.widget({ widget, block: true, side: 1 }));
     }
   });
-  return { all: all.finish(), chips: chips.finish() };
+  return { look, all: all.finish(), chips: chips.finish() };
 }
 
 /** Live Preview: section styling, Big 3 chips and the check-in panel. */
@@ -118,7 +182,8 @@ export function sectionDecorations(plugin: MeridiemPlugin): Extension {
       const modeChanged =
         transaction.startState.field(editorLivePreviewField, false) !==
         transaction.state.field(editorLivePreviewField, false);
-      return transaction.docChanged || modeChanged ? build(transaction.state, plugin) : value;
+      const changed = transaction.docChanged || modeChanged || value.look !== plugin.sectionLook();
+      return changed ? build(transaction.state, plugin) : value;
     },
     provide: (self) => [
       EditorView.decorations.from(self, (value) => value.all),
@@ -151,12 +216,24 @@ export function decorateReading(
 ): void {
   const info = context.getSectionInfo(el);
   if (!info || !isDailyText(info.text)) return;
+  const lines = info.text.split('\n').slice(info.lineStart, info.lineEnd + 1);
   const roles = classifyLines(info.text.split('\n')).slice(info.lineStart, info.lineEnd + 1);
+  const { sections, currency } = plugin.settings;
 
   if (roles.includes('big3-row')) {
     el.querySelectorAll('ul.contains-task-list').forEach((list) => list.addClass('mr-big3-list'));
   } else if (roles.includes('todo-row')) {
     el.querySelectorAll('ul.contains-task-list').forEach((list) => list.addClass('mr-todo-list'));
+  }
+  // These hang on the list itself, which is what gets drawn again when a line changes.
+  const rows = (role: LineRole): string[] => lines.filter((_, index) => roles[index] === role);
+  if (sections.schedule) {
+    const timeline = createTimeline(rows('schedule-row').flatMap((row) => readBlock(row) ?? []));
+    if (timeline) el.prepend(timeline);
+  }
+  for (const [role, on] of [['study-row', sections.study], ['expenses-row', sections.expenses]] as const) {
+    const total = on ? sectionTotal(role, rows(role), currency) : '';
+    if (total) el.createDiv(totalInfo(total));
   }
   if (!roles.includes('checkin-heading')) return;
 

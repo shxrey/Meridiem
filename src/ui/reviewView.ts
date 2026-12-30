@@ -1,17 +1,35 @@
 import { Keymap, setIcon, type ViewStateResult } from 'obsidian';
 import { findDate, formatDate, localDay } from '../core/dates';
+import {
+  budgetBurn,
+  budgetMonths,
+  eachDay,
+  formatMoney,
+  sumMoney,
+  type BudgetBurn,
+} from '../core/expenses';
 import { moodLabel, sanitizeHabitId } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import {
   computeRollup,
   periodRange,
+  planText,
   shiftPeriod,
   type DayRecord,
   type PeriodSummary,
 } from '../core/rollups';
+import { plannedMinutes } from '../core/schedule';
+import { toHours } from '../core/study';
 import type { HeatmapMetric, IsoDate, MeridiemSettings, ReviewPeriod } from '../types';
 import { AlmanacView, type Page } from './almanacView';
-import { createHeatmapGrid, createSparkline, createStepsChart, createWeightChart } from './charts';
+import {
+  createBudgetBar,
+  createHeatmapGrid,
+  createSparkline,
+  createStepsChart,
+  createSubjectChart,
+  createWeightChart,
+} from './charts';
 
 export const REVIEW_VIEW_TYPE = 'meridiem-review';
 
@@ -29,6 +47,13 @@ const METRIC_TABS: readonly { value: HeatmapMetric; label: string }[] = [
   { value: 'workout', label: 'Workout' },
   { value: 'calories', label: 'Calories' },
 ];
+
+/** A month's spending against its budget. */
+interface MonthBudget extends BudgetBurn {
+  name: string;
+  spent: number;
+  budget: number;
+}
 
 function formatSigned(value: number): string {
   const rounded = Math.round(value * 100) / 100;
@@ -102,9 +127,10 @@ export class MeridiemReviewView extends AlmanacView {
     const { dates } = periodRange(day, this.period);
     const records = await this.host.loadRange(dates);
     const summary = computeRollup(day, this.period, (date) => records.get(date) ?? null, settings);
+    const budget = await this.monthBudget(dates, today, settings);
     return {
       day,
-      content: [today, this.period, day, this.metric, settings, summary],
+      content: [today, this.period, day, this.metric, settings, summary, budget],
       draw: () => {
         this.renderTopBar(summary);
         if (summary.loggedDays === 0) {
@@ -112,10 +138,24 @@ export class MeridiemReviewView extends AlmanacView {
           return;
         }
         this.renderKpiGrid(summary, settings);
-        this.renderCharts(summary, settings, dates, records);
-        this.renderFeed(summary);
+        this.renderCharts(summary, settings, dates, records, budget);
+        this.renderFeed(summary, settings);
       },
     };
+  }
+
+  /** The budget is for a month, so a week shows the month it is in, or the one it ends in. */
+  private async monthBudget(
+    dates: readonly IsoDate[],
+    today: IsoDate,
+    { sections, monthlyBudget: budget }: MeridiemSettings,
+  ): Promise<MonthBudget | null> {
+    if (!sections.expenses || budget === null || this.period === 'year') return null;
+    const month = periodRange(dates.includes(today) ? today : dates.at(-1)!, 'month');
+    const records = await this.host.loadRange(month.dates);
+    const spent = sumMoney([...records.values()].map((record) => record.spent ?? 0));
+    const name = formatDate(month.start, 'MMMM');
+    return { name, spent, budget, ...budgetBurn(spent, budget, month.dates, today) };
   }
 
   /** The current period follows today, so a tab left open turns the page by itself. */
@@ -387,6 +427,7 @@ export class MeridiemReviewView extends AlmanacView {
     settings: MeridiemSettings,
     dates: readonly IsoDate[],
     records: ReadonlyMap<IsoDate, DayRecord>,
+    budget: MonthBudget | null,
   ): void {
     const section = this.contentEl.createDiv({ cls: 'mr-review-charts' });
     const openDay = (date: IsoDate): void => {
@@ -418,6 +459,10 @@ export class MeridiemReviewView extends AlmanacView {
       }
       createStepsChart(stepsPanel, summary.days, settings.stepGoal, dates, openDay);
     }
+
+    const { expenses, study } = settings.sections;
+    if (expenses) this.renderSpending(section, summary, settings, budget, !study);
+    if (study) this.renderStudy(section, summary, !expenses);
 
     const heatPanel = section.createDiv({ cls: 'mr-chart-card mr-chart-card-wide' });
     const heatHead = heatPanel.createDiv({ cls: 'mr-chart-head' });
@@ -478,7 +523,80 @@ export class MeridiemReviewView extends AlmanacView {
     paintHeatmap();
   }
 
-  private renderFeed(summary: PeriodSummary): void {
+  private chartCard(parent: HTMLElement, title: string, note: string, wide: boolean): HTMLElement {
+    const card = parent.createDiv({ cls: 'mr-chart-card' });
+    card.toggleClass('mr-chart-card-wide', wide);
+    const head = card.createDiv({ cls: 'mr-chart-head' });
+    head.createEl('h3', { cls: 'mr-chart-title', text: title });
+    if (note) head.createSpan({ cls: 'mr-muted mr-mono', text: note });
+    return card;
+  }
+
+  private renderSpending(
+    parent: HTMLElement,
+    summary: PeriodSummary,
+    { currency, monthlyBudget }: MeridiemSettings,
+    month: MonthBudget | null,
+    wide: boolean,
+  ): void {
+    const { spent, spendingDays: count } = summary;
+    const money = (amount: number): string => formatMoney(amount, currency);
+    const card = this.chartCard(
+      parent,
+      'Spending',
+      count === 0 ? '' : `${count} ${count === 1 ? 'day' : 'days'} logged`,
+      wide,
+    );
+    if (spent === null && !month?.spent) {
+      card.createDiv({
+        cls: 'mr-chart-empty',
+        text: 'Nothing logged. Write lines like “120 eggs + chai” under Expenses in a daily note.',
+      });
+      return;
+    }
+    if (month && this.period === 'month') {
+      const figure = card.createDiv({ cls: 'mr-kpi-value', text: money(month.spent) });
+      figure.createSpan({ cls: 'mr-muted', text: ` / ${money(month.budget)}` });
+    } else {
+      card.createDiv({ cls: 'mr-kpi-value', text: money(spent ?? 0) });
+    }
+    if (month) {
+      if (this.period === 'week') {
+        const line = card.createDiv({ cls: 'mr-budget-line' });
+        line.createSpan({ text: `${month.name} budget` });
+        line.createSpan({ cls: 'mr-mono', text: `${money(month.spent)} / ${money(month.budget)}` });
+      }
+      createBudgetBar(card, month);
+      const over = month.left < 0;
+      const caption = card.createDiv({ cls: 'mr-budget-line' });
+      const left = `${money(Math.abs(month.left))} ${over ? 'over budget' : 'left'}`;
+      caption.createSpan({ cls: over ? 'is-over' : '', text: `${left} (${formatNumber(month.percent)}% used)` });
+      if (month.pace && !over) {
+        const { daysLeft, perDay } = month.pace;
+        caption.createSpan({
+          text: daysLeft === 1 ? 'Last day of the month' : `${money(perDay)} a day for ${daysLeft} days`,
+        });
+      }
+      return;
+    }
+    const lines =
+      count === 0 ? [] : [`${money(eachDay(spent ?? 0, count))} on average per day logged`];
+    if (monthlyBudget === null) {
+      lines.push('Set a monthly budget in settings to see how much is left.');
+    } else {
+      const { within, total } = budgetMonths(summary.days, monthlyBudget);
+      lines.push(`${within} of ${total} ${total === 1 ? 'month' : 'months'} within ${money(monthlyBudget)}`);
+    }
+    for (const text of lines) card.createDiv({ cls: 'mr-kpi-sub', text });
+  }
+
+  private renderStudy(parent: HTMLElement, { study }: PeriodSummary, wide: boolean): void {
+    const total = study.reduce((sum, { minutes }) => sum + minutes, 0);
+    const note = total > 0 ? `${formatNumber(toHours(total))} h total` : '';
+    createSubjectChart(this.chartCard(parent, 'Hours by subject', note, wide), study);
+  }
+
+  private renderFeed(summary: PeriodSummary, { currency }: MeridiemSettings): void {
     const entries = summary.days;
     const section = this.contentEl.createEl('section', { cls: 'mr-feed' });
     const head = section.createDiv({ cls: 'mr-feed-head' });
@@ -518,18 +636,24 @@ export class MeridiemReviewView extends AlmanacView {
           text: `${record.data.dayRating}/10`,
         });
       }
+      if (record.spent !== null) {
+        badges.createSpan({ cls: 'mr-badge', text: formatMoney(record.spent, currency) });
+      }
 
-      if (record.win) {
-        const winRow = item.createDiv({ cls: 'mr-feed-line' });
-        winRow.createSpan({ cls: 'mr-feed-key', text: 'Win' });
-        winRow.createSpan({ cls: 'mr-feed-val', text: record.win });
+      const { schedule } = record;
+      const plan = schedule.length === 0 ? '' : planText(schedule.length, plannedMinutes(schedule));
+      const lines = [
+        { prompt: 'Schedule', text: plan },
+        { prompt: 'Win', text: record.win },
+        ...record.journal,
+        { prompt: 'Tomorrow', text: record.tomorrow },
+      ].filter(({ text }) => text !== '');
+      for (const { prompt, text } of lines) {
+        const row = item.createDiv({ cls: 'mr-feed-line' });
+        row.createSpan({ cls: 'mr-feed-key', text: prompt });
+        row.createSpan({ cls: 'mr-feed-val', text });
       }
-      if (record.tomorrow) {
-        const nextRow = item.createDiv({ cls: 'mr-feed-line' });
-        nextRow.createSpan({ cls: 'mr-feed-key', text: 'Tomorrow' });
-        nextRow.createSpan({ cls: 'mr-feed-val', text: record.tomorrow });
-      }
-      if (!record.win && !record.tomorrow) {
+      if (lines.length === 0) {
         const bits: string[] = [];
         if (record.data.weight !== null) bits.push(`${formatNumber(record.data.weight)} wt`);
         if (record.data.steps !== null) bits.push(`${formatNumber(record.data.steps)} steps`);

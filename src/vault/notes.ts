@@ -1,6 +1,13 @@
 import { normalizePath, type App, type TFile } from 'obsidian';
 import { isDailyFrontmatter, noteContent, readDaily } from '../core/daily';
-import { addDays, dailyNotePath, findDate, throwbackDates, type Throwback } from '../core/dates';
+import {
+  addDays,
+  dailyNotePath,
+  findDate,
+  localDay,
+  throwbackDates,
+  type Throwback,
+} from '../core/dates';
 import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
@@ -8,18 +15,23 @@ import type { MealEntry } from '../core/nutrition';
 import { recurringTasksForDate, seedTasks } from '../core/recurring';
 import {
   extractSectionDetails,
+  insertBullet,
   insertScratchpadLine,
   insertTodoLines,
   tasksToPull,
   type SectionDetails,
 } from '../core/rollover';
 import {
+  computeRollup,
+  periodRange,
   periodSlug,
   renderReviewMarkdown,
   updateReview,
   type DayRecord,
   type PeriodSummary,
 } from '../core/rollups';
+import { addSections } from '../core/sections';
+import { studyOn, type StudyEntry } from '../core/study';
 import { dayExcerpt, type DayExcerpt } from '../core/tasks';
 import type { DailyFrontmatter, IsoDate, MeridiemSettings } from '../types';
 import type { FrontmatterStore } from './store';
@@ -101,7 +113,8 @@ export class DailyNotes {
       return date ? [{ file, date }] : [];
     });
     dated.sort((a, b) => a.date.localeCompare(b.date));
-    return Promise.all(dated.map(({ file, date }) => this.record(file, date)));
+    const files = new Map(dated.map(({ file, date }) => [date, file]));
+    return Promise.all(dated.map(({ file, date }) => this.record(file, date, (day) => files.get(day))));
   }
 
   async loadRange(dates: readonly IsoDate[]): Promise<Map<IsoDate, DayRecord>> {
@@ -154,6 +167,25 @@ export class DailyNotes {
     return file;
   }
 
+  /** Adds a line under Expenses and says what the day comes to with it. */
+  async appendExpense(date: IsoDate, line: string): Promise<number | null> {
+    const file = await this.ensure(date);
+    const text = await this.app.vault.process(file, (now) => insertBullet(now, 'Expenses', line));
+    return extractSectionDetails(text).spent;
+  }
+
+  /** Writes the sections turned on in settings that a day's note doesn't have, and names them. */
+  async addMissingSections(date: IsoDate): Promise<string[]> {
+    const file = await this.ensure(date);
+    let added: string[] = [];
+    await this.app.vault.process(file, (text) => {
+      const next = addSections(text, this.settings());
+      added = next.added;
+      return next.text;
+    });
+    return added;
+  }
+
   /** Adds a row to the note's Meals table. */
   async appendMeal(file: TFile, meal: MealEntry, time: string): Promise<void> {
     await this.app.vault.process(file, (text) => addMealRow(text, meal, time));
@@ -163,11 +195,19 @@ export class DailyNotes {
     return readMealRows(await this.app.vault.cachedRead(file));
   }
 
-  async saveSnapshot(summary: PeriodSummary): Promise<TFile> {
-    const folder = normalizePath(this.settings().reviewFolder.trim() || 'Reviews');
+  /**
+   * Adds the period up again instead of saving what is on screen. That can be from before a section
+   * was turned on, and would then say that nothing was logged in it.
+   */
+  async saveSnapshot({ start, period }: Pick<PeriodSummary, 'start' | 'period'>): Promise<TFile> {
+    const records = await this.loadRange(periodRange(start, period).dates);
+    const settings = this.settings();
+    // Nothing is awaited between these two, so they can't see different settings.
+    const summary = computeRollup(start, period, (date) => records.get(date) ?? null, settings);
+    const content = renderReviewMarkdown(summary, settings);
+    const folder = normalizePath(settings.reviewFolder.trim() || 'Reviews');
     await this.ensureFolders(`${folder}/placeholder.md`);
     const path = normalizePath(`${folder}/${periodSlug(summary)}.md`);
-    const content = renderReviewMarkdown(summary, this.settings().habitLabel);
     const existing = this.app.vault.getFileByPath(path);
     if (existing) {
       await this.app.vault.process(existing, (text) => updateReview(text, content));
@@ -246,14 +286,40 @@ export class DailyNotes {
 
   private async write(path: string, date: IsoDate): Promise<TFile> {
     await this.ensureFolders(path);
-    const { defaultCalorieTarget, recurringTasks } = this.settings();
-    const text = noteContent(date, defaultCalorieTarget);
+    const settings = this.settings();
+    const { defaultCalorieTarget, recurringTasks } = settings;
+    const text = noteContent(date, defaultCalorieTarget, settings);
     return this.app.vault.create(path, insertTodoLines(text, recurringTasksForDate(recurringTasks, date)));
   }
 
-  private async record(file: TFile, date: IsoDate): Promise<DayRecord> {
-    const { win, tomorrow, big3Done, big3Total } = await this.details(file);
-    return { date, data: this.read(file), win, tomorrow, big3Done, big3Total };
+  private async record(
+    file: TFile,
+    date: IsoDate,
+    find = (day: IsoDate): TFile | null | undefined => this.find(day),
+  ): Promise<DayRecord> {
+    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal } =
+      await this.details(file);
+    const studyNear = async (days: number): Promise<StudyEntry[]> => {
+      const other = find(addDays(date, days));
+      return other ? (await this.details(other)).study : [];
+    };
+    // Only blocks in the schedule can overlap one on another day.
+    const isPlanned = study.some(({ planned }) => planned !== null);
+    const [before, after] = isPlanned ? await Promise.all([studyNear(-1), studyNear(1)]) : [];
+    const now = new Date();
+    const clock = { date: localDay(now), minutes: now.getHours() * 60 + now.getMinutes() };
+    return {
+      date,
+      data: this.read(file),
+      win,
+      tomorrow,
+      big3Done,
+      big3Total,
+      schedule,
+      spent,
+      study: studyOn(date, study, clock, { before, after }),
+      journal,
+    };
   }
 
   private async details(file: TFile): Promise<SectionDetails> {

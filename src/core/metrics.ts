@@ -8,6 +8,22 @@ export function formatNumber(value: number): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
+const PLAIN = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+/** Thousands in threes, set apart by commas or spaces, or by commas the Indian way: `12,34,567`. */
+const GROUPED =
+  /^(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?:[ \u00A0\u202F]\d{3})+|[1-9]\d?(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
+
+/**
+ * A number somebody finished writing, or `null`. Commas in places nobody puts them are a slip, and
+ * reading `1,5` as 15 would turn a small slip into a wrong total.
+ */
+export function plainNumber(text: string): number | null {
+  const typed = text.trim();
+  if (!PLAIN.test(typed) && !GROUPED.test(typed)) return null;
+  const value = Number(typed.replace(/[,\s]/g, ''));
+  return Number.isFinite(value) ? value : null; // Hundreds of digits come out as Infinity.
+}
+
 export interface WeightDelta {
   kind: 'at-goal' | 'above' | 'below';
   amount: number;

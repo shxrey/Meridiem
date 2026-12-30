@@ -1,25 +1,13 @@
 import { findDate, longTitle } from './dates';
 import { readHabitMap, readMood } from './habits';
+import { plainNumber } from './metrics';
+import { addSections, type NotePlan } from './sections';
 import type { DailyFrontmatter, IsoDate, NumberField } from '../types';
 
 export const NOTE_TYPE = 'meridiem-daily';
 
 const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
-
-const PLAIN = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
-/** Thousands in threes, set apart by commas or spaces, or by commas the Indian way: `12,34,567`. */
-const GROUPED =
-  /^(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?:[ \u00A0\u202F]\d{3})+|[1-9]\d?(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
-
-/**
- * A number somebody finished writing, or `null`. Commas in places nobody puts them are a slip, and
- * reading `1,5` as 15 would turn a small slip into a wrong total.
- */
-export function plainNumber(text: string): number | null {
-  const typed = text.trim();
-  return PLAIN.test(typed) || GROUPED.test(typed) ? Number(typed.replace(/[,\s]/g, '')) : null;
-}
 
 /** Numbers someone typed as text (`"71.4"`, `"8,000"`) still count; anything else is not logged. */
 const readNumber = (value: unknown): number | null =>
@@ -61,9 +49,26 @@ export function isDailyFrontmatter(raw: Record<string, unknown> | null | undefin
   return raw.type === NOTE_TYPE || classes.includes(NOTE_TYPE);
 }
 
+const NO_SECTIONS: NotePlan = {
+  sections: { schedule: false, study: false, expenses: false, journal: false },
+  morningPrompts: [],
+  eveningPrompts: [],
+};
+
 /** The whole file for a new day. Plain Markdown, nothing hidden, every metric blank. */
-export function noteContent(date: IsoDate, caloriesTarget: number | null = null): string {
-  return `---
+export function noteContent(
+  date: IsoDate,
+  caloriesTarget: number | null = null,
+  plan: NotePlan = NO_SECTIONS,
+): string {
+  const inJournal = plan.sections.journal
+    ? [...plan.morningPrompts, ...plan.eveningPrompts].map((prompt) => prompt.toLowerCase())
+    : [];
+  // A prompt that moved to the journal isn't asked twice.
+  const checkin = ['Win', 'Tomorrow']
+    .filter((prompt) => !inJournal.includes(prompt.toLowerCase()))
+    .map((prompt) => `- **${prompt}:** \n`);
+  const note = `---
 date: ${date}
 type: ${NOTE_TYPE}
 cssclasses:
@@ -94,11 +99,10 @@ dayRating:
 - 
 
 ## Check-in
-- **Win:** 
-- **Tomorrow:** 
-
+${checkin.join('')}
 ## Pictures
 `;
+  return addSections(note, plan).text;
 }
 
 const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {

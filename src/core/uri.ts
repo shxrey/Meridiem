@@ -1,4 +1,5 @@
-import { fitField, plainNumber, readDaily, readFinished } from './daily';
+import { fitField, readDaily, readFinished } from './daily';
+import { plainNumber } from './metrics';
 import { PRIMARY_HABIT_ID, readMood, sanitizeHabitId } from './habits';
 import { oneLine } from './markdown';
 import type { MoodValue, NumberField } from '../types';

@@ -6,7 +6,7 @@ import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
-import { periodSlug, type DayRecord } from './core/rollups';
+import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
 import {
   addDeepWork,
   elapsedToHours,
@@ -48,7 +48,10 @@ export default class MeridiemPlugin extends Plugin {
   /** Saves and settings reloads can still finish after the plugin is turned off. */
   private unloaded = false;
   private today: IsoDate = localDay(new Date());
+  /** What `checkPlans` last saw. */
+  private study = '';
   private modal: Modal | null = null;
+  private drawnLook = '';
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -95,6 +98,7 @@ export default class MeridiemPlugin extends Plugin {
       else void this.openDay(localDay(new Date()));
     });
 
+    this.drawnLook = this.sectionLook();
     this.registerEditorExtension([enterKeymap(), sectionDecorations(this)]);
     this.registerMarkdownPostProcessor((el, context) => {
       decorateReading(this, el, context);
@@ -126,12 +130,44 @@ export default class MeridiemPlugin extends Plugin {
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();
+    this.redrawSections();
     this.sync();
     await this.repaint();
   }
 
+  /** What the settings change about how a note's sections are drawn. */
+  sectionLook(): string {
+    const { sections, currency } = this.settings;
+    return JSON.stringify([sections, currency]);
+  }
+
+  /** Brings open notes in line after a section was turned on or off. */
+  private redrawSections(): void {
+    const look = this.sectionLook();
+    if (look === this.drawnLook) return;
+    this.drawnLook = look;
+    this.app.workspace.updateOptions();
+    this.rerenderReading();
+  }
+
+  /** Puts the sections that are turned on into today's note, where it doesn't have them. */
+  async addMissingSections(): Promise<void> {
+    try {
+      const added = await this.notes.addMissingSections(localDay(new Date()));
+      new Notice(
+        added.length === 0
+          ? 'Today’s note has every section you turned on.'
+          : `Added to today’s note: ${added.join(', ')}.`,
+      );
+    } catch (error) {
+      console.error('Meridiem: could not add sections', error);
+      new Notice("Meridiem couldn't add the sections. Try again.");
+    }
+  }
+
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.redrawSections();
     this.sync();
     await this.repaint();
   }
@@ -289,6 +325,7 @@ export default class MeridiemPlugin extends Plugin {
     }
     // A link that opens Obsidian can get here before the vault knows its files.
     await this.whenReady();
+    if (this.unloaded) return; // Turned off while the link was waiting.
     const today = localDay(new Date());
     try {
       switch (action.kind) {
@@ -428,8 +465,12 @@ export default class MeridiemPlugin extends Plugin {
           new Notice("Meridiem couldn't save this review. Check the reviews folder in settings.");
         }
       },
+      // Read again, because the review leaves out what is turned off and an export doesn't.
       exportData: (format, summary) =>
-        this.exportRecords(format, periodSlug(summary), () => Promise.resolve(summary.days)),
+        this.exportRecords(format, periodSlug(summary), async () => {
+          const { dates } = periodRange(summary.start, summary.period);
+          return [...(await this.notes.loadRange(dates)).values()].filter(hasEntry);
+        }),
       getAccentFor: async (date) => (await this.wallpapers.forDay(date)).palette,
     };
   }
@@ -467,31 +508,31 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private buildCaptureHost(): CaptureHost {
-    const today = (): IsoDate => localDay(new Date());
     // The numbers on screen belong to the day the dialog was opened, even if midnight passes.
-    const day = today();
+    const opened = localDay(new Date());
     return {
       getSettings: () => this.settings,
       getTodayData: () => {
-        const file = this.notes.find(day);
+        const file = this.notes.find(opened);
         if (file) return this.notes.read(file);
         return readDaily({ caloriesTarget: this.settings.defaultCalorieTarget });
       },
-      addTodo: async (item) => {
-        await this.notes.appendTodos(today(), [item]);
+      addTodo: async (item, day) => {
+        await this.notes.appendTodos(day, [item]);
       },
-      addScratchpad: async (note, timestamp) => {
-        await this.notes.appendScratchpad(today(), note, timestamp);
+      addScratchpad: async (note, timestamp, day) => {
+        await this.notes.appendScratchpad(day, note, timestamp);
       },
+      addExpense: (line, day) => this.notes.appendExpense(day, line),
       saveTodayPatch: async (patch) => {
-        const file = await this.notes.ensure(day);
+        const file = await this.notes.ensure(opened);
         this.store.set(file, patch);
         const saved = await this.store.flush(file);
         this.refresh();
         return saved;
       },
       openMealModal: () => this.openMealModal(),
-      openToday: () => this.openDay(today()),
+      openToday: () => this.openDay(localDay(new Date())),
     };
   }
 
@@ -568,6 +609,28 @@ export default class MeridiemPlugin extends Plugin {
       name: 'Log a meal',
       callback: () => this.openMealModal(),
     });
+    const whenOn = (id: string, name: string, on: () => boolean, run: () => void): void => {
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking) => {
+          if (on() && !checking) run();
+          return on();
+        },
+      });
+    };
+    whenOn(
+      'log-expense',
+      'Log an expense',
+      () => this.settings.sections.expenses,
+      () => this.openCapture('expense'),
+    );
+    whenOn(
+      'add-sections',
+      'Add missing sections to today’s note',
+      () => Object.values(this.settings.sections).includes(true),
+      () => void this.addMissingSections(),
+    );
     this.addCommand({
       id: 'seed-recurring',
       name: 'Seed recurring tasks',
@@ -680,9 +743,19 @@ export default class MeridiemPlugin extends Plugin {
   /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */
   private checkDay(): void {
     const today = localDay(new Date());
-    if (today === this.today) return;
+    if (today === this.today) return void this.checkPlans();
     this.today = today;
     this.refresh();
+  }
+
+  /** A block in the schedule turns into study time when it ends, without the note changing. */
+  private async checkPlans(): Promise<void> {
+    if (!this.settings.sections.study) return;
+    const days = await this.notes.loadRange([addDays(this.today, -1), this.today]);
+    const study = JSON.stringify([...days.values()].map((day) => day.study));
+    if (study === this.study) return;
+    this.study = study;
+    this.refreshViews();
   }
 
   private queueSync(): void {

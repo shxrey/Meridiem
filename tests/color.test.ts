@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_SURFACE,
   FALLBACK_ACCENT,
+  HOVER_SURFACE,
   MIN_CONTRAST,
   PAPER_SURFACE,
   accentPalette,
@@ -9,16 +9,24 @@ import {
   dominantColor,
   ensureReadable,
   parseHex,
+  tinted,
   toHex,
   type Rgb,
 } from '../src/core/color';
 
-const card = parseHex(CARD_SURFACE)!;
+const card = parseHex('#181A15')!;
 const pixels = (...groups: [Rgb, number, number?][]): number[] =>
   groups.flatMap(([rgb, count, alpha = 255]) =>
     Array.from({ length: count }, () => [...rgb, alpha]).flat(),
   );
-const contrastOf = (hex: string): number => contrastRatio(parseHex(hex)!, card);
+/** The least contrast an accent has as text on its own tint, on any of the dark surfaces. */
+const contrastOf = (hex: string): number => {
+  const accent = parseHex(hex)!;
+  const surfaces = ['#0A0B08', '#131511', '#181A15', HOVER_SURFACE].map((surface) => parseHex(surface)!);
+  return Math.min(
+    ...surfaces.flatMap((surface) => [surface, tinted(surface, accent)]).map((on) => contrastRatio(accent, on)),
+  );
+};
 
 describe('hex colours', () => {
   it('reads long, short and unprefixed forms', () => {
@@ -134,7 +142,9 @@ describe('accentPalette', () => {
     expect(accentPalette(null, 'not a colour').accent).toBe('#D3AD58');
   });
 
-  it('makes even a black fallback readable', () => {
-    expect(contrastOf(accentPalette(null, '#000').accent)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+  it('makes even a black fallback readable, and a grey one on its own tint', () => {
+    for (const color of ['#000', '#818181', '#888', '#C04040', '#4060FF']) {
+      expect(contrastOf(accentPalette(null, color).accent)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    }
   });
 });

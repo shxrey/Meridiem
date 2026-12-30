@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeRollup,
+  type DayRecord,
   hasEntry,
   heatmapLevel,
   linearWeightTrend,
   monthGrid,
   periodRange,
   periodSlug,
+  planText,
   renderReviewMarkdown,
   shiftPeriod,
+  shownRecord,
   updateReview,
-  type DayRecord,
 } from '../src/core/rollups';
 import type { DailyFrontmatter } from '../src/types';
 
@@ -40,17 +42,32 @@ function makeData(overrides: Partial<DailyFrontmatter> = {}): DailyFrontmatter {
 function makeRecord(
   date: string,
   overrides: Partial<DailyFrontmatter> = {},
-  extra: Partial<Pick<DayRecord, 'win' | 'tomorrow' | 'big3Done' | 'big3Total'>> = {},
+  extra: Partial<Omit<DayRecord, 'date' | 'data'>> = {},
 ): DayRecord {
   return {
     date,
     data: makeData({ date, ...overrides }),
-    win: extra.win ?? '',
-    tomorrow: extra.tomorrow ?? '',
-    big3Done: extra.big3Done ?? 0,
-    big3Total: extra.big3Total ?? 0,
+    win: '',
+    tomorrow: '',
+    big3Done: 0,
+    big3Total: 0,
+    schedule: [],
+    spent: null,
+    study: [],
+    journal: [],
+    ...extra,
   };
 }
+
+const ON = { schedule: true, study: true, expenses: true, journal: true };
+const OFF = { schedule: false, study: false, expenses: false, journal: false };
+
+const look = (habitLabel: string, monthlyBudget: number | null = null, sections = ON) => ({
+  habitLabel,
+  currency: '₹',
+  monthlyBudget,
+  sections,
+});
 
 describe('periodRange', () => {
   it('computes ISO week range and formats same-month, cross-month, and cross-year labels', () => {
@@ -188,7 +205,7 @@ describe('hasEntry', () => {
       '2027-01-04',
       'week',
       (date) => makeRecord(date, date === '2027-01-05' ? { steps: 10 } : { caloriesTarget: 2200 }),
-      { weightGoal: null, stepGoal: null },
+      { weightGoal: null, stepGoal: null, sections: ON },
     );
     expect(summary.loggedDays).toBe(1);
     expect(summary.days.map((day) => day.date)).toEqual(['2027-01-05']);
@@ -200,6 +217,7 @@ describe('computeRollup', () => {
     const summary = computeRollup('2027-01-06', 'week', () => null, {
       weightGoal: 70,
       stepGoal: 15_000,
+      sections: ON,
     });
     expect(summary).toMatchObject({
       period: 'week',
@@ -310,6 +328,7 @@ describe('computeRollup', () => {
     const summary = computeRollup('2027-01-06', 'week', (date) => records.get(date) ?? null, {
       weightGoal: 70,
       stepGoal: 15_000,
+      sections: ON,
     });
 
     expect(summary.loggedDays).toBe(4); // The 9th has a note, but nothing in it.
@@ -356,6 +375,7 @@ describe('computeRollup', () => {
     const summary = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
       weightGoal: null,
       stepGoal: null,
+      sections: ON,
     });
     expect(summary.longestStreak).toBe(3);
     expect(summary.stepGoalDays).toBe(0);
@@ -485,8 +505,9 @@ describe('renderReviewMarkdown', () => {
     const withGoal = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
       weightGoal: 70,
       stepGoal: 15_000,
+      sections: ON,
     });
-    const md = renderReviewMarkdown(withGoal, 'Clean streak');
+    const md = renderReviewMarkdown(withGoal, look('Clean streak'));
     expect(md).toContain('type: meridiem-review');
     expect(md).toContain('period: week');
     expect(md).toContain('start: 2027-01-04');
@@ -500,8 +521,9 @@ describe('renderReviewMarkdown', () => {
     const noGoal = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
       weightGoal: null,
       stepGoal: 15_000,
+      sections: ON,
     });
-    const mdNoGoal = renderReviewMarkdown(noGoal, 'Clean streak');
+    const mdNoGoal = renderReviewMarkdown(noGoal, look('Clean streak'));
     expect(mdNoGoal).not.toContain('goal projected');
     expect(mdNoGoal).toContain('-1.4/wk');
   });
@@ -510,8 +532,9 @@ describe('renderReviewMarkdown', () => {
     const empty = computeRollup('2027-01-04', 'week', () => null, {
       weightGoal: 70,
       stepGoal: 15_000,
+      sections: ON,
     });
-    const md = renderReviewMarkdown(empty, 'Focus');
+    const md = renderReviewMarkdown(empty, look('Focus'));
     expect(md).toContain('| Weight range | — |');
     expect(md).toContain('| Weight trend | — |');
     expect(md).toContain('| Focus | — |');
@@ -527,15 +550,125 @@ describe('renderReviewMarkdown', () => {
     const gain = computeRollup('2027-01-04', 'week', (d) => records.get(d) ?? null, {
       weightGoal: null,
       stepGoal: null,
+      sections: ON,
     });
-    const md = renderReviewMarkdown(gain, 'Habit');
+    const md = renderReviewMarkdown(gain, look('Habit'));
     expect(md).toContain('70 → 70.2 (+0.2)');
     expect(md).toContain('+1.4/wk');
   });
 });
 
+describe('spending, study and journal', () => {
+  const goals = { weightGoal: null, stepGoal: null, sections: ON };
+  const days = new Map<string, DayRecord>([
+    [
+      '2027-01-04',
+      makeRecord('2027-01-04', {}, {
+        spent: 160.1,
+        study: [{ subject: 'os', minutes: 90 }],
+        schedule: [
+          { start: 540, end: 630, text: 'Paging' },
+          { start: 600, end: 660, text: 'Call' },
+        ],
+      }),
+    ],
+    [
+      '2027-01-05',
+      makeRecord('2027-01-05', {}, {
+        spent: 0.2,
+        study: [
+          { subject: 'dsa', minutes: 100 },
+          { subject: 'os', minutes: 30 },
+        ],
+        journal: [
+          { prompt: 'Intention', text: 'Calm' },
+          { prompt: 'Lesson', text: 'Rest' },
+        ],
+      }),
+    ],
+  ]);
+  const rollup = (period: 'week' | 'month') =>
+    computeRollup('2027-01-05', period, (date) => days.get(date) ?? null, goals);
+
+  it('counts as an entry on its own', () => {
+    expect(hasEntry(makeRecord('2027-01-04'))).toBe(false);
+    expect(hasEntry(makeRecord('2027-01-04', {}, { spent: 0 }))).toBe(true);
+    const schedule = [{ start: 540, end: 600, text: 'Lab' }];
+    expect(hasEntry(makeRecord('2027-01-04', {}, { schedule }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', {}, { study: [{ subject: 'os', minutes: 5 }] }))).toBe(true);
+    expect(hasEntry(makeRecord('2027-01-04', {}, { journal: [{ prompt: 'A', text: 'b' }] }))).toBe(true);
+  });
+
+  it('adds up over the period', () => {
+    expect(rollup('week')).toMatchObject({
+      spent: 160.3,
+      spendingDays: 2,
+      planned: { blocks: 2, minutes: 120 },
+      study: [
+        { subject: 'os', minutes: 120 },
+        { subject: 'dsa', minutes: 100 },
+      ],
+    });
+    expect(computeRollup('2027-01-05', 'week', () => null, goals)).toMatchObject({
+      spent: null,
+      spendingDays: 0,
+      planned: { blocks: 0, minutes: 0 },
+      study: [],
+    });
+  });
+
+  it('counts a planned hour once when a block runs into the next day', () => {
+    const plan = (start: number, end: number) => ({ schedule: [{ start, end, text: 'Lab' }] });
+    const night = new Map([
+      ['2027-01-04', makeRecord('2027-01-04', {}, plan(1380, 1560))],
+      ['2027-01-05', makeRecord('2027-01-05', {}, plan(0, 120))],
+      ['2027-01-06', makeRecord('2027-01-06', {}, plan(0, 1440))],
+    ]);
+    const week = computeRollup('2027-01-04', 'week', (date) => night.get(date) ?? null, goals);
+    expect(week.planned).toEqual({ blocks: 3, minutes: 180 + 1440 });
+  });
+
+  it('goes into a saved review, with the budget only for a month', () => {
+    const week = renderReviewMarkdown(rollup('week'), look('Habit', 3000));
+    expect(week).toContain(
+      '| Schedule | 2 blocks, 2 h |\n| Spending | ₹160.30 (2 days) |\n| Study | 3.67h total (os 2h, dsa 1.67h) |\n\n## Wins',
+    );
+    expect(week).toContain('\n## Journal\n- **2027-01-05:** **Intention:** Calm · **Lesson:** Rest\n');
+    expect(renderReviewMarkdown(rollup('month'), look('Habit', 3000))).toContain(
+      '| Spending | ₹160.30 / ₹3,000 (2 days) |',
+    );
+    expect(renderReviewMarkdown(rollup('month'), look('Habit'))).toContain('| ₹160.30 (2 days) |');
+  });
+
+  it('says one day for one day', () => {
+    const one = computeRollup('2027-01-04', 'week', (date) => (date === '2027-01-04' ? days.get(date)! : null), goals);
+    expect(renderReviewMarkdown(one, look('Habit'))).toContain('| ₹160.10 (1 day) |');
+  });
+
+  it('is left out while it is turned off, and says so when there is nothing yet', () => {
+    const none = computeRollup('2027-01-04', 'week', () => null, goals);
+    const off = /Schedule|Spending|Study|Journal/;
+    expect(renderReviewMarkdown(none, look('Habit', 3000, OFF))).not.toMatch(off);
+    const on = renderReviewMarkdown(none, look('Habit', 3000));
+    expect(on).toContain('| Schedule | — |\n| Spending | — |\n| Study | — |\n');
+    expect(on).toContain('\n## Journal\n_No answers logged._\n');
+    expect(planText(1, 45)).toBe('1 block, 0.75 h');
+  });
+
+  it('is hidden while it is turned off, but still in the day itself', () => {
+    const week = (sections: typeof ON) =>
+      computeRollup('2027-01-05', 'week', (date) => days.get(date) ?? null, { ...goals, sections });
+    expect(week(OFF)).toMatchObject({ loggedDays: 0, spent: null, study: [], days: [] });
+    expect(week({ ...OFF, expenses: true })).toMatchObject({ loggedDays: 2, spent: 160.3, study: [] });
+    const record = days.get('2027-01-05')!;
+    expect(shownRecord(record, OFF)).toEqual(makeRecord('2027-01-05'));
+    expect(shownRecord(record, ON)).toEqual(record);
+    expect(hasEntry(record)).toBe(true);
+  });
+});
+
 describe('saved reviews', () => {
-  const settings = { weightGoal: null, stepGoal: null };
+  const settings = { weightGoal: null, stepGoal: null, sections: OFF };
   const review = (wins: Record<string, string>, tomorrow: Record<string, string> = {}): string =>
     renderReviewMarkdown(
       computeRollup(
@@ -544,7 +677,7 @@ describe('saved reviews', () => {
         (date) => makeRecord(date, {}, { win: wins[date] ?? '', tomorrow: tomorrow[date] ?? '' }),
         settings,
       ),
-      'Habit',
+      look('Habit', null, OFF),
     );
 
   it('names files after their period', () => {
@@ -556,7 +689,7 @@ describe('saved reviews', () => {
 
   it('keeps a pipe in the habit name from breaking the table', () => {
     const summary = computeRollup('2027-01-04', 'week', () => null, settings);
-    expect(renderReviewMarkdown(summary, 'No sugar | soda')).toContain('| No sugar \\| soda | — |');
+    expect(renderReviewMarkdown(summary, look('No sugar | soda'))).toContain('| No sugar \\| soda | — |');
   });
 
   it('is unchanged by saving the same numbers again', () => {
@@ -603,5 +736,122 @@ describe('saved reviews', () => {
     );
     expect(updateReview('', fresh)).toContain('| Logged days | 1/7 |');
     expect(updateReview('| Metric | Value |\n| old | 1 |', fresh).startsWith(`${table}\n`)).toBe(true);
+  });
+});
+
+describe('a saved review and the optional sections', () => {
+  const answers = (journal: DayRecord['journal']) => (date: string) =>
+    date === '2027-01-05'
+      ? makeRecord(date, {}, { win: 'Up', journal, spent: 40, study: [{ subject: 'os', minutes: 60 }] })
+      : null;
+  const review = (journal: DayRecord['journal'], sections = ON): string =>
+    renderReviewMarkdown(
+      computeRollup('2027-01-04', 'week', answers(journal), { weightGoal: null, stepGoal: null, sections }),
+      look('Habit', null, sections),
+    );
+  const tea = [{ prompt: 'Thanks', text: 'Tea' }];
+
+  it('keeps a journal someone wrote by hand, dates and all', () => {
+    const own = '## Journal\n- **2027-01-05:** Went to the sea\n  - Cold!\n- **2027-01-06:** Note: rain\n';
+    const before = `${review([], OFF)}\n${own}`;
+    const merged = updateReview(before, review(tea));
+    expect(merged).toContain(
+      '## Journal\n- **2027-01-05:** **Thanks:** Tea\n\n- **2027-01-05:** Went to the sea\n  - Cold!\n- **2027-01-06:** Note: rain\n',
+    );
+    expect(updateReview(merged, review(tea))).toBe(merged);
+    // Without answers, or with the journal turned off, only their own words are left as they were.
+    expect(updateReview(before, review([]))).toContain(own);
+    expect(updateReview(before, review([], OFF))).toContain(own);
+  });
+
+  it('forgets an answer that was taken back', () => {
+    const cleared = updateReview(review(tea), review([]));
+    expect(cleared).toBe(review([]));
+    expect(cleared).toContain('## Journal\n_No answers logged._\n');
+    expect(updateReview(cleared, review(tea))).toBe(review(tea));
+  });
+
+  describe('with answers from before prompts were bold', () => {
+    const DAY_LINE = '- **2027-01-05:** ';
+    /** The same review as it used to be written. */
+    const old = (text: string): string => text.replace(/\*\*([^*:\d]+):\*\*(?= )/g, '$1:');
+    const two = [
+      { prompt: 'Intention', text: 'Calm' },
+      { prompt: 'Lesson', text: 'Rest' },
+    ];
+    const journalOf = (text: string): string => text.slice(text.indexOf('## Journal\n') + 11);
+
+    it('replaces the old line with the new one, and keeps what was added under it', () => {
+      const before = old(review(two));
+      expect(before).toContain(`## Journal\n${DAY_LINE}Intention: Calm · Lesson: Rest\n`);
+      expect(updateReview(before, review(two))).toBe(review(two));
+      const noted = before.replace('Lesson: Rest\n', 'Lesson: Rest\n  - and water\n');
+      expect(journalOf(updateReview(noted, review(two)))).toBe(
+        `${DAY_LINE}**Intention:** Calm · **Lesson:** Rest\n  - and water\n`,
+      );
+    });
+
+    it('knows it by one answer that is still the same', () => {
+      const changed = [two[0]!, { prompt: 'Lesson', text: 'Rest more' }];
+      expect(updateReview(old(review(two)), review(changed))).toBe(review(changed));
+    });
+
+    it('clears one that was left beside the new line by an earlier save', () => {
+      const line = `${DAY_LINE}Intention: Calm · Lesson: Rest\n`;
+      const both = review(two).replace('## Journal\n', `## Journal\n${line}`);
+      expect(both).toContain(`${line}${DAY_LINE}**Intention:**`);
+      expect(updateReview(both, review(two))).toBe(review(two));
+      expect(updateReview(both, review([]))).toBe(review([]));
+    });
+
+    it('keeps lines someone wrote themselves, also when they look like an answer', () => {
+      const own = [
+        `${DAY_LINE}Went to the sea`,
+        `${DAY_LINE}Lesson: pack a coat`,
+        '- **2027-01-06:** Lesson: Rest',
+        '- **2027-01-06:** Note: rain',
+      ].join('\n');
+      const mixed = old(review(two)).replace(/\n$/, `\n${own}\n`);
+      const next = updateReview(mixed, review(two));
+      expect(journalOf(next)).toBe(`${DAY_LINE}**Intention:** Calm · **Lesson:** Rest\n\n${own}\n`);
+      expect(updateReview(next, review(two))).toBe(next);
+      expect(journalOf(updateReview(next, review([])))).toBe(`${own}\n`);
+    });
+  });
+
+  describe('with a habit that is named like a section', () => {
+    const named = (habit: string, study: boolean, minutes = 60): string => {
+      const sections = { ...OFF, study };
+      const lookup = (date: string) =>
+        makeRecord(date, { habit: date < '2027-01-07' }, { study: [{ subject: 'os', minutes }] });
+      const goals = { weightGoal: null, stepGoal: null, sections };
+      return renderReviewMarkdown(computeRollup('2027-01-04', 'week', lookup, goals), look(habit, null, sections));
+    };
+    const rows = (text: string): string[] => text.match(/^\| (Study|No sugar) .*/gm)!;
+    const HABIT = '3/7 (43% · best streak 3) |';
+
+    it('keeps the row of the section when it is turned off', () => {
+      const saved = named('Study', true);
+      expect(rows(saved)).toEqual([`| Study | ${HABIT}`, '| Study | 7h total (os 7h) |']);
+      expect(updateReview(saved, named('Study', false))).toBe(saved);
+      expect(updateReview(saved, named('Study', true, 120))).toBe(named('Study', true, 120));
+    });
+
+    it('does not take the row of the habit for the section', () => {
+      const saved = named('Study', false);
+      expect(updateReview(saved, named('No sugar', false))).toBe(named('No sugar', false));
+      expect(rows(updateReview(saved, named('Study', true)))).toHaveLength(2);
+    });
+  });
+
+  it('keeps what it says about a section that was turned off since', () => {
+    const saved = review(tea);
+    expect(updateReview(saved, review(tea, OFF))).toBe(saved);
+    const half = updateReview(saved, review(tea, { ...OFF, study: true }));
+    expect(half.match(/^\| (Schedule|Spending|Study) .*/gm)).toEqual([
+      '| Study | 1h total (os 1h) |',
+      '| Schedule | — |',
+      '| Spending | ₹40 (1 day) |',
+    ]);
   });
 });

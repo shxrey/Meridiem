@@ -69,6 +69,22 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 
 ![Extra habits and mood on phones, dark and Light Paper](docs/screenshots/v03-pr2-phone.png)
 
+### Sections you can turn on & starter profiles (coming in `0.3.0`)
+All of these start off, so your new notes stay as they are until you want more.
+- **Starter profiles.** Pick **Minimal**, **Athlete**, **Student** or **Full** in Settings to set the sections in one click, then change any of them by hand. A profile also sets the sleep and water row and the meal history table. Notes you already have are never changed; **Meridiem: Add missing sections to today’s note** adds them to today when you ask.
+- **`## Schedule`.** Write `09:00–10:30 Graphs` (or `9-10:30`, `1-2:30pm`, or `11-1am` for a late night) and the day appears as a timeline above the list. Blocks that overlap get their own row.
+- **`## Study` and `#subject` tags.** Write `1.5h #dsa Graphs`, `45m #os` or `1h30 #dbms`. The Review adds it all up as **Hours by subject**. A tag also counts on a ticked task with a time, and on a scheduled block once it is over, unless you logged that subject yourself that day. The same session under **Study** and as a ticked task counts once, and scheduled blocks that overlap share their time, also when one runs past midnight into the next day.
+- **`## Expenses`.** Write the amount first: `120 eggs + chai`. Choose a currency and an optional monthly budget in Settings, and the Review shows what is gone and what each day left can cost, like `₹1,840 / ₹3,000`. Quick Capture gets an **Expense** tab, and there is a **Meridiem: Log an expense** command.
+- **`## Journal`.** Your own morning and evening prompts, such as `Intention`, `Gratitude`, `Win`, `Lesson` and `Tomorrow`. If you put `Win` or `Tomorrow` here, new notes no longer ask for it in the Check-in. Answers show up in the Review.
+- Saved reviews and CSV/JSON exports include all of it. New export columns come last, so existing ones keep their place.
+- Turning a section off only hides it. Your notes and the rows in reviews you already saved stay, and exports still include everything.
+
+| | |
+| :---: | :---: |
+| ![A schedule timeline, study time and expenses in a daily note](docs/screenshots/v03-pr3-sections.png) | ![Monthly budget and hours by subject in the Review](docs/screenshots/v03-pr3-review.png) |
+
+![Sections, Review and starter profiles on a phone](docs/screenshots/v03-pr3-phone.png)
+
 ### More screenshots
 
 | | |
@@ -146,7 +162,7 @@ dayRating:
 ## Pictures
 ```
 
-`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
+`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## Schedule`, `## Study`, `## Expenses` and `## Journal` are ordinary lists too, and only there if you turn them on. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
 
 ## Privacy
 
@@ -166,7 +182,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~163 KB, zero runtime dependencies)
+npm run build      # production main.js (~186 KB, zero runtime dependencies)
 ```
 
 ## License

@@ -2,6 +2,7 @@ import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import { chatEndpoint } from './core/estimate';
+import { readCurrency } from './core/expenses';
 import {
   MAX_EXTRA_HABITS,
   PRIMARY_HABIT_ID,
@@ -11,8 +12,10 @@ import {
 } from './core/habits';
 import { oneLine } from './core/markdown';
 import { readPresets } from './core/nutrition';
+import { PROFILES, currentProfile, profileSettings } from './core/profiles';
 import { readRecurringTasks, scheduleLabel } from './core/recurring';
 import { taskKey } from './core/rollover';
+import { readPrompts, readSections } from './core/sections';
 import { LINK } from './core/uri';
 import type MeridiemPlugin from './main';
 import type {
@@ -21,6 +24,7 @@ import type {
   MeridiemTheme,
   RecurringSchedule,
   RecurringTask,
+  SectionId,
   VisionProvider,
 } from './types';
 import { redraw } from './ui/dom';
@@ -51,10 +55,41 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   visionModel: '',
   extraHabits: [],
   recurringTasks: [],
+  sections: { schedule: false, study: false, expenses: false, journal: false },
+  currency: '$',
+  monthlyBudget: null,
+  morningPrompts: ['Intention', 'Gratitude'],
+  eveningPrompts: ['Win', 'Lesson', 'Tomorrow'],
 };
+
+const SECTION_SETTINGS: readonly { id: SectionId; name: string; desc: string }[] = [
+  {
+    id: 'schedule',
+    name: 'Schedule',
+    desc: 'Lines like “09:00–10:30 Graphs”, drawn as a timeline.',
+  },
+  {
+    id: 'study',
+    name: 'Study',
+    desc: 'Lines like “1.5h #dsa Graphs”, added up by subject in the review. A tag also counts on a scheduled block and on a ticked task with a time.',
+  },
+  {
+    id: 'expenses',
+    name: 'Expenses',
+    desc: 'Lines like “120 eggs + chai”, added up in the review.',
+  },
+  {
+    id: 'journal',
+    name: 'Journal',
+    desc: 'Your own prompts for the morning and the evening.',
+  },
+];
 
 const readProvider = (value: unknown): VisionProvider =>
   value === 'custom' ? 'custom' : 'gemini';
+
+const readBudget = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 
 export function readSettings(saved: unknown): MeridiemSettings {
   const partial = (saved as Partial<MeridiemSettings> | null) ?? {};
@@ -69,6 +104,11 @@ export function readSettings(saved: unknown): MeridiemSettings {
     visionModel: text(partial.visionModel),
     extraHabits: readHabitDefs(partial.extraHabits),
     recurringTasks: readRecurringTasks(partial.recurringTasks),
+    sections: readSections(partial.sections),
+    currency: readCurrency(partial.currency),
+    monthlyBudget: readBudget(partial.monthlyBudget),
+    morningPrompts: readPrompts(partial.morningPrompts, DEFAULT_SETTINGS.morningPrompts),
+    eveningPrompts: readPrompts(partial.eveningPrompts, DEFAULT_SETTINGS.eveningPrompts),
   };
   delete (settings as { geminiApiKey?: unknown }).geminiApiKey;
   return settings;
@@ -80,6 +120,7 @@ type NumberKey =
   | 'defaultCalorieTarget'
   | 'waterGoalL'
   | 'sleepGoalH'
+  | 'monthlyBudget'
   | 'defaultFocusMinutes';
 
 /** One saved item: its name, a quieter second line and a button. Returns the name's element. */
@@ -104,6 +145,7 @@ function listRow(
 
 export class MeridiemSettingTab extends PluginSettingTab {
   private links: HTMLElement | null = null;
+  private profiles: HTMLElement | null = null;
 
   constructor(
     app: App,
@@ -116,6 +158,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     this.noteSettings(containerEl);
+    this.sectionSettings(containerEl);
     this.appearanceSettings(containerEl);
     this.wallpaperSettings(containerEl);
     this.goalSettings(containerEl);
@@ -175,6 +218,98 @@ export class MeridiemSettingTab extends PluginSettingTab {
       );
   }
 
+  private sectionSettings(parent: HTMLElement): void {
+    new Setting(parent)
+      .setName('Daily note sections')
+      .setDesc(
+        'What new daily notes start with. Pick a starting point, which also sets the sleep and water row and the meal history table, then change what you like. Notes you already have stay as they are.',
+      )
+      .setHeading();
+    this.profiles = parent.createDiv({ cls: 'mr-setting-list' });
+    this.drawProfiles();
+
+    const box = parent.createDiv();
+    const draw = (): void => {
+      const { sections, currency } = this.plugin.settings;
+      for (const { id, name, desc } of SECTION_SETTINGS) {
+        new Setting(box)
+          .setName(name)
+          .setDesc(desc)
+          .addToggle((toggle) =>
+            toggle.setValue(sections[id]).onChange((value) => {
+              this.save({ sections: { ...this.plugin.settings.sections, [id]: value } });
+              this.drawProfiles();
+              redraw(box, draw);
+              const toggles = box.findAll('.checkbox-container input');
+              toggles[SECTION_SETTINGS.findIndex((item) => item.id === id)]?.focus();
+            }),
+          );
+        if (id === 'expenses' && sections.expenses) {
+          new Setting(box)
+            .setName('Currency')
+            .setDesc('Shown in front of every amount: $, ₹, € or a code. Your notes keep plain numbers.')
+            .addText((text) =>
+              text
+                .setPlaceholder(DEFAULT_SETTINGS.currency)
+                .setValue(currency)
+                .onChange((value) => this.save({ currency: readCurrency(value) })),
+            );
+          this.numberSetting(
+            box,
+            'monthlyBudget',
+            'Monthly budget',
+            'The review shows how much of it is gone. Optional.',
+          );
+        }
+        if (id === 'journal' && sections.journal) {
+          this.promptSetting(box, 'morningPrompts', 'Morning prompts');
+          this.promptSetting(box, 'eveningPrompts', 'Evening prompts');
+        }
+      }
+      if (!Object.values(sections).includes(true)) return;
+      new Setting(box)
+        .setName('Today’s note')
+        .setDesc('Add the sections above that it doesn’t have yet. Nothing in it is changed.')
+        .addButton((button) =>
+          button.setButtonText('Add sections').onClick(() => void this.plugin.addMissingSections()),
+        );
+    };
+    draw();
+  }
+
+  private promptSetting(
+    parent: HTMLElement,
+    key: 'morningPrompts' | 'eveningPrompts',
+    name: string,
+  ): void {
+    new Setting(parent)
+      .setName(name)
+      .setDesc('Separate them with commas. “Win” and “Tomorrow” move here from the check-in.')
+      .addText((text) =>
+        text
+          .setPlaceholder('None')
+          .setValue(this.plugin.settings[key].join(', '))
+          .onChange((value) => this.save({ [key]: readPrompts(value.split(',')) })),
+      );
+  }
+
+  private drawProfiles(): void {
+    const { profiles } = this;
+    if (!profiles) return;
+    redraw(profiles, () => {
+      const current = currentProfile(this.plugin.settings);
+      for (const profile of PROFILES) {
+        const inUse = profile === current;
+        const name = listRow(profiles, profile.name, profile.about, inUse ? 'In use' : 'Use', () => {
+          this.save(profileSettings(profile));
+          // Sleep, water and the meals table have switches of their own further down.
+          redraw(this.containerEl, () => this.display());
+        });
+        name.closest('.mr-setting-row')?.toggleClass('is-current', inUse);
+      }
+    });
+  }
+
   private appearanceSettings(parent: HTMLElement): void {
     const { settings } = this.plugin;
     new Setting(parent).setName('Appearance').setHeading();
@@ -213,7 +348,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(settings.showSleepAndWater)
-          .onChange((value) => this.save({ showSleepAndWater: value })),
+          .onChange((value) => {
+            this.save({ showSleepAndWater: value });
+            this.drawProfiles();
+          }),
       );
   }
 
@@ -479,7 +617,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(settings.logMealHistory)
-          .onChange((value) => this.save({ logMealHistory: value })),
+          .onChange((value) => {
+            this.save({ logMealHistory: value });
+            this.drawProfiles();
+          }),
       );
 
     const server: Setting[] = [];
