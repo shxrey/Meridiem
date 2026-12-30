@@ -2,7 +2,8 @@
 import type { SectionId } from '../types';
 import { HEADING, readBlocks, sectionKey } from './markdown';
 
-type Section = 'big3' | 'todo' | 'checkin' | SectionId;
+/** Pictures are read a paragraph at a time, not by the line: see `readPictures`. */
+type Section = 'big3' | 'todo' | 'checkin' | Exclude<SectionId, 'pictures'>;
 
 export type LineRole = `${Section}-${'heading' | 'row'}`;
 

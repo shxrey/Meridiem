@@ -50,7 +50,7 @@ export function isDailyFrontmatter(raw: Record<string, unknown> | null | undefin
 }
 
 const NO_SECTIONS: NotePlan = {
-  sections: { schedule: false, study: false, expenses: false, journal: false },
+  sections: { schedule: false, study: false, expenses: false, journal: false, pictures: false },
   morningPrompts: [],
   eveningPrompts: [],
 };

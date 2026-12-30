@@ -1,18 +1,14 @@
-import {
-  Prec,
-  RangeSetBuilder,
-  StateField,
-  type EditorState,
-  type Extension,
-} from '@codemirror/state';
+import { Prec, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import {
   MarkdownRenderChild,
+  MarkdownView,
   editorInfoField,
   editorLivePreviewField,
   type MarkdownPostProcessorContext,
   type TFile,
 } from 'obsidian';
+import { readPictures, type Picture } from '../core/pictures';
 import { readBlock, type TimeBlock } from '../core/schedule';
 import { sectionTotal } from '../core/sections';
 import { big3Marker, classifyLines, isDailyText, type LineRole } from '../core/tasks';
@@ -91,6 +87,44 @@ class TimelineWidget extends WidgetType {
   }
 }
 
+class StripWidget extends WidgetType {
+  private readonly key: string;
+
+  constructor(
+    private readonly plugin: MeridiemPlugin,
+    private readonly file: TFile,
+    private readonly pictures: readonly Picture[],
+  ) {
+    super();
+    this.key = JSON.stringify(pictures);
+  }
+
+  override eq(other: StripWidget): boolean {
+    return other.file === this.file && other.key === this.key;
+  }
+
+  override get estimatedHeight(): number {
+    return this.pictures.length > 0 ? 134 : 74;
+  }
+
+  override toDOM(): HTMLElement {
+    return this.plugin.photos.mount(this.file, this.pictures, true);
+  }
+
+  /** Keeps the row as it is, scrolled where it was, when a picture is added or taken away. */
+  override updateDOM(dom: HTMLElement): boolean {
+    return this.plugin.photos.update(dom, this.file, this.pictures);
+  }
+
+  override destroy(dom: HTMLElement): void {
+    this.plugin.photos.unmount(dom);
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** What a section adds up to, beside its heading. */
 class TotalWidget extends WidgetType {
   constructor(private readonly text: string) {
@@ -107,23 +141,51 @@ class TotalWidget extends WidgetType {
 }
 
 interface SectionDecorations {
-  /** The settings these were drawn for. */
+  /** The settings these were drawn for, and whether there is a strip. */
   look: string;
   all: DecorationSet;
   chips: DecorationSet;
+  /** Where the lines are that hold nothing but pictures. */
+  pictures: readonly Span[];
 }
 
+interface Span {
+  from: number;
+  to: number;
+}
+
+/** Whether the cursor or a selection reaches into a part of the text. */
+const isTouched = (state: EditorState, { from, to }: Span): boolean =>
+  state.selection.ranges.some((range) => range.from <= to && range.to >= from);
+
+const touched = (state: EditorState, spans: readonly Span[]): string =>
+  spans.map((span) => isTouched(state, span)).join();
+
+/**
+ * The note that a strip belongs in. Its pictures fold away, so this goes by what the styling goes by:
+ * a note with a typo in its properties has no styling, and would show neither.
+ */
+function stripNote(state: EditorState, { settings, notes }: MeridiemPlugin): TFile | null {
+  const info = state.field(editorInfoField, false);
+  // Only a view of its own has room for one. On a canvas, pictures stay where they are.
+  if (!settings.sections.pictures || !(info instanceof MarkdownView)) return null;
+  return info.file && notes.isDaily(info.file) ? info.file : null;
+}
+
+const lookOf = (state: EditorState, plugin: MeridiemPlugin): string =>
+  plugin.sectionLook() + String(stripNote(state, plugin) !== null);
 
 function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
-  const look = plugin.sectionLook();
+  const look = lookOf(state, plugin);
   if (!state.field(editorLivePreviewField, false) || !isDailyDoc(state.doc)) {
-    return { look, all: Decoration.none, chips: Decoration.none };
+    return { look, all: Decoration.none, chips: Decoration.none, pictures: [] };
   }
   const { sections, currency } = plugin.settings;
   const lines = state.doc.toString().split('\n');
   const roles = classifyLines(lines);
-  const all = new RangeSetBuilder<Decoration>();
-  const chips = new RangeSetBuilder<Decoration>();
+  const all: Range<Decoration>[] = [];
+  const chips: Range<Decoration>[] = [];
+  const file = state.field(editorInfoField, false)?.file;
   const checkin = roles.indexOf('checkin-heading');
   const rows = (role: LineRole): string[] => lines.filter((_, index) => roles[index] === role);
 
@@ -134,9 +196,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
     if (role === 'schedule-heading' && isFirst && sections.schedule) {
       const blocks = rows('schedule-row').flatMap((row) => readBlock(row) ?? []);
       const widget = new TimelineWidget(blocks);
-      if (blocks.length > 0) {
-        all.add(line.to, line.to, Decoration.widget({ widget, block: true, side: 1 }));
-      }
+      if (blocks.length > 0) all.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to));
     }
     const summed =
       role === 'study-heading' && sections.study
@@ -146,8 +206,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
           : null;
     const total = summed && isFirst ? sectionTotal(summed, rows(summed), currency) : '';
     if (total) {
-      const widget = new TotalWidget(total);
-      all.add(line.to, line.to, Decoration.widget({ widget, side: 1 }));
+      all.push(Decoration.widget({ widget: new TotalWidget(total), side: 1 }).range(line.to));
     }
     const rowClass = LINE_CLASS[role];
     if (rowClass) {
@@ -156,22 +215,45 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
         roles[index - 1] !== role && 'is-first',
         roles[index + 1] !== role && 'is-last',
       ];
-      const row = Decoration.line({ class: edges.filter(Boolean).join(' ') });
-      all.add(line.from, line.from, row);
+      all.push(Decoration.line({ class: edges.filter(Boolean).join(' ') }).range(line.from));
     }
     const marker = role === 'big3-row' ? big3Marker(line.text) : null;
     if (marker) {
       const chip = Decoration.replace({ widget: new ChipWidget(marker.label) });
-      all.add(line.from + marker.from, line.from + marker.to, chip);
-      chips.add(line.from + marker.from, line.from + marker.to, chip);
+      chips.push(chip.range(line.from + marker.from, line.from + marker.to));
     }
-    const file = state.field(editorInfoField, false)?.file;
     if (index === checkin && file) {
       const widget = new CheckinWidget(plugin, file);
-      all.add(line.to, line.to, Decoration.widget({ widget, block: true, side: 1 }));
+      all.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to));
     }
   });
-  return { look, all: all.finish(), chips: chips.finish() };
+
+  const spans: Span[] = [];
+  const note = stripNote(state, plugin);
+  if (note) {
+    const { heading, pictures, blocks, at } = readPictures(lines);
+    const unfolded = new Set(at);
+    if (heading >= 0) {
+      const widget = new StripWidget(plugin, note, pictures);
+      all.push(Decoration.widget({ widget, block: true, side: 1 }).range(state.doc.line(heading + 1).to));
+    }
+    for (const [first, last] of blocks) {
+      const span = { from: state.doc.line(first + 1).from, to: state.doc.line(last + 1).to };
+      spans.push(span);
+      if (isTouched(state, span)) continue;
+      all.push(Decoration.replace({ block: true }).range(span.from, span.to));
+      for (let index = first; index <= last; index += 1) unfolded.delete(index);
+    }
+    for (const index of unfolded) {
+      all.push(Decoration.line({ class: 'mr-small-pictures' }).range(state.doc.line(index + 1).from));
+    }
+  }
+  return {
+    look,
+    all: Decoration.set([...all, ...chips], true),
+    chips: Decoration.set(chips),
+    pictures: spans,
+  };
 }
 
 /** Live Preview: section styling, Big 3 chips and the check-in panel. */
@@ -182,7 +264,12 @@ export function sectionDecorations(plugin: MeridiemPlugin): Extension {
       const modeChanged =
         transaction.startState.field(editorLivePreviewField, false) !==
         transaction.state.field(editorLivePreviewField, false);
-      const changed = transaction.docChanged || modeChanged || value.look !== plugin.sectionLook();
+      const changed =
+        transaction.docChanged ||
+        modeChanged ||
+        value.look !== lookOf(transaction.state, plugin) ||
+        // The cursor went into a block of pictures, or came out of one.
+        touched(transaction.startState, value.pictures) !== touched(transaction.state, value.pictures);
       return changed ? build(transaction.state, plugin) : value;
     },
     provide: (self) => [
@@ -194,17 +281,48 @@ export function sectionDecorations(plugin: MeridiemPlugin): Extension {
   return Prec.high(field);
 }
 
-class CheckinChild extends MarkdownRenderChild {
+/** Lets the editor in a view catch up once the view is styled as a daily note, or no longer is. */
+export function nudgeEditor(contentEl: HTMLElement): void {
+  EditorView.findFromDOM(contentEl)?.dispatch({});
+}
+
+/** Something that is taken down together with the part of the note it is in. */
+class ReadingChild extends MarkdownRenderChild {
   constructor(
-    private readonly plugin: MeridiemPlugin,
-    panel: HTMLElement,
+    el: HTMLElement,
+    private readonly unmount: (el: HTMLElement) => void,
   ) {
-    super(panel);
+    super(el);
   }
 
   override onunload(): void {
-    this.plugin.unmountCheckin(this.containerEl);
+    this.unmount(this.containerEl);
     this.containerEl.remove();
+  }
+}
+
+/** The parts of rendered notes that have pictures, and how to ask which lines they are now. */
+const pictureParts = new Map<HTMLElement, MarkdownPostProcessorContext>();
+
+/**
+ * Folds the pictures that the strip shows. Obsidian keeps a part as it is until its own text changes,
+ * while the heading above it can come and go, so this looks at all of them again.
+ */
+export function foldPictures({ settings }: MeridiemPlugin): void {
+  let read = '';
+  let { blocks, at } = readPictures([]);
+  for (const [el, context] of pictureParts) {
+    const info = context.getSectionInfo(el);
+    if (!info) continue;
+    const { text, lineStart, lineEnd } = info;
+    if (text !== read) {
+      read = text;
+      ({ blocks, at } = readPictures(settings.sections.pictures ? text.split('\n') : []));
+    }
+    const folds = blocks.some(([first, last]) => lineStart >= first && lineEnd <= last);
+    const isSmall = !folds && at.some((line) => line >= lineStart && line <= lineEnd);
+    el.toggleClass('mr-picture-block', folds);
+    el.toggleClass('mr-small-pictures', isSmall);
   }
 }
 
@@ -235,11 +353,29 @@ export function decorateReading(
     const total = on ? sectionTotal(role, rows(role), currency) : '';
     if (total) el.createDiv(totalInfo(total));
   }
-  if (!roles.includes('checkin-heading')) return;
-
   const file = plugin.app.vault.getFileByPath(context.sourcePath);
   if (!file) return;
-  const panel = plugin.mountCheckin(file);
-  el.append(panel);
-  context.addChild(new CheckinChild(plugin, panel));
+  const mount = (part: HTMLElement, unmount: (part: HTMLElement) => void): void => {
+    el.append(part);
+    context.addChild(new ReadingChild(part, unmount));
+  };
+  if (roles.includes('checkin-heading')) {
+    mount(plugin.mountCheckin(file), (panel) => plugin.unmountCheckin(panel));
+  }
+  if (sections.pictures) {
+    const { heading, pictures } = readPictures(info.text.split('\n'));
+    if (heading >= info.lineStart && heading <= info.lineEnd) {
+      mount(plugin.photos.mount(file, pictures, false), (strip) => {
+        plugin.photos.unmount(strip);
+        foldPictures(plugin);
+      });
+    }
+  }
+  if (!pictureParts.has(el) && el.querySelector('img, .internal-embed')) {
+    pictureParts.set(el, context);
+    const part = new MarkdownRenderChild(el);
+    part.register(() => pictureParts.delete(el));
+    context.addChild(part);
+  }
+  foldPictures(plugin);
 }

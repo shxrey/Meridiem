@@ -16,7 +16,7 @@ import {
 } from './core/timer';
 import { metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
-import { decorateReading, sectionDecorations } from './editor/sections';
+import { decorateReading, foldPictures, nudgeEditor, sectionDecorations } from './editor/sections';
 import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
 import type { IsoDate, MeridiemSettings, ReviewPeriod } from './types';
 import { AlmanacView, type AlmanacHost } from './ui/almanacView';
@@ -27,6 +27,7 @@ import { applyPalette } from './ui/dom';
 import { NoteHeader } from './ui/header';
 import type { FieldActions } from './ui/hud';
 import { MealModal, type MealHost } from './ui/mealModal';
+import { Photos } from './ui/photos';
 import { MeridiemReviewView, REVIEW_VIEW_TYPE, type ReviewState } from './ui/reviewView';
 import { MeridiemSidebarView, SIDEBAR_VIEW_TYPE } from './ui/sidebarView';
 import { FocusTimer } from './ui/timer';
@@ -39,6 +40,7 @@ export default class MeridiemPlugin extends Plugin {
   notes!: DailyNotes;
   wallpapers!: Wallpapers;
   device!: DeviceStorage;
+  photos!: Photos;
   private store!: FrontmatterStore<TFile>;
   private timer!: FocusTimer;
   private statusEl: HTMLElement | null = null;
@@ -75,6 +77,7 @@ export default class MeridiemPlugin extends Plugin {
       onError: (file, error) => this.saveFailed(file, error),
     });
     this.notes = new DailyNotes(this.app, settings, this.store);
+    this.photos = new Photos(this);
     const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, pluginDir);
 
@@ -124,6 +127,7 @@ export default class MeridiemPlugin extends Plugin {
     void this.store.flushAll();
     for (const view of [...this.headers.keys()]) this.removeHeader(view);
     this.checkins.clear();
+    this.photos.destroy();
     this.rerenderReading();
   }
 
@@ -472,6 +476,9 @@ export default class MeridiemPlugin extends Plugin {
           return [...(await this.notes.loadRange(dates)).values()].filter(hasEntry);
         }),
       getAccentFor: async (date) => (await this.wallpapers.forDay(date)).palette,
+      findPicture: (picture, date) => this.photos.files.find(picture, this.notes.path(date)),
+      photoVersion: (file) => this.photos.thumbnails.versionOf(file),
+      watchThumbnails: (scroller) => this.photos.thumbnails.watch(scroller),
     };
   }
 
@@ -481,7 +488,7 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   /** One Meridiem dialog at a time, in the current theme and today's accent. */
-  private openModal(modal: Modal): void {
+  openModal(modal: Modal): void {
     this.closeModal();
     this.modal = modal;
     modal.modalEl.toggleClass('mr-theme-light', this.settings.theme === 'light-paper');
@@ -717,11 +724,24 @@ export default class MeridiemPlugin extends Plugin {
     const queue = (): void => this.queueSync();
     this.registerEvent(workspace.on('layout-change', queue));
     this.registerEvent(workspace.on('file-open', queue));
+    this.registerEvent(workspace.on('editor-paste', (...args) => this.photos.take(...args)));
+    this.registerEvent(workspace.on('editor-drop', (...args) => this.photos.take(...args)));
     this.registerEvent(vault.on('create', queue));
     this.registerEvent(vault.on('rename', queue));
     this.registerEvent(
+      vault.on('modify', (file) => {
+        // A photo that was edited. Notes come in below, once Obsidian has read them again.
+        if (!(file instanceof TFile) || file.extension === 'md') return;
+        this.photos.thumbnails.forget(file);
+        this.queueSync();
+      }),
+    );
+    this.registerEvent(
       vault.on('delete', (file) => {
-        if (file instanceof TFile) this.store.forget(file);
+        if (file instanceof TFile) {
+          this.store.forget(file);
+          this.photos.thumbnails.forget(file);
+        }
         this.queueSync();
       }),
     );
@@ -786,6 +806,7 @@ export default class MeridiemPlugin extends Plugin {
         header = new NoteHeader(this, view.file, view.contentEl);
         this.headers.set(view, header);
         view.contentEl.addClass('mr-scope');
+        nudgeEditor(view.contentEl);
       }
       view.contentEl.toggleClass('mr-theme-light', isLight);
       header.attach(host);
@@ -800,6 +821,8 @@ export default class MeridiemPlugin extends Plugin {
     for (const { panel, file } of this.checkins.values()) {
       panel.update(this.notes.read(file), this.settings);
     }
+    this.photos.refresh();
+    foldPictures(this);
     this.updateStatusBar();
     this.refreshViews();
   }
@@ -809,6 +832,7 @@ export default class MeridiemPlugin extends Plugin {
     this.headers.delete(view);
     view.contentEl.removeClass('mr-scope');
     view.contentEl.removeClass('mr-theme-light');
+    nudgeEditor(view.contentEl);
   }
 
   private rerenderReading(): void {

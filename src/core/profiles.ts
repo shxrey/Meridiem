@@ -10,7 +10,7 @@ export interface Profile extends ProfileSettings {
   about: string;
 }
 
-const OFF = { schedule: false, study: false, expenses: false, journal: false };
+const OFF = { schedule: false, study: false, expenses: false, journal: false, pictures: false };
 
 /** Starting points for what a day's note has. They never touch goals, habits, tasks or notes. */
 export const PROFILES: readonly Profile[] = [
@@ -31,14 +31,14 @@ export const PROFILES: readonly Profile[] = [
   {
     name: 'Student',
     about: 'Schedule, study hours by subject, and spending.',
-    sections: { schedule: true, study: true, expenses: true, journal: false },
+    sections: { ...OFF, schedule: true, study: true, expenses: true },
     showSleepAndWater: false,
     logMealHistory: false,
   },
   {
     name: 'Full',
-    about: 'Everything, with a morning and evening journal.',
-    sections: { schedule: true, study: true, expenses: true, journal: true },
+    about: 'Everything, with a morning and evening journal and photos.',
+    sections: { schedule: true, study: true, expenses: true, journal: true, pictures: true },
     showSleepAndWater: true,
     logMealHistory: true,
   },
@@ -52,8 +52,8 @@ export function profileSettings(profile: Profile): ProfileSettings {
 /** The profile these settings still match, or `null` once something was changed by hand. */
 export function currentProfile(settings: ProfileSettings): Profile | null {
   const key = ({ sections, showSleepAndWater, logMealHistory }: ProfileSettings): string => {
-    const { schedule, study, expenses, journal } = sections;
-    return [schedule, study, expenses, journal, showSleepAndWater, logMealHistory].join();
+    const { schedule, study, expenses, journal, pictures } = sections;
+    return [schedule, study, expenses, journal, pictures, showSleepAndWater, logMealHistory].join();
   };
   return PROFILES.find((profile) => key(profile) === key(settings)) ?? null;
 }

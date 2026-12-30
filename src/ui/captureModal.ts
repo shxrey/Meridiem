@@ -12,7 +12,7 @@ import type {
   MeridiemSettings,
   NumberField,
 } from '../types';
-import { ChoiceRow, nameControl } from './dom';
+import { ChoiceRow, nameControl, offerRetry } from './dom';
 
 export interface CaptureHost {
   getSettings(): MeridiemSettings;
@@ -295,22 +295,9 @@ export class QuickCaptureModal extends Modal {
         console.error('Meridiem: quick capture failed', error);
         const problem = `Meridiem couldn't add “${text}”.`;
         if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
-        else this.offerRetry(problem, retry);
+        else offerRetry(problem, retry);
       },
     );
-  }
-
-  private offerRetry(problem: string, retry: () => void): void {
-    const message = createFragment((el) => {
-      el.createDiv({ text: problem });
-      const button = el.createEl('button', {
-        cls: 'mr-notice-retry',
-        text: 'Try again',
-        attr: { type: 'button' },
-      });
-      button.addEventListener('click', retry); // Any click on a notice also closes it.
-    });
-    new Notice(message, 0);
   }
 
   private renderMetricsTab(parent: HTMLElement): void {

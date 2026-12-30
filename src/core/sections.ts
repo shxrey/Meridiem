@@ -1,10 +1,17 @@
 import { formatMoney, sumExpenses } from './expenses';
-import { findLevel2Heading, insertSection } from './markdown';
+import { findLevel2Heading, findShownHeading, insertSection } from './markdown';
+import { readProse } from './prose';
 import { readStudy, toHours } from './study';
 import { checkinAsks, type LineRole } from './tasks';
 import type { SectionId } from '../types';
 
-export const SECTION_IDS: readonly SectionId[] = ['schedule', 'study', 'expenses', 'journal'];
+export const SECTION_IDS: readonly SectionId[] = [
+  'schedule',
+  'study',
+  'expenses',
+  'journal',
+  'pictures',
+];
 
 /** What a note is written with, besides the parts every note has. */
 export interface NotePlan {
@@ -18,6 +25,7 @@ const TITLES: Record<SectionId, string> = {
   study: 'Study',
   expenses: 'Expenses',
   journal: 'Journal',
+  pictures: 'Pictures',
 };
 
 /** The order sections go in. A new one is put in front of the next of these that a note has. */
@@ -60,6 +68,7 @@ export function readSections(raw: unknown): Record<SectionId, boolean> {
     study: on('study'),
     expenses: on('expenses'),
     journal: on('journal'),
+    pictures: on('pictures'),
   };
 }
 
@@ -83,8 +92,13 @@ export function addSections(text: string, plan: NotePlan): { text: string; added
   const added: string[] = [];
   let next = text;
   for (const id of SECTION_IDS) {
-    if (!plan.sections[id] || findLevel2Heading(next.split(/\r?\n/), id) >= 0) continue;
-    const body = id === 'journal' ? journalLines(plan, next) : ['- '];
+    if (!plan.sections[id]) continue;
+    const lines = next.split(/\r?\n/);
+    // Only photos are left out when they are in a comment, so a heading for them doesn't count there.
+    const heading =
+      id === 'pictures' ? findShownHeading(readProse(lines), id) : findLevel2Heading(lines, id);
+    if (heading >= 0) continue;
+    const body = id === 'journal' ? journalLines(plan, next) : id === 'pictures' ? [] : ['- '];
     next = insertSection(next, [`## ${TITLES[id]}`, ...body], sectionsAfter(id));
     added.push(TITLES[id]);
   }
