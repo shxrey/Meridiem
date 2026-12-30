@@ -85,6 +85,21 @@ All of these start off, so your new notes stay as they are until you want more.
 
 ![Sections, Review and starter profiles on a phone](docs/screenshots/v03-pr3-phone.png)
 
+### Photo strip & Photo Wall (coming in `0.3.0`)
+Off until you turn on **Pictures** in Settings or pick the **Full** profile.
+- **A strip in your note.** The images under `## Pictures` show as one row of thumbnails with their captions, in Live Preview and in Reading view. The note keeps ordinary links, `![[photo.jpg|caption]]` or `![caption](photo.jpg)`. A picture with text beside it also stays in its line, only smaller.
+- **A closer look.** Click a photo to see it large. Zoom with the wheel, two fingers or a tap, and move on with the arrow keys or a swipe. **Edit link** goes to its line in the note, and **Open file** to the photo itself. `Ctrl`/`Cmd`-click opens the file straight away.
+- **Add photos** by pasting or dropping them into the section, or with the button at the end of the row. Phones get one button for the camera and one for the gallery. A photo is saved first and linked after that, so a save that fails never leaves a broken link behind. A file that isn't a photo is turned away, whatever its name says.
+- **Your choice of folder.** New photos go where Obsidian keeps attachments, or into a folder you pick, such as `Photos/Daily`. They are named after the day, like `2026-12-30-canal.jpg`, and never replace a file that is already there. Photos that Obsidian can't show, such as an iPhone's HEIC, are saved as a JPEG if your device can open them.
+- **Photo Wall.** The month and year reviews get a **Photos** tab with a tile for every day that has photos: the first one, the date, the day's alias, and how many there are. Click a tile to open that day's note. Thumbnails are made as you scroll and never saved.
+- Highlights show how many photos a day has, and exports list them in a new last column.
+
+| | |
+| :---: | :---: |
+| ![The Pictures strip in a daily note](docs/screenshots/v03-pr4-strip.png) | ![The Photo Wall in the monthly review](docs/screenshots/v03-pr4-wall.png) |
+
+![The strip, a photo up close and the Photo Wall on a phone](docs/screenshots/v03-pr4-phone.png)
+
 ### More screenshots
 
 | | |
@@ -162,7 +177,7 @@ dayRating:
 ## Pictures
 ```
 
-`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## Schedule`, `## Study`, `## Expenses` and `## Journal` are ordinary lists too, and only there if you turn them on. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
+`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## Schedule`, `## Study`, `## Expenses` and `## Journal` are ordinary lists too, and only there if you turn them on. `## Pictures` holds ordinary image links, with the strip on or off. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
 
 ## Privacy
 
@@ -174,6 +189,8 @@ No accounts, no telemetry, nothing sent anywhere. Network calls only occur when 
 
 Meal photos are shrunk in memory before they are sent, and are never saved in your vault. Imports are read on your device.
 
+Photos you add under `## Pictures` are saved in your vault and go nowhere else. If a note links to a picture on the web, the strip loads it from there, just as Obsidian does without it. The Photo Wall never does.
+
 ## Development
 
 ```bash
@@ -182,7 +199,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~186 KB, zero runtime dependencies)
+npm run build      # production main.js (~210 KB, zero runtime dependencies)
 ```
 
 ## License

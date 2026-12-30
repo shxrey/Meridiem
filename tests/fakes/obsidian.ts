@@ -2,7 +2,9 @@
 export class TFile {
   path = '';
   basename = '';
+  extension = '';
   stat = { mtime: 0 };
+  parent = { path: '' };
 }
 
 export class Notice {

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFile } from 'obsidian';
 import { noteContent } from '../src/core/daily';
 import { computeRollup } from '../src/core/rollups';
+import { readSections } from '../src/core/sections';
+import type { MeridiemSettings } from '../src/types';
 import { fakeVault } from './fakes/vault';
 
 const TODAY = '2027-01-05';
@@ -192,8 +194,141 @@ describe('a late message about an older version of a note', () => {
   });
 });
 
+describe('new photos', () => {
+  /** What a JPEG starts with, unless it says otherwise. */
+  const photo = (name: string, start = '\xff\xd8\xff\xe0'): File =>
+    new File([Uint8Array.from(`${start} ${name}`, (char) => char.charCodeAt(0))], name);
+  const open = async (more: Partial<MeridiemSettings> = {}) => {
+    const vault = fakeVault({ ...settings, ...more });
+    await vault.plugin.onload();
+    vault.getReady();
+    const note = (await vault.add(NOTE, '## Pictures\n')) as unknown as TFile;
+    const { files } = vault.plugin.photos;
+    return { vault, note, files, add: (...photos: File[]) => files.add(note, photos) };
+  };
+  const done = { problems: [], unlinked: [] };
+
+  it('go where Obsidian puts attachments, named after the day, and are linked in one go', async () => {
+    const { vault, add } = await open();
+    const png = photo('image.png', '\x89PNG\r\n\x1a\n');
+    expect(await add(photo('Lake (1).JPG'), photo('not really.png'), png)).toEqual(done);
+    expect(vault.text(NOTE)).toBe(
+      [
+        '## Pictures',
+        '![[Attachments/2027-01-05-Lake-1.jpg]]',
+        '![[Attachments/2027-01-05-not-really.jpg]]',
+        '![[Attachments/2027-01-05-1000.png]]',
+        '',
+        '',
+      ].join('\n'),
+    );
+    expect(vault.text('Attachments/2027-01-05-Lake-1.jpg')).toBe('\xff\xd8\xff\xe0 Lake (1).JPG');
+  });
+
+  it('go in the folder from the settings, and never replace a file that is there', async () => {
+    const { vault, add } = await open({ photoFolder: 'Life/Photos' });
+    for (let time = 0; time < 3; time += 1) expect(await add(photo('a.jpg'))).toEqual(done);
+    const saved = ['', '-2', '-3'].map((copy) => `Life/Photos/2027-01-05-a${copy}.jpg`);
+    expect(vault.paths()).toEqual([NOTE, ...saved]);
+    expect(vault.text(NOTE)).toBe(`## Pictures\n${saved.map((path) => `![[${path}]]\n`).join('')}\n`);
+  });
+
+  it('never go outside the vault, whatever the settings file says', async () => {
+    for (const photoFolder of ['../elsewhere', 'C:/Photos', '.obsidian/plugins']) {
+      const { vault, add } = await open({ photoFolder });
+      expect(await add(photo('a.jpg'))).toEqual(done);
+      expect(vault.paths()).toEqual([NOTE, 'Attachments/2027-01-05-a.jpg']);
+    }
+  });
+
+  it('leave no link behind when they cannot be saved', async () => {
+    const { vault, add } = await open();
+    vault.broken.add('photos');
+    expect(await add(photo('a.jpg'), photo(''))).toEqual({
+      ...done,
+      problems: [
+        "“a.jpg” couldn't be saved. Check the photo folder in settings.",
+        "That file couldn't be saved. Check the photo folder in settings.",
+      ],
+    });
+    expect(vault.text(NOTE)).toBe('## Pictures\n');
+    vault.broken.clear();
+    expect(await add(photo('a.jpg'))).toEqual(done); // One that goes wrong doesn't stop the next.
+    expect(vault.text(NOTE)).toContain('![[Attachments/2027-01-05-a.jpg]]');
+  });
+
+  it('are added without the files beside them that are too large or not photos', async () => {
+    const { vault, add } = await open();
+    const huge = Object.defineProperty(photo('huge.jpg'), 'size', { value: 51 * 2 ** 20 });
+    const { problems } = await add(
+      photo('notes.pdf', '%PDF-1.4'),
+      photo('broken.heic', 'nothing'),
+      huge,
+      photo('a.jpg'),
+    );
+    expect(problems).toEqual([
+      "“notes.pdf” isn't a photo.",
+      "“broken.heic” can't be opened here. Save it as a JPEG or PNG and try again.",
+      '“huge.jpg” is over 50 MB.',
+    ]);
+    expect(vault.text(NOTE)).toBe('## Pictures\n![[Attachments/2027-01-05-a.jpg]]\n\n');
+    expect(vault.paths()).toHaveLength(2);
+  });
+
+  it('stay when only the link goes wrong, which can be tried again', async () => {
+    const { vault, note, files, add } = await open();
+    vault.broken.add('notes');
+    const { problems, unlinked } = await add(photo('a.jpg'), photo('b.jpg'));
+    expect(problems).toEqual([]);
+    expect(unlinked.map(({ path }) => path)).toEqual([
+      'Attachments/2027-01-05-a.jpg',
+      'Attachments/2027-01-05-b.jpg',
+    ]);
+    expect(await files.link(note, unlinked)).toBe(false);
+    expect(vault.text(NOTE)).toBe('## Pictures\n');
+    vault.broken.clear();
+    expect(await files.link(note, unlinked)).toBe(true);
+    expect(vault.text(NOTE)).toBe(
+      '## Pictures\n![[Attachments/2027-01-05-a.jpg]]\n![[Attachments/2027-01-05-b.jpg]]\n\n',
+    );
+    expect(vault.paths()).toHaveLength(3);
+  });
+
+  it('are all linked when two lots are added at once', async () => {
+    const { vault, add } = await open({ photoFolder: 'Photos' });
+    expect(await Promise.all([add(photo('a.jpg')), add(photo('a.jpg'), photo('b.jpg'))])).toEqual([done, done]);
+    expect(vault.text(NOTE)).toBe(
+      '## Pictures\n![[Photos/2027-01-05-a.jpg]]\n![[Photos/2027-01-05-a-2.jpg]]\n![[Photos/2027-01-05-b.jpg]]\n\n',
+    );
+  });
+
+  it('are drawn again when another app changes one', async () => {
+    const { vault, add } = await open();
+    await add(photo('a.jpg'));
+    vi.stubGlobal('window', { ...window, requestAnimationFrame: (run: () => void) => (run(), 0) });
+    const drawn = vault.countRefreshes();
+    vault.touch(NOTE);
+    expect(drawn()).toBe(0); // A note waits until Obsidian has read it again.
+    vault.touch('Attachments/2027-01-05-a.jpg');
+    expect(drawn()).toBe(1);
+  });
+
+  it('are linked as far as it got when the plugin is turned off halfway', async () => {
+    const { vault, add } = await open();
+    const first = photo('a.jpg');
+    const read = first.arrayBuffer.bind(first);
+    first.arrayBuffer = () => {
+      vault.plugin.photos.destroy();
+      return read();
+    };
+    expect(await add(first, photo('b.jpg'))).toEqual(done);
+    expect(vault.paths()).toEqual([NOTE, 'Attachments/2027-01-05-a.jpg']);
+    expect(vault.text(NOTE)).toBe('## Pictures\n![[Attachments/2027-01-05-a.jpg]]\n\n');
+  });
+});
+
 describe('optional sections', () => {
-  const sections = { schedule: false, study: false, expenses: false, journal: false };
+  const sections = readSections(null);
   const note = `${noteContent(TODAY)}
 ## Schedule
 - 09:00-10:02 #os Paging

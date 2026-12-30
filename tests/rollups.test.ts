@@ -55,12 +55,13 @@ function makeRecord(
     spent: null,
     study: [],
     journal: [],
+    pictures: [],
     ...extra,
   };
 }
 
-const ON = { schedule: true, study: true, expenses: true, journal: true };
-const OFF = { schedule: false, study: false, expenses: false, journal: false };
+const ON = { schedule: true, study: true, expenses: true, journal: true, pictures: true };
+const OFF = { schedule: false, study: false, expenses: false, journal: false, pictures: false };
 
 const look = (habitLabel: string, monthlyBudget: number | null = null, sections = ON) => ({
   habitLabel,
@@ -597,6 +598,9 @@ describe('spending, study and journal', () => {
     expect(hasEntry(makeRecord('2027-01-04', {}, { schedule }))).toBe(true);
     expect(hasEntry(makeRecord('2027-01-04', {}, { study: [{ subject: 'os', minutes: 5 }] }))).toBe(true);
     expect(hasEntry(makeRecord('2027-01-04', {}, { journal: [{ prompt: 'A', text: 'b' }] }))).toBe(true);
+    const pictures = [{ target: 'a.png', caption: '', web: false }];
+    expect(hasEntry(makeRecord('2027-01-04', {}, { pictures }))).toBe(true);
+    expect(shownRecord(makeRecord('2027-01-04', {}, { pictures }), { ...ON, pictures: false }).pictures).toEqual([]);
   });
 
   it('adds up over the period', () => {

@@ -1,8 +1,10 @@
-import { ItemView, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, type TFile, type WorkspaceLeaf } from 'obsidian';
+import type { Picture } from '../core/pictures';
 import type { DayRecord, PeriodSummary } from '../core/rollups';
 import type { HabitStreak } from '../core/metrics';
 import type { AccentPalette, IsoDate, MeridiemSettings, ReviewPeriod } from '../types';
 import { applyPalette, redraw } from './dom';
+import type { Loader } from './thumbnails';
 
 export interface AlmanacHost {
   getSettings(): MeridiemSettings;
@@ -15,6 +17,9 @@ export interface AlmanacHost {
   saveSnapshot(summary: PeriodSummary): Promise<void>;
   exportData(format: 'csv' | 'json', summary: PeriodSummary): Promise<void>;
   getAccentFor(date: IsoDate): Promise<AccentPalette>;
+  /** The file a picture in a day's note is in, or `null`. */
+  findPicture(picture: Picture, date: IsoDate): TFile | null;
+  watchThumbnails(scroller: HTMLElement): Loader;
 }
 
 export interface Page {
