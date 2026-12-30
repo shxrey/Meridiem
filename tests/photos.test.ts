@@ -71,15 +71,12 @@ describe('a strip in Reading view', () => {
       () => new Promise((resolve) => answers.push(resolve)),
     );
     photos.refresh();
-    note.stat.mtime += 1;
     photos.refresh();
     answers[1]!(now);
     await settle();
     answers[0]!(old);
     await settle();
     expect(screen.strips[0]!.shown).toEqual([['old.png', 'new.png']]);
-    // And so does everything else that reads the note.
-    expect(await vault.plugin.notes.pictures(note)).toHaveLength(2);
     expect(answers).toHaveLength(2);
   });
 
@@ -90,11 +87,33 @@ describe('a strip in Reading view', () => {
       () => new Promise((resolve) => answers.push(resolve)),
     );
     const first = vault.plugin.notes.pictures(note);
-    note.stat.mtime += 1;
     const second = vault.plugin.notes.pictures(note);
     answers[1]!(now);
     answers[0]!(old);
     expect([await first, await second].map((pictures) => pictures.length)).toEqual([2, 2]);
+  });
+
+  it('sees that a note was replaced, also when its time and size are the same', async () => {
+    const { vault, note } = await open(old);
+    const { notes } = vault.plugin;
+    const before = await notes.pictures(note);
+    expect(await notes.pictures(note)).toBe(before); // The same text isn't gone through twice.
+    vi.spyOn(vault.plugin.app.vault, 'cachedRead').mockResolvedValue(old.replace('old', 'new'));
+    expect((await notes.pictures(note)).map(({ target }) => target)).toEqual(['new.png']);
+  });
+
+  it('goes by the newest read, also when an older one failed', async () => {
+    const { vault, note } = await open(old);
+    const { notes } = vault.plugin;
+    const answers: ((text: string | Promise<string>) => void)[] = [];
+    vi.spyOn(vault.plugin.app.vault, 'cachedRead').mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    const both = [notes.pictures(note), notes.pictures(note)];
+    answers[0]!(Promise.reject(new Error('Busy')));
+    await settle();
+    answers[1]!(now);
+    expect((await Promise.all(both)).map((pictures) => pictures.length)).toEqual([2, 2]);
   });
 
   it('is left alone once it is gone, and when the note cannot be read', async () => {
@@ -153,5 +172,24 @@ describe('a photo that is open while its note changes', () => {
     viewer.host.edit!(1);
     expect(line()).toBe('## Pictures');
     expect(vault.notices).toEqual(["This photo isn't in the note any more."]);
+  });
+
+  it('picks none of them when it is there more than once and nothing tells them apart', async () => {
+    const { vault, viewer, strip, change, line } = await look(
+      '## Pictures\n![[a.png|One]]\n![[a.png|Two]]',
+      1,
+    );
+    change('## Pictures\n![[a.png|Second]]\n![[a.png|First]]');
+    viewer.host.edit!(1);
+    expect(line()).toBe('## Pictures');
+    expect(vault.notices).toEqual([
+      'This photo is in the note more than once, and a caption changed. Pick its link in the note.',
+    ]);
+    viewer.host.closed(1);
+    expect(strip.focused).toEqual([0]);
+    // Its caption changed and it was moved, but the other one still has its own.
+    change('## Pictures\n![[a.png|Second]]\n![[a.png|One]]');
+    viewer.host.edit!(1);
+    expect(line()).toBe('![[a.png|Second]]');
   });
 });

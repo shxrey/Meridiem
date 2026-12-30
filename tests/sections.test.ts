@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { insertPictures } from '../src/core/pictures';
 import { noteContent } from '../src/core/daily';
 import { PROFILES, currentProfile, profileSettings } from '../src/core/profiles';
 import { extractSectionDetails, insertBullet } from '../src/core/rollover';
@@ -109,6 +110,23 @@ describe('addSections', () => {
       added: ['Pictures'],
     });
     expect(addSections(noteContent('2027-01-04'), plan).added).toEqual([]);
+  });
+
+  it('does not count a heading for pictures that is in a comment, as nothing else does', () => {
+    const plan = { ...FULL, sections: { ...OFF, pictures: true } };
+    const hidden = 'Text\n\n%%\n## Pictures\n![[a.png]]\n%%\n';
+    const { text, added } = addSections(hidden, plan);
+    expect([text, added]).toEqual([`${hidden}\n## Pictures\n`, ['Pictures']]);
+    expect(addSections(text, plan).added).toEqual([]);
+    expect(insertPictures(text, ['![[b.png]]'])).toBe(`${hidden}\n## Pictures\n![[b.png]]\n\n`);
+    expect(addSections('%%\n## Pictures\n', plan).text).toBe('## Pictures\n\n%%\n## Pictures\n');
+  });
+
+  it('puts no section inside a comment', () => {
+    const hidden = 'Text\n\n%%\n## Check-in\n## Pictures\n%%\n';
+    expect(addSections(hidden, { ...FULL, sections: { ...OFF, expenses: true } }).text).toBe(
+      `${hidden}\n## Expenses\n- \n`,
+    );
   });
 
   it('works in a note without any of the headings', () => {
