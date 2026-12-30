@@ -137,6 +137,40 @@ describe('a link that logs a number', () => {
   });
 });
 
+describe('a link that is still waiting for the vault', () => {
+  it.each<Record<string, string>>([
+    { do: 'add-todo', text: 'Late' },
+    { do: 'start-focus' },
+  ])('does nothing once the plugin is turned off: %o', async (params) => {
+    const vault = fakeVault(settings);
+    await vault.plugin.onload();
+    vault.link(params);
+    await settle();
+    vault.plugin.onunload();
+    vault.getReady();
+    await settle();
+    expect(vault.text(NOTE)).toBeUndefined();
+    expect(vault.saved['meridiem-focus-session'] ?? null).toBeNull();
+    expect(vault.notices).toEqual([]);
+  });
+});
+
+describe('quick capture', () => {
+  it('saves to the day an entry was sent on, also after midnight', async () => {
+    const vault = fakeVault(settings);
+    await vault.plugin.onload();
+    vault.getReady();
+    const host = vault.captureHost();
+    vi.setSystemTime(new Date(2027, 0, 6, 0, 10));
+    const total = host.addExpense('120 groceries', TODAY);
+    await settle();
+    expect(await total).toBe(120);
+    await Promise.all([host.addTodo('Call', TODAY), host.addScratchpad('Idea', '23:59', TODAY), settle()]);
+    expect(vault.text(NOTE)).toMatch(/- \[ \] Call\n[\s\S]*- 23:59 Idea\n[\s\S]*- 120 groceries\n/);
+    expect(vault.text('Daily/2027-01-06.md')).toBeUndefined();
+  });
+});
+
 describe('a late message about an older version of a note', () => {
   it('does not bring the old number back on screen', async () => {
     const vault = fakeVault(settings);
@@ -195,6 +229,44 @@ describe('optional sections', () => {
     await host.exportData('json', summary);
     const week = vault.text('Reviews/meridiem-export-week-2027-01-04-to-2027-01-10.json')!;
     expect(JSON.parse(week)).toMatchObject([day]);
+  });
+
+  it('go into a saved review as they are now, not as an open one last showed them', async () => {
+    const vault = fakeVault({ ...settings, sections });
+    await vault.plugin.onload();
+    vault.getReady();
+    await vault.add(NOTE, note);
+    const { host } = vault;
+    // Drawn while the journal was off.
+    const stale = computeRollup(TODAY, 'week', () => null, host.getSettings());
+    vault.plugin.settings.sections = { ...sections, journal: true };
+    await host.saveSnapshot(stale);
+    const path = 'Reviews/week-2027-01-04-to-2027-01-10.md';
+    expect(vault.text(path)).toContain('## Journal\n- **2027-01-05:** **Lesson:** Rest\n');
+    expect(vault.text(path)).toContain('| Logged days | 1/7 |');
+    // Off and on again: what is saved stays.
+    vault.plugin.settings.sections = sections;
+    await host.saveSnapshot(stale);
+    vault.plugin.settings.sections = { ...sections, journal: true };
+    await host.saveSnapshot(stale);
+    expect(vault.text(path)).toContain('**Lesson:** Rest');
+    expect(vault.text(path)).not.toContain('_No answers logged._');
+  });
+
+  it('count a night that two notes have in their schedule once, also in the exports', async () => {
+    const vault = fakeVault({ ...settings, sections: { ...sections, schedule: true, study: true } });
+    await vault.plugin.onload();
+    vault.getReady();
+    const plan = (day: string, row: string) => `${noteContent(day)}\n## Schedule\n- ${row}\n`;
+    await vault.add('Daily/2027-01-03.md', plan('2027-01-03', '23:00-02:00 #os'));
+    await vault.add('Daily/2027-01-04.md', plan('2027-01-04', '00:00-02:00 #os'));
+    const hours = async (dates: string[]) =>
+      [...(await vault.plugin.notes.loadRange(dates)).values()].map(({ study }) => study);
+    const night = [{ subject: 'os', minutes: 180 }];
+    expect(await hours(['2027-01-03', '2027-01-04'])).toEqual([night, []]);
+    // The week that starts in the middle of it knows as well.
+    expect(await hours(['2027-01-04', '2027-01-05'])).toEqual([[]]);
+    expect((await vault.plugin.notes.allRecords()).map(({ study }) => study)).toEqual([night, []]);
   });
 
   it('update an open review when a scheduled block ends', async () => {

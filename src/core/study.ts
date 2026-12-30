@@ -5,14 +5,15 @@ import type { IsoDate } from '../types';
 
 export interface SubjectTime {
   subject: string;
+  /** Can have a fraction: two subjects planned for the same minute get half of it each. */
   minutes: number;
 }
 
 export interface StudyEntry extends SubjectTime {
   /** The part of the note it was written in. */
   role: LineRole;
-  /** Its words besides the time and the tags, to notice the same session in two places. */
-  words: string[];
+  /** What it says besides the time and the tags, to notice the same session in two places. */
+  words: string;
   /** When the block in the schedule is, which is only a plan. `null` for time that was logged. */
   planned: TimeSpan | null;
 }
@@ -24,8 +25,11 @@ const TAGS = /(?:^|\s)#([\p{L}\p{N}\p{M}_/-]*[\p{L}\p{M}_/-][\p{L}\p{N}\p{M}_/-]
 /** `1.5h`, `2 hours`, `90m`, `1h30` or `1h 30m`. */
 const DURATION =
   /(?:^|[\s(])(\d+(?:[.,]\d+)?)\s*(?:h(?:(?:ou)?rs?)?(?:(\d{1,2})|\s*(\d{1,2})\s*m(?:in(?:ute)?s?)?)?|(m(?:in(?:ute)?s?)?))(?=$|[\s),.;:])/i;
-/** A line's bullet, box and Big 3 number, and dates such as the ones the Tasks plugin adds. */
-const NOT_WORDS = /^\s*[-*+] (?:\[.\] )?(?:\*\*\d+\*\*)?|\d{4}-\d{2}-\d{2}/g;
+/** A line's bullet, box and Big 3 number. */
+const MARKER = /^\s*[-*+] (?:\[.\] )?(?:\*\*\d+\*\*)?/;
+/** The dates the Tasks plugin keeps in a task. Any other date is part of what someone wrote. */
+const TASK_DATES =
+  /[➕✅❌📅📆🗓🛫⏳⌛]\uFE0F?\s*\d{4}-\d{2}-\d{2}|[[(](?:created|completion|cancelled|due|scheduled|start)::\s*\d{4}-\d{2}-\d{2}\s*[\])]/gu;
 
 function readDuration(line: string): number | null {
   const match = DURATION.exec(line);
@@ -41,13 +45,11 @@ function readSubject(line: string): string | undefined {
   return tags.find((tag) => tag !== '' && tag !== 'task');
 }
 
-const readWords = (line: string): string[] =>
-  line
-    .replace(NOT_WORDS, ' ')
-    .replace(DURATION, ' ')
-    .replace(TAGS, ' ')
-    .toLowerCase()
-    .match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+/** Lowercase words with a space on both sides of each, so one text can be looked for in another. */
+function readWords(line: string): string {
+  const text = line.replace(MARKER, '').replace(TASK_DATES, ' ').replace(DURATION, ' ').replace(TAGS, ' ');
+  return ` ${(text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map((word) => `${word} `).join('')}`;
+}
 
 /**
  * Reads the subject and time from a line such as `- 1.5h #dsa Graphs`, or from a tagged block in
@@ -65,28 +67,23 @@ export function readStudy(line: string, role: LineRole | null): StudyEntry | nul
   return { subject, minutes, role, words: readWords(line), planned };
 }
 
-/** Adds up time by subject, the most first. */
+/** Adds up time by subject, the most first. Nothing is rounded here, so the parts make up the total. */
 export function sumSubjects(entries: readonly SubjectTime[]): SubjectTime[] {
   const totals = new Map<string, number>();
   for (const { subject, minutes } of entries) {
     totals.set(subject, (totals.get(subject) ?? 0) + minutes);
   }
   return [...totals]
-    .map(([subject, minutes]) => ({ subject, minutes: Math.round(minutes) }))
+    .map(([subject, minutes]) => ({ subject, minutes }))
     .filter(({ minutes }) => minutes > 0)
     .sort((a, b) => b.minutes - a.minutes || a.subject.localeCompare(b.subject));
 }
 
-/** The same subject and time, where one line says nothing that the other doesn't. */
-function isSameSession(a: StudyEntry, b: StudyEntry): boolean {
-  const within = (some: readonly string[], all: readonly string[]): boolean =>
-    some.every((word) => all.includes(word));
-  return (
-    a.subject === b.subject &&
-    a.minutes === b.minutes &&
-    (within(a.words, b.words) || within(b.words, a.words))
-  );
-}
+/** The same subject and time, where one line says all that the other does, in the same order. */
+const isSameSession = (a: StudyEntry, b: StudyEntry): boolean =>
+  a.subject === b.subject &&
+  a.minutes === b.minutes &&
+  (a.words.includes(b.words) || b.words.includes(a.words));
 
 /**
  * A session written under Study is often a ticked task as well, and counts once. Two equal lines
@@ -105,7 +102,20 @@ function loggedSessions(entries: readonly StudyEntry[]): StudyEntry[] {
   return sessions;
 }
 
-type Plan = SubjectTime & { planned: TimeSpan };
+/** `day` says whose block it is: 0 for the day itself, -1 and 1 for the ones around it. */
+type Plan = SubjectTime & { planned: TimeSpan; day: number };
+
+/** What was logged on a day, and its blocks for the subjects that weren't. */
+function readDay(entries: readonly StudyEntry[], day = 0): { logged: StudyEntry[]; plans: Plan[] } {
+  const logged = loggedSessions(entries);
+  const subjects = new Set(logged.map(({ subject }) => subject));
+  const plans = entries.flatMap(({ subject, minutes, planned }) => {
+    if (!planned || subjects.has(subject)) return [];
+    const span = { start: planned.start + day * DAY, end: planned.end + day * DAY };
+    return { subject, minutes, planned: span, day };
+  });
+  return { logged, plans };
+}
 
 /**
  * What each block of a plan really gets. A subject planned twice at the same time gets that time
@@ -137,21 +147,22 @@ function sharePlans(plans: readonly Plan[]): Plan[] {
 
 /**
  * What a day's lines come to by `now`. A block in the schedule is only a plan, so it counts once it
- * is over, and not at all for a subject that also has time logged that day.
+ * is over, and not at all for a subject that also has time logged that day. A block that runs past
+ * midnight can overlap one on the next day, so the days `around` it have a say in who gets that time.
  */
 export function studyOn(
   date: IsoDate,
   entries: readonly StudyEntry[],
   now: { date: IsoDate; minutes: number },
+  around: { before?: readonly StudyEntry[]; after?: readonly StudyEntry[] } = {},
 ): SubjectTime[] {
-  const logged = loggedSessions(entries);
-  const subjects = new Set(logged.map(({ subject }) => subject));
-  const plans = entries.flatMap(({ subject, minutes, planned }) =>
-    planned && !subjects.has(subject) ? { subject, minutes, planned } : [],
-  );
+  const { logged, plans } = readDay(entries);
+  const { before = [], after = [] } = around;
+  const all = [...readDay(before, -1).plans, ...plans, ...readDay(after, 1).plans];
   // Counted from the start of `date`, because a block can end on the day after.
   const elapsed = (dayNumber(now.date) - dayNumber(date)) * DAY + now.minutes;
-  return sumSubjects([...logged, ...sharePlans(plans).filter(({ planned }) => planned.end <= elapsed)]);
+  const over = sharePlans(all).filter(({ day, planned }) => day === 0 && planned.end <= elapsed);
+  return sumSubjects([...logged, ...over]);
 }
 
 /** The longest bars, with everything after them as one, so a chart stays short. */

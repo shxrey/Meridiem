@@ -60,7 +60,12 @@ describe('readBlock', () => {
 
 describe('formatClock', () => {
   it('pads, and wraps past midnight', () => {
-    expect([0, 545, 1440, 1530].map(formatClock)).toEqual(['00:00', '09:05', '00:00', '01:30']);
+    expect([0, 545, 1439, 1441, 1530].map(formatClock)).toEqual(['00:00', '09:05', '23:59', '00:01', '01:30']);
+  });
+
+  it('ends a full day at 24:00', () => {
+    const { start, end } = readBlock('- 00:00-24:00 Offline')!;
+    expect([start, end].map(formatClock)).toEqual(['00:00', '24:00']);
   });
 });
 

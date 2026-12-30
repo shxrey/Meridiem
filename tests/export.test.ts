@@ -118,6 +118,14 @@ describe('toJson', () => {
     expect(toCsv([day])).toContain('""Sleep""');
   });
 
+  it('ends a full day at 24:00, not where it began', () => {
+    const schedule = [{ start: 0, end: 1440, text: 'Offline' }];
+    const day = { ...SAMPLE[1]!, schedule };
+    const written = [{ start: '00:00', end: '24:00', text: 'Offline' }];
+    expect(JSON.parse(toJson([day]))).toMatchObject([{ schedule: written }]);
+    expect(toCsv([day])).toContain('""end"":""24:00""');
+  });
+
   it('serializes clean 2-space indented JSON matching the CSV fields', () => {
     const json = toJson(SAMPLE);
     expect(json).toBe(JSON.stringify(JSON.parse(json), null, 2));

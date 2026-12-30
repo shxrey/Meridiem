@@ -1,20 +1,26 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { putBack } from '../core/capture';
+import { CaptureQueue, putBack } from '../core/capture';
 import { isDecimalField, parseInput } from '../core/daily';
-import { clockTime } from '../core/dates';
+import { clockTime, formatDate, localDay } from '../core/dates';
 import { formatMoney, readExpense } from '../core/expenses';
 import { oneLine } from '../core/markdown';
 import { formatNumber } from '../core/metrics';
-import type { DailyFrontmatter, DailyPatch, MeridiemSettings, NumberField } from '../types';
+import type {
+  DailyFrontmatter,
+  DailyPatch,
+  IsoDate,
+  MeridiemSettings,
+  NumberField,
+} from '../types';
 import { ChoiceRow, nameControl } from './dom';
 
 export interface CaptureHost {
   getSettings(): MeridiemSettings;
   getTodayData(): DailyFrontmatter;
-  addTodo(item: string): Promise<void>;
-  addScratchpad(note: string, timestamp: string): Promise<void>;
+  addTodo(item: string, day: IsoDate): Promise<void>;
+  addScratchpad(note: string, timestamp: string, day: IsoDate): Promise<void>;
   /** Resolves with what the day comes to now. */
-  addExpense(line: string): Promise<number | null>;
+  addExpense(line: string, day: IsoDate): Promise<number | null>;
   /** Resolves with `false` when the values are kept but could not be written yet. */
   saveTodayPatch(patch: DailyPatch): Promise<boolean>;
   openMealModal(): void;
@@ -42,12 +48,16 @@ const NUMERIC_METRICS: readonly NumericMetricDef[] = [
 const RATINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SAVE_DEBOUNCE_MS = 180;
 
+/** Something that is tried again after midnight still goes to the day it was sent on. */
+const dayName = (day: IsoDate, today: string): string =>
+  day === localDay(new Date()) ? today : formatDate(day, 'dddd');
+
 export class QuickCaptureModal extends Modal {
   private activeTab: CaptureTab;
   private bodyEl: HTMLElement | null = null;
   private readonly tabButtons = new Map<CaptureTab, HTMLButtonElement>();
   private closed = false;
-  private captures: Promise<unknown> = Promise.resolve();
+  private readonly captures = new CaptureQueue();
   private keyHint: HTMLElement | null = null;
   private daily: DailyFrontmatter | null = null;
   private pendingPatch: DailyPatch = {};
@@ -175,9 +185,9 @@ export class QuickCaptureModal extends Modal {
     });
     label.htmlFor = input.id;
     const submit = (): Promise<boolean> =>
-      this.submit(input, async (text) => {
-        await this.host.addTodo(text);
-        return 'Added to today’s to-do list.';
+      this.submit(input, async (text, day) => {
+        await this.host.addTodo(text, day);
+        return `Added to ${dayName(day, 'today')}’s to-do list.`;
       });
     input.addEventListener('keydown', (event) => {
       if (event.isComposing || event.key !== 'Enter') return;
@@ -206,8 +216,8 @@ export class QuickCaptureModal extends Modal {
     label.htmlFor = area.id;
     const submit = (): Promise<boolean> => {
       const time = clockTime(new Date());
-      return this.submit(area, async (text) => {
-        await this.host.addScratchpad(text, time);
+      return this.submit(area, async (text, day) => {
+        await this.host.addScratchpad(text, time, day);
         return `Added note at ${time}.`;
       });
     };
@@ -239,10 +249,10 @@ export class QuickCaptureModal extends Modal {
         input.focus();
         return;
       }
-      void this.submit(input, async (text) => {
+      void this.submit(input, async (text, day) => {
         const { currency } = this.host.getSettings();
-        const total = await this.host.addExpense(text);
-        return `Added ${formatMoney(amount ?? 0, currency)}. Today comes to ${formatMoney(total ?? 0, currency)}.`;
+        const total = await this.host.addExpense(text, day);
+        return `Added ${formatMoney(amount ?? 0, currency)}. ${dayName(day, 'Today')} comes to ${formatMoney(total ?? 0, currency)}.`;
       });
     };
     input.addEventListener('keydown', (event) => {
@@ -272,29 +282,22 @@ export class QuickCaptureModal extends Modal {
    */
   private submit(
     field: HTMLInputElement | HTMLTextAreaElement,
-    add: (text: string) => Promise<string>,
+    add: (text: string, day: IsoDate) => Promise<string>,
   ): Promise<boolean> {
     const text = oneLine(field.value);
     field.value = '';
     field.focus();
     if (text === '') return Promise.resolve(true);
-    const save = (): Promise<boolean> => {
-      const saved = this.captures.then(async () => {
-        try {
-          new Notice(await add(text));
-          return true;
-        } catch (error) {
-          console.error('Meridiem: quick capture failed', error);
-          const problem = `Meridiem couldn't add “${text}”.`;
-          if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
-          else this.offerRetry(problem, () => void save());
-          return false;
-        }
-      });
-      this.captures = saved;
-      return saved;
-    };
-    return save();
+    return this.captures.send(
+      localDay(new Date()),
+      async (day) => void new Notice(await add(text, day)),
+      (error, retry) => {
+        console.error('Meridiem: quick capture failed', error);
+        const problem = `Meridiem couldn't add “${text}”.`;
+        if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
+        else this.offerRetry(problem, retry);
+      },
+    );
   }
 
   private offerRetry(problem: string, retry: () => void): void {

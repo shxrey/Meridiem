@@ -19,7 +19,9 @@ const GROUPED =
  */
 export function plainNumber(text: string): number | null {
   const typed = text.trim();
-  return PLAIN.test(typed) || GROUPED.test(typed) ? Number(typed.replace(/[,\s]/g, '')) : null;
+  if (!PLAIN.test(typed) && !GROUPED.test(typed)) return null;
+  const value = Number(typed.replace(/[,\s]/g, ''));
+  return Number.isFinite(value) ? value : null; // Hundreds of digits come out as Infinity.
 }
 
 export interface WeightDelta {

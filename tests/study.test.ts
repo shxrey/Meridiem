@@ -126,6 +126,87 @@ describe('totals', () => {
     expect(day('', '- [x] 1h #dsa\n- [x] 1h #dsa', '- 1h #dsa')).toEqual([['dsa', 120]]);
   });
 
+  it('tells sessions apart by the order of their words, and by dates that are part of them', () => {
+    const both = (todo: string, study: string) => total(`## To-Do\n- [x] ${todo}\n\n## Study\n- ${study}\n`);
+    expect(both('1h #lang English to French', '1h #lang French to English')).toEqual([['lang', 120]]);
+    expect(both('1h #lang English to French', '1h #lang english  to French, orally')).toEqual([['lang', 60]]);
+    expect(both('1h #dsa Set 31', '1h #dsa Set 3')).toEqual([['dsa', 120]]);
+    expect(both('1h #hist Events 1947-08-15', '1h #hist Events 1950-01-26')).toEqual([['hist', 120]]);
+    expect(both('1h #hist Events 1947-08-15 ✅ 2027-01-04', '1h #hist Events 1947-08-15')).toEqual([['hist', 60]]);
+  });
+
+  it.each([
+    '➕ 2027-01-01',
+    '✅ 2027-01-04',
+    '❌ 2027-01-04',
+    '📅 2027-01-04',
+    '🗓️ 2027-01-04',
+    '🛫 2027-01-02 ⏳ 2027-01-03',
+    '[due:: 2027-01-04]',
+    '(completion:: 2027-01-04)',
+  ])('looks past %s, which the Tasks plugin keeps in a task', (dates) => {
+    const note = `## To-Do\n- [x] 1h #hist ${dates} Partition ${dates}\n\n## Study\n- 1h #hist Partition ch 2\n`;
+    expect(total(note)).toEqual([['hist', 60]]);
+  });
+
+  it('neither makes nor loses time when subjects share a minute', () => {
+    const plan = (...tags: string[]) => total(`## Schedule\n${tags.map((tag) => `- 9:00-9:01 ${tag}\n`).join('')}`);
+    const sum = (day: [string, number][]) => day.reduce((all, [, minutes]) => all + minutes, 0);
+    expect(plan('#a', '#b')).toEqual([['a', 0.5], ['b', 0.5]]);
+    expect(sum(plan('#a', '#b', '#c'))).toBeCloseTo(1, 9);
+    expect(sum(plan('#a', '#b', '#c', '#d', '#e', '#f', '#g'))).toBeCloseTo(1, 9);
+    const odd = total('## Schedule\n- 9:00-10:31 #a\n- 10:30-12:00 #b\n');
+    expect(odd).toEqual([['a', 90.5], ['b', 89.5]]);
+    expect(toHours(sum(odd))).toBe(3);
+  });
+
+  describe('a block that runs past midnight', () => {
+    const later = { date: '2027-01-09', minutes: 0 };
+    const read = (rows: string) => extractSectionDetails(rows).study;
+    /** What each of the days comes to, knowing the ones around it. */
+    const days = (notes: string[], now = later) => {
+      const entries = notes.map(read);
+      return entries.map((entry, index) =>
+        studyOn(`2027-01-0${4 + index}`, entry, now, {
+          before: entries[index - 1],
+          after: entries[index + 1],
+        }).map(({ subject, minutes }) => `${subject} ${minutes}`),
+      );
+    };
+    const plan = (...rows: string[]) => `## Schedule\n${rows.map((row) => `- ${row}\n`).join('')}`;
+
+    it('counts the time it has in common with the next day once', () => {
+      expect(days([plan('23:00-02:00 #os'), plan('00:00-02:00 #os')])).toEqual([['os 180'], []]);
+      expect(days([plan('23:00-03:00 #os'), plan('00:00-02:00 #os')])).toEqual([['os 120'], ['os 120']]);
+      expect(days([plan('23:00-01:00 #os'), plan('00:00-02:00 #os')])).toEqual([['os 120'], ['os 60']]);
+    });
+
+    it('shares it between two subjects', () => {
+      expect(days([plan('23:00-02:00 #os'), plan('00:00-02:00 #dsa')])).toEqual([['os 120'], ['dsa 60']]);
+    });
+
+    it('is seen the same from every day in a row of them', () => {
+      const night = plan('22:00-02:00 #os', '01:00-02:00 #dsa');
+      const all = days([night, night, night]);
+      expect(all).toEqual([['os 210', 'dsa 60'], ['os 210', 'dsa 30'], ['os 240', 'dsa 30']]);
+      // An hour and three nights of four have a block in them.
+      expect(all.flat().reduce((sum, text) => sum + Number(text.split(' ')[1]), 0)).toBe(13 * 60);
+    });
+
+    it('leaves the next day alone when it does not reach it, or has the subject logged', () => {
+      expect(days([plan('22:00-24:00 #os'), plan('00:00-02:00 #os')])).toEqual([['os 120'], ['os 120']]);
+      const logged = `${plan('23:00-02:00 #os')}\n## Study\n- 1h #os\n`;
+      expect(days([logged, plan('00:00-02:00 #os')])).toEqual([['os 60'], ['os 120']]);
+    });
+
+    it('still waits for its end', () => {
+      const notes = [plan('23:00-03:00 #os'), plan('00:00-02:00 #os')];
+      expect(days(notes, { date: '2027-01-05', minutes: 119 })).toEqual([[], []]);
+      expect(days(notes, { date: '2027-01-05', minutes: 120 })).toEqual([[], ['os 120']]);
+      expect(days(notes, { date: '2027-01-05', minutes: 180 })).toEqual([['os 120'], ['os 120']]);
+    });
+  });
+
   it('ignores a scheduled line without times that make sense', () => {
     expect(total('## Schedule\n- 25:00-26:00 1h #math\n- 1h #math\n- 24:00-00:00 #math\n')).toEqual([]);
   });

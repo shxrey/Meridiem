@@ -2,10 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   calorieGap,
   formatNumber,
+  plainNumber,
   habitStreak,
   stepProgress,
   weightDelta,
 } from '../src/core/metrics';
+
+describe('plainNumber', () => {
+  it('has no answer for a number too big to be one', () => {
+    const digits = '9'.repeat(400);
+    for (const text of [digits, `1${',000'.repeat(130)}`, `${digits}.5`]) expect(plainNumber(text)).toBeNull();
+    expect(plainNumber('12,34,567.5')).toBe(1_234_567.5);
+  });
+});
 
 describe('formatNumber', () => {
   it('groups thousands and keeps decimals', () => {
