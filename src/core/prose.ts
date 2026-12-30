@@ -1,4 +1,4 @@
-import { CodeReader } from './markdown';
+import { BlockReader, NEW_BLOCK, indentOf } from './blocks';
 
 export interface Prose {
   /** The note's lines: blank where they are code, and with a mark in place of every comment. */
@@ -8,91 +8,17 @@ export interface Prose {
 }
 
 /** Stands in for a comment. It isn't blank, and means nothing in Markdown. */
-const COMMENT = '\0';
-/** An escaped character, code within a line, or the start of a comment. */
-const MARK = /\\.|(`+)(?!`).*?[^`]\1(?!`)|<!--|%%/g;
+export const COMMENT = '\0';
+/** An escaped character, a run of backticks, or the start of a comment. */
+const MARK = /\\.|`+|<!--|%%/g;
 /** What can come before a comment that runs over several lines: a list's bullets and quote marks. */
-const BLOCK_START = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*$/;
-
-const INDENT = /^[ \t]*/;
-const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
-/** A heading or a divider. Text can't go on below it. */
-const RULE = String.raw`#{1,6}(?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$`;
-const NOT_TEXT = new RegExp(String.raw`^[ \t]*(?:${RULE})`);
-/** What is never just more text of the line above it. */
-const NEW_BLOCK = new RegExp(
-  String.raw`^[ \t]*(?:${RULE}|(?:[-*+]|\d{1,9}[.)])(?:\s|$)|>|%%(?!%)(?!.*%%)|<!--|\x60{3}|~{3})`,
-);
-
+const LINE_START = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*/;
 /** A comment over several lines, after which one of HTML that started within a text can't close. */
 const BREAK = /^[ \t]*%%(?!%)(?!.*%%)/;
 
-/** How wide spaces and tabs are. A tab goes on to the next multiple of four. */
-function width(text: string): number {
-  let columns = 0;
-  for (const char of text) columns += char === '\t' ? 4 - (columns % 4) : 1;
-  return columns;
-}
-
-const indentOf = (line: string): number => width(INDENT.exec(line)![0]);
-
-/** Follows the lists in a note: code is indented by four more than the text of the item it is in. */
-class IndentReader {
-  /** Where the text of each open list item starts. */
-  private readonly items: number[] = [];
-  /** Right below a line of text, more text can be indented as far as it likes. */
-  private inText = false;
-
-  get room(): number {
-    return this.items.at(-1) ?? 0;
-  }
-
-  /** Whether a line goes on with the text of a list item without being indented like it. */
-  isLazy(line: string): boolean {
-    return this.inText && indentOf(line) < this.room;
-  }
-
-  /** Goes past a line that isn't text, or that has `text` left after a comment. */
-  skip(line: string, text = ''): void {
-    if (line.trim() !== '') this.leave(line);
-    this.inText = text.trim() !== '';
-  }
-
-  isCode(line: string): boolean {
-    if (line.trim() === '') {
-      this.inText = false;
-      return false;
-    }
-    if (!this.inText || NEW_BLOCK.test(line)) this.leave(line);
-    const isFar = indentOf(line) >= this.room + 4;
-    if (isFar && !this.inText) return true;
-    this.inText = !NOT_TEXT.test(line);
-    const item = this.inText && !isFar && LIST_ITEM.exec(line)?.[0];
-    if (item) {
-      this.items.push(Math.max(width(item), width(item.trimEnd()) + 1));
-      this.inText = item !== line;
-    }
-    return false;
-  }
-
-  /** Closes the list items that a line isn't part of. */
-  private leave(line: string): void {
-    const indent = indentOf(line);
-    while (indent < this.room) this.items.pop();
-  }
-}
-
-interface Comment {
-  start: number;
-  open: string;
-  close: string;
-  /** Whether it can run on over the lines below, blank ones too. */
-  isBlock: boolean;
-}
-
 interface OpenComment {
   /** `null` when nothing can close it any more. */
-  close: string | null;
+  close: '%%' | '-->' | null;
   /** How far the list item it is in is indented. */
   room: number;
   isInText: boolean;
@@ -100,23 +26,52 @@ interface OpenComment {
   isWhole: boolean;
 }
 
-/** The first comment in a line from `at` on. `%%` within a line has to close in that line. */
-function findComment(line: string, at: number): Comment | null {
-  MARK.lastIndex = at;
-  for (let mark = MARK.exec(line); mark; mark = MARK.exec(line)) {
-    const { 0: open, index: start } = mark;
-    if (open === '<!--') return { start, open, close: '-->', isBlock: false };
-    if (open !== '%%') continue;
-    const isBlock = line[start + 2] !== '%' && BLOCK_START.test(line.slice(0, start));
-    if (isBlock || line.includes('%%', start + 2)) return { start, open, close: '%%', isBlock };
+/** Finds the comments in a line, one after the other, without looking at any part of it twice. */
+class CommentFinder {
+  /** How much of the line is bullets and quote marks. A comment right after them starts the line. */
+  readonly start: number;
+  /** Where the runs of backticks of each length are, the last one first. */
+  private ticks: Map<number, number[]> | null = null;
+
+  constructor(private readonly line: string) {
+    this.start = LINE_START.exec(line)![0].length;
   }
-  return null;
+
+  /** Where the next comment starts from `at` on. `%%` within a line has to close in that line. */
+  next(at: number): { start: number; open: '%%' | '<!--'; isBlock: boolean } | null {
+    const { line } = this;
+    MARK.lastIndex = at;
+    for (let mark = MARK.exec(line); mark; mark = MARK.exec(line)) {
+      const { 0: open, index: start } = mark;
+      if (open === '<!--') return { start, open, isBlock: false };
+      if (open === '%%') {
+        const isBlock = line[start + 2] !== '%' && start === this.start;
+        if (isBlock || line.includes('%%', start + 2)) return { start, open, isBlock };
+      }
+      if (open.startsWith('`')) MARK.lastIndex = this.codeEnd(start, open.length);
+    }
+    return null;
+  }
+
+  /** The end of the code that a run of backticks starts, or of the run when nothing closes it. */
+  private codeEnd(start: number, length: number): number {
+    if (!this.ticks) {
+      this.ticks = new Map();
+      for (const { 0: run, index } of [...this.line.matchAll(/`+/g)].reverse()) {
+        const places = this.ticks.get(run.length);
+        if (places) places.push(index);
+        else this.ticks.set(run.length, [index]);
+      }
+    }
+    const places = this.ticks.get(length) ?? [];
+    while (places.length > 0 && places.at(-1)! <= start) places.pop();
+    return (places.at(-1) ?? start) + length;
+  }
 }
 
 /** What a note says, without its properties, code and comments, going by what Obsidian hides. */
 export function readProse(lines: readonly string[]): Prose {
-  const code = new CodeReader();
-  const indents = new IndentReader();
+  const blocks = new BlockReader();
   let comment: OpenComment | null = null;
   let opened = -1;
 
@@ -127,51 +82,57 @@ export function readProse(lines: readonly string[]): Prose {
     (lines[index - 1]!.trim() === '' || NEW_BLOCK.test(line));
 
   const readLine = (line: string, index: number): string => {
-    if (comment && isOver(line, index, comment.room)) comment = null;
-    if (comment?.isInText && BREAK.test(line)) comment.close = null;
-    const isLazy = indents.isLazy(line);
-    if (!comment) {
-      if (code.read(line, index)) {
-        indents.skip(line);
-        return '';
-      }
-      if (indents.isCode(line)) return '';
+    if (comment && isOver(line, index, comment.room)) {
+      comment = null;
+      blocks.skip(false, true);
     }
+    if (comment?.isInText && BREAK.test(line)) comment.close = null;
+    const isLazy = blocks.isLazy(line);
+    if (!comment && blocks.read(line, index) !== 'text') return '';
+
+    const comments = new CommentFinder(line);
     let text = '';
     let at = 0;
+    let hasText = false;
+    /** Neither text nor another comment came before this in the line. */
+    let isFirst = true;
+    /** `%% … %%` in one line is part of the text there. Any other comment comes in between. */
+    let isBetween = false;
+    const take = (end?: number): void => {
+      const piece = line.slice(at, end);
+      text += piece;
+      hasText ||= piece.trim() !== '';
+      isFirst &&= !hasText;
+    };
     for (;;) {
       if (comment) {
         const { close, isWhole }: OpenComment = comment;
         const end = close === null ? -1 : line.indexOf(close, at);
-        if (close === null || end < 0) return text + COMMENT;
-        if (isWhole) {
-          indents.skip('');
-          comment = null;
-          return text + COMMENT;
-        }
-        at = end + close.length;
-        // `%% … %%` in one line is part of the text there. Any other comment comes in between.
-        if (opened < index || close === '-->') {
-          indents.skip('', text.replaceAll(COMMENT, '') + line.slice(at));
-        }
         text += COMMENT;
+        isFirst = false;
+        if (close === null || end < 0) break;
+        isBetween ||= opened < index || close === '-->';
         comment = null;
+        if (isWhole) break;
+        at = end + close.length;
       }
-      const next = findComment(line, at);
-      if (!next) return text + line.slice(at);
-      text += line.slice(at, next.start);
+      const next = comments.next(at);
+      take(next?.start);
+      if (!next) break;
       at = next.start + next.open.length;
-      const isHtml = next.close === '-->';
+      const isHtml = next.open === '<!--';
       comment = {
-        close: next.close,
-        room: next.isBlock ? indents.room : 0,
-        isInText: isHtml && (isLazy || text.trim() !== ''),
-        isWhole: isHtml && BLOCK_START.test(line.slice(0, next.start)),
+        close: isHtml ? '-->' : '%%',
+        room: next.isBlock ? blocks.room : 0,
+        isInText: isHtml && (isLazy || !isFirst),
+        isWhole: isHtml && next.start === comments.start,
       };
       opened = index;
     }
+    if (isBetween) blocks.skip(hasText);
+    return text;
   };
   const shown = lines.map(readLine);
-  if (comment === null) opened = code.opened;
+  if (comment === null) opened = blocks.opened;
   return { lines: shown, end: opened < 0 ? lines.length : opened };
 }

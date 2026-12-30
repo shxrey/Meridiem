@@ -133,6 +133,43 @@ describe('readPictures', () => {
     expect(only('![[photo.jpg|One|7|300x200]]')?.caption).toBe('One | 7');
   });
 
+  it('reads a caption of up to a thousand characters', () => {
+    const long = 'word '.repeat(199).trim();
+    expect(only(`![${long}](a.jpg)`)?.caption).toBe(long);
+    expect(only(`![[a.jpg|${long}]]`)?.caption).toBe(long);
+  });
+
+  it('reads a wikilink that ends in a bracket as it was meant', () => {
+    const { pictures, blocks } = read(
+      '![[trip.jpg|Trip [1]]]\n![[b.jpg|[1]]] ![[c.jpg|Trip [1]|200]]',
+    );
+    expect(pictures.map(({ caption }) => caption)).toEqual(['Trip [1]', '[1]', 'Trip [1]']);
+    expect(blocks).toEqual([[1, 2]]);
+    // A bracket of the text around it stays where it is, and one that is never closed ends nothing.
+    expect(read('[![[a.jpg|One]]]')).toMatchObject({ pictures: [{ caption: 'One' }], blocks: [] });
+    expect(targets('![[a.jpg|One [1]] ![[b.jpg]]]')).toEqual(['a.jpg', 'b.jpg']);
+  });
+
+  it('leaves comments out of captions, and takes nothing with one in its address for a picture', () => {
+    expect(only('![Before <!-- private --> After](a.jpg)')?.caption).toBe('Before After');
+    expect(only('![[a.jpg|Before %% private %% After]]')?.caption).toBe('Before After');
+    expect(only('![%% private %%](a.jpg)')?.caption).toBe('');
+    const inAddress =
+      '![](%%b%%a.jpg) ![[<!-- b -->a.jpg]] ![](https://example.com/<!-- b -->a.jpg) ![](a%00.jpg)';
+    expect(targets(inAddress)).toEqual([]);
+    expect(
+      JSON.stringify(extractSectionDetails(`## Pictures\n![a <!-- b --> c](d.jpg) ${inAddress}`)),
+    ).not.toContain('\\u0000');
+  });
+
+  it('does not take examples in a fence for pictures, wherever the fence is', () => {
+    expect(targets('- ~~~md\n  ![](https://example.com/secret.png)\n  ~~~\n\n![[b.png]]')).toEqual([
+      'b.png',
+    ]);
+    expect(targets('> ```\n> ![[a.png]]\n> ```\n\n![[b.png]]')).toEqual(['b.png']);
+    expect(targets('Like this:\n\n    ~~~\n\n![[b.png]]')).toEqual(['b.png']);
+  });
+
   it('does not take examples that are indented as code for pictures', () => {
     const body = 'Write it like this:\n\n    ![[example.jpg]]\n\t![](example.jpg)\n\n![[real.jpg]]\n- a\n\n  ![[item.jpg]]';
     expect(targets(body)).toEqual(['real.jpg', 'item.jpg']);
@@ -185,11 +222,21 @@ describe('readPictures', () => {
     const many = Array.from({ length: 3000 }, (_, index) => `![[photo-${index}.jpg]]`);
     const start = performance.now();
     expect(read(many.join('\n')).blocks).toEqual([[1, 3000]]);
-    for (const piece of ['![]((', '![[a]', '![[[', '[a][', '%% `', '<!-- %']) {
-      expect(read(piece.repeat(3000)).pictures, piece).toEqual([]);
+    for (const piece of [
+      '![]((',
+      '![[a]',
+      '![[[',
+      '[a][',
+      '%% `',
+      '<!-- %',
+      '![[a.png|[',
+      '![a <!--b-->',
+      '`',
+    ]) {
+      expect(read(piece.repeat(6000)).pictures, piece).toEqual([]);
     }
-    expect(performance.now() - start).toBeLessThan(1500);
-  });
+    expect(performance.now() - start).toBeLessThan(5000);
+  }, 20_000);
 });
 
 describe('insertPictures', () => {
@@ -246,6 +293,11 @@ describe('insertPictures', () => {
     expect(add('## Pictures\n%% a\n## Next\n\nb %%\n')).toBe(
       '## Pictures\n%% a\n## Next\n\nb %%\n\n![[a.png]]\n\n',
     );
+    // Not in front of the heading either, when that is where the comment starts.
+    expect(add('Text\n\n## Pictures <!-- later\n![[b.png]]\n')).toBe(
+      'Text\n\n## Pictures\n![[a.png]]\n\n## Pictures <!-- later\n![[b.png]]\n',
+    );
+    expect(add('## Pictures <!-- done -->\n')).toBe('## Pictures <!-- done -->\n![[a.png]]\n\n');
     // Without a section of its own, or only with one that is hidden.
     expect(add('Text\n%% later')).toBe('Text\n\n## Pictures\n![[a.png]]\n\n%% later');
     expect(add('%%\n## Pictures\n%%\n')).toBe('%%\n## Pictures\n%%\n\n## Pictures\n![[a.png]]\n\n');
@@ -269,20 +321,51 @@ describe('findPicture', () => {
 
   it('follows a picture when others come or go in front of it', () => {
     const now = list('![[new.png]]', '![[b.png|One]]', '![[b.png|Two]]', '![[a.png]]');
-    expect([0, 1, 2, 3].map((index) => findPicture(before, index, now))).toEqual([3, 1, 2, -1]);
+    expect([0, 1, 2, 3].map((index) => findPicture(before, index, now))).toEqual([
+      [3],
+      [1],
+      [2],
+      [],
+    ]);
   });
 
   it('still knows it with another caption', () => {
-    const now = list('![[new.png]]', '![[b.png|1]]', '![[b.png|2]]');
-    expect([1, 2].map((index) => findPicture(before, index, now))).toEqual([1, 2]);
-    expect(findPicture(before, 2, list('![[b.png]]'))).toBe(0);
+    expect(findPicture(before, 0, list('![[new.png]]', '![[a.png|New]]'))).toEqual([1]);
+    expect(findPicture(before, 2, list('![[b.png]]'))).toEqual([0]);
+    expect(findPicture(before, 2, list('![[b.png|One]]', '![[b.png|2nd]]'))).toEqual([1]);
+  });
+
+  it('does not take another one for it, also when both were moved and one was renamed', () => {
+    const swapped = list('![[b.png|Second]]', '![[b.png|One]]');
+    expect([1, 2].map((index) => findPicture(before, index, swapped))).toEqual([[1], [0]]);
+    expect(findPicture(before, 2, list('![[b.png|One]]'))).toEqual([]);
+    expect(findPicture(before, 2, list('![[b.png|One]]', '![[b.png|One]]'))).toEqual([1]);
+  });
+
+  it('says every place it can be when nothing tells which one it is', () => {
+    // Of two that were the same, one got a caption.
+    const twins = list('![[a.png]]', '![[a.png]]');
+    const one = list('![[a.png|New]]', '![[a.png]]');
+    expect([0, 1].map((index) => findPicture(twins, index, one))).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
+    // Of two with a caption, one is gone and the other one has a new caption.
+    const three = list('![[a.png|1]]', '![[a.png|2]]', '![[a.png|3]]');
+    expect(findPicture(three, 1, list('![[a.png|1]]', '![[a.png|New]]'))).toEqual([1, 0]);
+    expect(findPicture(three, 1, list('![[x.png]]', '![[a.png|New]]'))).toEqual([1]);
+    const now = list('![[new.png]]', '![[b.png|1st]]', '![[b.png|2nd]]');
+    expect([1, 2].map((index) => findPicture(before, index, now))).toEqual([
+      [1, 2],
+      [1, 2],
+    ]);
   });
 
   it('tells the same picture apart by which one it was', () => {
     const twice = list('![[a.png]]', '![[b.png]]', '![[a.png]]');
-    expect(findPicture(twice, 2, list('![[x.png]]', '![[a.png]]', '![[a.png]]'))).toBe(2);
-    expect(findPicture(twice, 2, list('![[a.png]]'))).toBe(0);
-    expect(findPicture(twice, 0, [])).toBe(-1);
+    expect(findPicture(twice, 2, list('![[x.png]]', '![[a.png]]', '![[a.png]]'))).toEqual([2]);
+    expect(findPicture(twice, 2, list('![[a.png]]'))).toEqual([0]);
+    expect(findPicture(twice, 0, [])).toEqual([]);
   });
 });
 
@@ -304,6 +387,23 @@ describe('pictureType', () => {
         '\xef\xbb\xbf<?xml version="1.0"?>\n<!-- Made by hand -->\n<!DOCTYPE svg PUBLIC "a" "b" [ <!ENTITY c "d"> ]>\n<svg>',
       ),
     ).toBe('svg');
+    expect(type('<?xml version="1.0"?><!-- a --><!---->\n<!DOCTYPE svg><!-- b -->\n<SVG\n>')).toBe(
+      'svg',
+    );
+  });
+
+  it('goes past any number of comments at once', () => {
+    const start = performance.now();
+    for (const comments of [
+      '<!---->'.repeat(140),
+      '<!--a--> '.repeat(110),
+      `${'<!---->'.repeat(100)}<!--`,
+    ]) {
+      expect(type(`${comments}<p>`), comments).toBeNull();
+      expect(type(`${comments}${' '.repeat(HEAD_BYTES)}<svg>`), comments).toBeNull();
+    }
+    expect(type(`${'<!---->'.repeat(140)}<svg>`)).toBe('svg');
+    expect(performance.now() - start).toBeLessThan(500);
   });
 
   it('is not fooled by anything else', () => {

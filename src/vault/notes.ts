@@ -46,8 +46,10 @@ export class DailyNotes {
   private readonly creating = new Map<string, Promise<TFile>>();
   /** Obsidian empties a file's cache for a moment after each write; the last answer stands in. */
   private readonly lastSeen = new WeakMap<TFile, Record<string, unknown>>();
-  /** What each note's text says, kept until the file changes: a year view reads 365 of them. */
-  private readonly sections = new WeakMap<TFile, { mtime: number; details: Promise<SectionDetails> }>();
+  /** The newest read of each note. Obsidian keeps the texts, so asking again costs next to nothing. */
+  private readonly reads = new WeakMap<TFile, Promise<string>>();
+  /** What each note's text says, kept until it is another text: a year view goes through 365 of them. */
+  private readonly sections = new WeakMap<TFile, { text: string; details: SectionDetails }>();
 
   constructor(
     private readonly app: App,
@@ -331,21 +333,27 @@ export class DailyNotes {
   }
 
   private async details(file: TFile): Promise<SectionDetails> {
-    const { mtime } = file.stat;
-    let known = this.sections.get(file);
-    if (known?.mtime !== mtime) {
-      known = { mtime, details: this.app.vault.cachedRead(file).then(extractSectionDetails) };
-      this.sections.set(file, known);
-    }
-    try {
-      const details = await known.details;
+    let read = this.app.vault.cachedRead(file);
+    this.reads.set(file, read);
+    for (;;) {
+      const text = await read.catch((error: unknown) => {
+        if (this.reads.get(file) === read) throw error;
+        return null;
+      });
       // A slow read can come in after a newer one, which says more.
-      const latest = this.sections.get(file) ?? known;
-      return latest === known ? details : latest.details;
-    } catch (error) {
-      if (this.sections.get(file) === known) this.sections.delete(file); // It can be tried again.
-      throw error;
+      const latest = this.reads.get(file)!;
+      if (text !== null && latest === read) return this.detailsOf(file, text);
+      read = latest;
     }
+  }
+
+  /** Goes by the text and not by its time, which can be the same after a backup or a sync. */
+  private detailsOf(file: TFile, text: string): SectionDetails {
+    const known = this.sections.get(file);
+    if (known?.text === text) return known.details;
+    const details = extractSectionDetails(text);
+    this.sections.set(file, { text, details });
+    return details;
   }
 
   private properties(file: TFile): Record<string, unknown> | undefined {

@@ -203,7 +203,7 @@ export class Photos {
           addressOf: (file) => this.thumbnails.addressOf(file),
           openFile,
           // The note can have changed while the photo was open.
-          closed: (last) => strip.focus(findPicture(pictures, last, strip.pictures)),
+          closed: (last) => strip.focus(findPicture(pictures, last, strip.pictures)[0] ?? -1),
           ...(editor && { edit: (last) => this.goToLink(editor, pictures, last) }),
         },
         pictures,
@@ -215,11 +215,16 @@ export class Photos {
   /** Puts the cursor at a picture's link, which also brings the line itself back. */
   private goToLink(view: EditorView, pictures: readonly Picture[], index: number): void {
     const now = readPictures(view.state.doc.toString().split('\n'));
-    const line = now.at[findPicture(pictures, index, now.pictures)];
-    if (line === undefined) {
-      new Notice("This photo isn't in the note any more.");
+    const places = findPicture(pictures, index, now.pictures);
+    if (places.length !== 1) {
+      new Notice(
+        places.length === 0
+          ? "This photo isn't in the note any more."
+          : 'This photo is in the note more than once, and a caption changed. Pick its link in the note.',
+      );
       return;
     }
+    const line = now.at[places[0]!]!;
     view.focus();
     view.dispatch({ selection: { anchor: view.state.doc.line(line + 1).from }, scrollIntoView: true });
   }

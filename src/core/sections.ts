@@ -1,5 +1,6 @@
 import { formatMoney, sumExpenses } from './expenses';
-import { findLevel2Heading, insertSection } from './markdown';
+import { findLevel2Heading, findShownHeading, insertSection } from './markdown';
+import { readProse } from './prose';
 import { readStudy, toHours } from './study';
 import { checkinAsks, type LineRole } from './tasks';
 import type { SectionId } from '../types';
@@ -91,7 +92,12 @@ export function addSections(text: string, plan: NotePlan): { text: string; added
   const added: string[] = [];
   let next = text;
   for (const id of SECTION_IDS) {
-    if (!plan.sections[id] || findLevel2Heading(next.split(/\r?\n/), id) >= 0) continue;
+    if (!plan.sections[id]) continue;
+    const lines = next.split(/\r?\n/);
+    // Only photos are left out when they are in a comment, so a heading for them doesn't count there.
+    const heading =
+      id === 'pictures' ? findShownHeading(readProse(lines), id) : findLevel2Heading(lines, id);
+    if (heading >= 0) continue;
     const body = id === 'journal' ? journalLines(plan, next) : id === 'pictures' ? [] : ['- '];
     next = insertSection(next, [`## ${TITLES[id]}`, ...body], sectionsAfter(id));
     added.push(TITLES[id]);

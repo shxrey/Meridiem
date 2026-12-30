@@ -1,8 +1,8 @@
+import { BlockReader } from './blocks';
+import { readProse, type Prose } from './prose';
+
 /** `s` because a heading can hold a U+2028, which `.` alone treats as the end of the line. */
 export const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/s;
-/** An opening fence of backticks can't have more of them after it: that is code within a line. */
-const OPEN_FENCE = /^\s*(?:(`{3,})[^`]*|(~{3,}).*)$/s;
-const CLOSE_FENCE = /^\s*(`{3,}|~{3,})\s*$/;
 
 /** `## To-Do`, `## To do` and `## ✅ To-Do` all name the same section. */
 export const sectionKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -16,48 +16,17 @@ export function lineEnding(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
-/** Goes down a note line by line and says which lines are frontmatter or a block of code. */
-export class CodeReader {
-  /** The line of a code fence that isn't closed yet, or `-1`. */
-  opened = -1;
-  private inFrontmatter = false;
-  private fence: string | null = null;
-
-  read(line: string, index: number): boolean {
-    if (index === 0) {
-      this.inFrontmatter = line.trimEnd() === '---';
-      if (this.inFrontmatter) return true;
-    }
-    if (this.inFrontmatter) {
-      this.inFrontmatter = line.trimEnd() !== '---';
-      return true;
-    }
-    if (this.fence !== null) {
-      if (CLOSE_FENCE.exec(line)?.[1]!.startsWith(this.fence)) {
-        this.fence = null;
-        this.opened = -1;
-      }
-      return true;
-    }
-    const open = OPEN_FENCE.exec(line);
-    if (!open) return false;
-    this.fence = (open[1] ?? open[2])!;
-    this.opened = index;
-    return true;
-  }
-}
-
 export interface Blocks {
-  /** Whether each line is frontmatter or code, and not the note's own text. */
+  /** Whether each line is frontmatter or in a code fence, and not the note's own text. */
   hidden: boolean[];
   /** The line after the note's own text: a code fence that is never closed hides all that follows. */
   end: number;
 }
 
 export function readBlocks(lines: readonly string[]): Blocks {
-  const code = new CodeReader();
-  const hidden = lines.map((line, index) => code.read(line, index));
-  return { hidden, end: code.opened < 0 ? lines.length : code.opened };
+  const blocks = new BlockReader();
+  const hidden = lines.map((line, index) => blocks.read(line, index) === 'fence');
+  return { hidden, end: blocks.opened < 0 ? lines.length : blocks.opened };
 }
 
 /** The line after a section's last one: the next `#` or `##` heading, or the end of the text. */
@@ -79,6 +48,12 @@ export function findLevel2Heading(lines: readonly string[], key: string): number
   });
 }
 
+/** The same for a heading that can be seen: not in a comment, nor with one that hides what follows. */
+export function findShownHeading({ lines, end }: Prose, key: string): number {
+  const heading = findLevel2Heading(lines, key);
+  return heading < end ? heading : -1;
+}
+
 /** Puts whole lines in front of line `at`. Every other line keeps the ending it had. */
 export function insertLines(text: string, at: number, added: readonly string[]): string {
   const eol = lineEnding(text);
@@ -89,22 +64,20 @@ export function insertLines(text: string, at: number, added: readonly string[]):
 }
 
 /**
- * Adds a section in front of the first of these headings the note has, or at the end. An unclosed
- * code fence counts as the end: a section after it would be code, and be added again next time.
- * `prose` is for sections that stay out of comments too.
+ * Adds a section in front of the first of these headings that can be seen, or at the end. Code or a
+ * comment that is never closed counts as the end: nobody would see a section after it.
  */
 export function insertSection(
   text: string,
   section: readonly string[],
   before: readonly string[],
-  prose?: { lines: readonly string[]; end: number },
 ): string {
   if (text === '') return `${section.join('\n')}\n`;
   const lines = text.split(/\r?\n/);
   const isBlank = (index: number): boolean => lines[index]!.trim() === '';
-  const { lines: shown, end } = prose ?? { lines, end: readBlocks(lines).end };
-  const heading = before.map((key) => findLevel2Heading(shown, key)).find((index) => index >= 0);
-  const at = heading ?? end;
+  const prose = readProse(lines);
+  const heading = before.map((key) => findShownHeading(prose, key)).find((index) => index >= 0);
+  const at = heading ?? prose.end;
   if (at < lines.length) {
     const gap = at > 0 && !isBlank(at - 1) ? [''] : [];
     return insertLines(text, at, [...gap, ...section, '']);

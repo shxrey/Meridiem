@@ -20,6 +20,31 @@ describe('isActiveSvg', () => {
     for (const text of plain) expect(isActiveSvg(text), text).toBe(false);
   });
 
+  it('lets words through that only look like a script', () => {
+    const plain = [
+      svg('<text>Users online = 10</text>'),
+      svg('<text aria-label="Users online = 10" data-a=\' once="1"\'>Don\'t</text>'),
+      svg('<!-- "online = 10 --><style><![CDATA[ .a { } /* onload = \' */ ]]></style>'),
+      `<!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]>${svg('<title>Turn onwards = left</title>')}`,
+    ];
+    for (const text of plain) expect(isActiveSvg(text), text).toBe(false);
+  });
+
+  it('is not misled by quotes and brackets around one', () => {
+    const active = [
+      svg('<!-- \' --><g onclick="a()"/><!-- \' -->'),
+      svg('<text>"</text><g onclick="a()"/><text>"</text>'),
+      svg('<![CDATA[ <g a=" ]]><g onclick="a()"/>'),
+      svg('<g a="&#34; >" onclick="a()"/>'),
+      svg('<g a=\'"\' onclick="a()" b=\'"\'/>'),
+      // These can't be read for sure, so what looks like one counts.
+      `<!DOCTYPE svg [<!-- ' -->]>${svg('<g a="\' >" onclick="a()"/>')}`,
+      svg('<g a="<" onclick="a()"/>'),
+      svg('<g a=">" onclick="a()'),
+    ];
+    for (const text of active) expect(isActiveSvg(text), text).toBe(true);
+  });
+
   it('finds scripts, however they are written', () => {
     const active = [
       svg('<script>alert(1)</script>'),
@@ -52,6 +77,13 @@ describe('isActiveSvg', () => {
   it('keeps up with a large drawing', () => {
     const start = performance.now();
     expect(isActiveSvg(svg('<path d="M0 0L1 1"/> on on on <<<<'.repeat(100_000)))).toBe(false);
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(isActiveSvg(svg('<path d="M0 0L1 1"/> online = 1 <!-- " -->'.repeat(30_000)))).toBe(
+      false,
+    );
+    // These can't be read for sure, which has to show at once as well.
+    for (const open of ['<!--a>', '<![CDATA[>', '<?a>', '<a b="', '<']) {
+      expect(isActiveSvg(svg(`${open.repeat(100_000)} online = 1`)), open).toBe(true);
+    }
+    expect(performance.now() - start).toBeLessThan(4000);
   });
 });
