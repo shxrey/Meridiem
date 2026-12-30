@@ -20,20 +20,28 @@ const CSV_HEADERS = [
   'big3Total',
   'win',
   'tomorrow',
+  'mood',
+  'habits',
 ] as const;
 
 /** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
 const UTF8_MARK = '\uFEFF';
-/** Text that starts like this runs as a formula when a spreadsheet opens the file. */
-const FORMULA = /^[=+\-@\t\r]/;
+/**
+ * Text that starts like this runs as a formula when a spreadsheet opens the file. Some skip the
+ * spaces in front first, and some read the full-width signs the same way.
+ */
+const FORMULA = /^(?:[\t\r]|\s*[=+\-@＝＋－＠])/;
 
-function csvCell(value: string | number | boolean | null): string {
+type Cell = string | number | boolean | Record<string, boolean> | null;
+
+function csvCell(value: Cell): string {
   if (value === null) return '';
+  if (typeof value === 'object') return csvCell(JSON.stringify(value));
   const text = typeof value === 'string' && FORMULA.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], string | number | boolean | null> {
+function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], Cell> {
   return {
     date: record.date,
     alias: record.data.alias,
@@ -54,6 +62,8 @@ function toExportRow(record: DayRecord): Record<(typeof CSV_HEADERS)[number], st
     big3Total: record.big3Total,
     win: record.win,
     tomorrow: record.tomorrow,
+    mood: record.data.mood,
+    habits: Object.keys(record.data.habits).length > 0 ? record.data.habits : null,
   };
 }
 

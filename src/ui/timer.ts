@@ -99,7 +99,8 @@ export class FocusTimer {
     this.host.onTick(state);
   }
 
-  private completeIfDue(): boolean {
+  /** Finishes a session whose time ran out since the last tick, and says whether there was one. */
+  completeIfDue(): boolean {
     const { session } = this;
     const now = Date.now();
     if (!session?.running || focusedMs(session, now) < session.durationMs) return false;

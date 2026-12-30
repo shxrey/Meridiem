@@ -1,4 +1,5 @@
 /** Pure line logic for the note's sections. Nothing here knows about an editor. */
+import { HEADING, readBlocks, sectionKey } from './markdown';
 
 export type LineRole =
   | 'big3-heading'
@@ -19,19 +20,14 @@ export interface EnterEdit {
   cursor: Position;
 }
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
-const TASK = /^(\s*)([-*+]) \[(.)\]( |$)(.*)$/;
-const BIG3_ROW = /^(\s*[-*+] \[.\] )(\*\*0?[1-3]\*\*)( ?)(.*)$/;
+const TASK = /^(\s*)([-*+]) \[(.)\]( |$)(.*)$/s;
+const BIG3_ROW = /^(\s*[-*+] \[.\] )(\*\*0?[1-3]\*\*)( ?)(.*)$/s;
 
 const SECTIONS: Record<string, 'big3' | 'todo' | 'checkin'> = {
   big3: 'big3',
   todo: 'todo',
   checkin: 'checkin',
 };
-
-/** `## To-Do`, `## To do` and `## ✅ To-Do` all name the same section. */
-const sectionKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** Whether text belongs to a Meridiem daily note, judged only by its own frontmatter. */
 export function isDailyText(text: string): boolean {
@@ -54,22 +50,9 @@ export function isDailyText(text: string): boolean {
 /** Labels the lines Meridiem styles or handles. Code blocks and frontmatter are left alone. */
 export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
   let section: 'big3' | 'todo' | 'checkin' | null = null;
-  let fence: string | null = null;
-  let inFrontmatter = lines[0]?.trimEnd() === '---';
+  const { hidden } = readBlocks(lines);
   return lines.map((line, index) => {
-    if (inFrontmatter) {
-      if (index > 0 && line.trimEnd() === '---') inFrontmatter = false;
-      return null;
-    }
-    const marker = FENCE.exec(line)?.[1] ?? null;
-    if (fence !== null) {
-      if (marker?.startsWith(fence)) fence = null;
-      return null;
-    }
-    if (marker) {
-      fence = marker;
-      return null;
-    }
+    if (hidden[index]) return null;
     const heading = HEADING.exec(line);
     if (heading) {
       const level = heading[1]!.length;

@@ -67,6 +67,8 @@ describe('readDaily', () => {
       weight: null,
       steps: null,
       habit: null,
+      habits: {},
+      mood: null,
       caloriesIn: null,
       caloriesTarget: null,
       proteinG: null,
@@ -111,6 +113,17 @@ describe('readDaily', () => {
     expect(readDaily({ waterL: 0, sleepHours: 'bad' })).toMatchObject({
       waterL: 0,
       sleepHours: null,
+    });
+  });
+
+  it('reads habits map and mood faithfully', () => {
+    expect(readDaily({ habits: { read: true, bad: 'x' }, mood: 'locked-in' })).toMatchObject({
+      habits: { read: true },
+      mood: 'locked-in',
+    });
+    expect(readDaily({ habits: 'invalid', mood: 'hyper' })).toMatchObject({
+      habits: {},
+      mood: null,
     });
   });
 });

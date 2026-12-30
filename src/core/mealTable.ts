@@ -1,4 +1,4 @@
-import { findLevel2Heading, findSectionEnd, insertLines } from './markdown';
+import { findLevel2Heading, findSectionEnd, insertLines, insertSection } from './markdown';
 import type { MealEntry } from './nutrition';
 
 /** One line of a day's `## Meals` table. A blank cell is `null`: nobody said, which isn't zero. */
@@ -117,15 +117,7 @@ export function addMealRow(text: string, meal: MealEntry, time: string): string 
     return insertLines(text, index, [...before, ...table, ...(isBlank(index) ? [] : [''])]);
   }
 
-  const section = ['## Meals', ...table];
-  const pictures = findLevel2Heading(lines, 'pictures');
-  if (pictures >= 0) {
-    const gap = pictures > 0 && !isBlank(pictures - 1) ? [''] : [];
-    return insertLines(text, pictures, [...gap, ...section, '']);
-  }
-  if (text === '') return `${section.join('\n')}\n`;
-  const end = lines.at(-1) === '' ? lines.length - 1 : lines.length;
-  return insertLines(text, end, [...(isBlank(end - 1) ? [] : ['']), ...section]);
+  return insertSection(text, ['## Meals', ...table], ['pictures']);
 }
 
 /** The meals listed in a note, in the order they were written. */
