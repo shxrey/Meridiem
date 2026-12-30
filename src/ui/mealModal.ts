@@ -13,7 +13,7 @@ import {
   type MealTotals,
 } from '../core/nutrition';
 import type { DailyFrontmatter, IsoDate, MealPreset, MeridiemSettings } from '../types';
-import { nameControl } from './dom';
+import { acceptDrops, nameControl } from './dom';
 import { ImportPanel } from './mealImportPanel';
 import { PhotoPanel } from './mealPhotoPanel';
 
@@ -203,29 +203,7 @@ export class MealModal extends Modal {
   /** Files can be pasted or dropped anywhere while the dialog is open. */
   private listenForFiles(): void {
     this.modalEl.doc.addEventListener('paste', this.onPaste, true);
-    const area = this.containerEl;
-    const highlight = (on: boolean): void => {
-      this.modalEl.toggleClass('is-dropping', on);
-    };
-    area.addEventListener('dragover', (event) => {
-      if (!event.dataTransfer?.types.includes('Files')) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-      highlight(true);
-    });
-    area.addEventListener('dragleave', (event) => {
-      const to = event.relatedTarget as Node | null;
-      if (!to || !area.contains(to)) highlight(false);
-    });
-    area.addEventListener('drop', (event) => {
-      highlight(false);
-      const file = event.dataTransfer?.files[0];
-      if (!file) return;
-      // Kept from the note underneath, which would save the photo into the vault.
-      event.preventDefault();
-      event.stopPropagation();
-      this.takeFile(file);
-    });
+    acceptDrops(this.containerEl, ([file]) => this.takeFile(file!), this.modalEl);
   }
 
   private takeFile(file: File): void {

@@ -12,6 +12,7 @@ import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
 import type { MealEntry } from '../core/nutrition';
+import type { Picture } from '../core/pictures';
 import { recurringTasksForDate, seedTasks } from '../core/recurring';
 import {
   extractSectionDetails,
@@ -191,6 +192,11 @@ export class DailyNotes {
     await this.app.vault.process(file, (text) => addMealRow(text, meal, time));
   }
 
+  /** The photos under a note's Pictures heading. */
+  async pictures(file: TFile): Promise<Picture[]> {
+    return (await this.details(file)).pictures;
+  }
+
   async readMeals(file: TFile): Promise<MealRow[]> {
     return readMealRows(await this.app.vault.cachedRead(file));
   }
@@ -270,7 +276,8 @@ export class DailyNotes {
     return creation;
   }
 
-  private async ensureFolders(path: string): Promise<void> {
+  /** Makes the folders that a path is in. */
+  async ensureFolders(path: string): Promise<void> {
     const folders = path.split('/').slice(0, -1);
     for (let depth = 1; depth <= folders.length; depth += 1) {
       const folder = folders.slice(0, depth).join('/');
@@ -297,7 +304,7 @@ export class DailyNotes {
     date: IsoDate,
     find = (day: IsoDate): TFile | null | undefined => this.find(day),
   ): Promise<DayRecord> {
-    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal } =
+    const { win, tomorrow, big3Done, big3Total, schedule, spent, study, journal, pictures } =
       await this.details(file);
     const studyNear = async (days: number): Promise<StudyEntry[]> => {
       const other = find(addDays(date, days));
@@ -319,6 +326,7 @@ export class DailyNotes {
       spent,
       study: studyOn(date, study, clock, { before, after }),
       journal,
+      pictures,
     };
   }
 

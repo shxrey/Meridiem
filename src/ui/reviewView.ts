@@ -10,6 +10,8 @@ import {
 } from '../core/expenses';
 import { moodLabel, sanitizeHabitId } from '../core/habits';
 import { formatNumber } from '../core/metrics';
+import { photoDays } from '../core/photoWall';
+import { photoCount } from '../core/pictures';
 import {
   computeRollup,
   periodRange,
@@ -30,6 +32,8 @@ import {
   createSubjectChart,
   createWeightChart,
 } from './charts';
+import { createPhotoWall } from './photoWall';
+import type { Loader } from './thumbnails';
 
 export const REVIEW_VIEW_TYPE = 'meridiem-review';
 
@@ -37,6 +41,13 @@ const PERIOD_TABS: readonly { value: ReviewPeriod; label: string }[] = [
   { value: 'week', label: 'Week' },
   { value: 'month', label: 'Month' },
   { value: 'year', label: 'Year' },
+];
+
+type ReviewTab = 'overview' | 'photos';
+
+const VIEW_TABS: readonly { value: ReviewTab; label: string }[] = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'photos', label: 'Photos' },
 ];
 
 const METRIC_TABS: readonly { value: HeatmapMetric; label: string }[] = [
@@ -70,6 +81,7 @@ function formatRounded(value: number, decimals = 1): string {
 export interface ReviewState extends Record<string, unknown> {
   period?: ReviewPeriod;
   metric?: HeatmapMetric;
+  tab?: ReviewTab;
   anchor?: IsoDate | null;
 }
 
@@ -82,6 +94,9 @@ export class MeridiemReviewView extends AlmanacView {
   /** A day in the period on screen, or `null` to follow today. */
   private anchor: IsoDate | null = null;
   private metric: HeatmapMetric = 'rating';
+  /** What a month and a year show. A week has no photo wall. */
+  private tab: ReviewTab = 'overview';
+  private loader: Loader | null = null;
 
   override getViewType(): string {
     return REVIEW_VIEW_TYPE;
@@ -100,19 +115,25 @@ export class MeridiemReviewView extends AlmanacView {
     await super.onOpen();
   }
 
+  override onClose(): Promise<void> {
+    this.loader?.stop();
+    return super.onClose();
+  }
+
   override getState(): Record<string, unknown> {
-    const { period, metric, anchor } = this;
-    return { ...super.getState(), period, metric, anchor };
+    const { period, metric, tab, anchor } = this;
+    return { ...super.getState(), period, metric, tab, anchor };
   }
 
   override async setState(state: unknown, result: ViewStateResult): Promise<void> {
-    const { period, metric, anchor } = (state ?? {}) as ReviewState;
-    if (PERIOD_TABS.some((tab) => tab.value === period)) this.period = period!;
+    const { period, metric, tab, anchor } = (state ?? {}) as ReviewState;
+    if (PERIOD_TABS.some(({ value }) => value === period)) this.period = period!;
+    if (VIEW_TABS.some(({ value }) => value === tab)) this.tab = tab!;
     const validHabitMetric =
       typeof metric === 'string' &&
       metric.startsWith('habit:') &&
       sanitizeHabitId(metric.slice('habit:'.length)) !== '';
-    if (METRIC_TABS.some((tab) => tab.value === metric) || validHabitMetric) {
+    if (METRIC_TABS.some(({ value }) => value === metric) || validHabitMetric) {
       this.metric = metric!;
     }
     if (anchor !== undefined) this.anchor = this.pin(findDate(anchor));
@@ -128,13 +149,49 @@ export class MeridiemReviewView extends AlmanacView {
     const records = await this.host.loadRange(dates);
     const summary = computeRollup(day, this.period, (date) => records.get(date) ?? null, settings);
     const budget = await this.monthBudget(dates, today, settings);
+    const hasWall = settings.sections.pictures && this.period !== 'week';
+    const wall =
+      hasWall && this.tab === 'photos'
+        ? photoDays(summary.days, (picture, date) => this.host.findPicture(picture, date))
+        : null;
+    // A photo can be moved, replaced or deleted without its note changing.
+    const covers = wall?.map(({ cover }) => cover && [cover.path, cover.stat.mtime]);
     return {
       day,
-      content: [today, this.period, day, this.metric, settings, summary, budget],
+      content: [today, this.period, day, this.metric, settings, summary, budget, covers],
       draw: () => {
+        this.loader?.stop();
         this.renderTopBar(summary);
+        if (hasWall) {
+          this.renderTabs(this.contentEl, VIEW_TABS, this.tab, (tab) => {
+            this.tab = tab;
+            this.show(this.period, this.anchor);
+          }).addClass('mr-review-tabs');
+        }
+        if (wall) {
+          if (wall.length === 0) {
+            this.renderEmptyState(
+              'images',
+              `No photos in ${summary.label}`,
+              'Photos under Pictures in a daily note show up here, one tile for each day.',
+            );
+            return;
+          }
+          this.loader = this.host.watchThumbnails(this.contentEl);
+          createPhotoWall(this.contentEl, {
+            days: wall,
+            isYear: this.period === 'year',
+            loader: this.loader,
+            openDay: (date, newTab) => void this.host.openDay(date, newTab),
+          });
+          return;
+        }
         if (summary.loggedDays === 0) {
-          this.renderEmptyState(summary);
+          this.renderEmptyState(
+            'calendar-range',
+            'No days logged yet',
+            `Nothing has been recorded for ${summary.label}. Open a daily note to start tracking metrics, habits, and reflections.`,
+          );
           return;
         }
         this.renderKpiGrid(summary, settings);
@@ -171,23 +228,30 @@ export class MeridiemReviewView extends AlmanacView {
     void this.refresh();
   }
 
-  private renderTopBar(summary: PeriodSummary): void {
-    const bar = this.contentEl.createDiv({ cls: 'mr-review-topbar' });
-
-    const tabs = bar.createDiv({ cls: 'mr-segmented', attr: { role: 'group' } });
-    for (const tab of PERIOD_TABS) {
-      const btn = tabs.createEl('button', {
-        cls: `mr-segment${this.period === tab.value ? ' is-active' : ''}`,
-        text: tab.label,
-        attr: {
-          type: 'button',
-          'aria-pressed': String(this.period === tab.value),
-        },
+  private renderTabs<Value>(
+    parent: HTMLElement,
+    tabs: readonly { value: Value; label: string }[],
+    current: Value,
+    pick: (value: Value) => void,
+  ): HTMLElement {
+    const group = parent.createDiv({ cls: 'mr-segmented', attr: { role: 'group' } });
+    for (const { value, label } of tabs) {
+      const isActive = value === current;
+      const button = group.createEl('button', {
+        cls: `mr-segment${isActive ? ' is-active' : ''}`,
+        text: label,
+        attr: { type: 'button', 'aria-pressed': String(isActive) },
       });
-      btn.addEventListener('click', () => {
-        if (this.period !== tab.value) this.show(tab.value, this.anchor);
+      button.addEventListener('click', () => {
+        if (!isActive) pick(value);
       });
     }
+    return group;
+  }
+
+  private renderTopBar(summary: PeriodSummary): void {
+    const bar = this.contentEl.createDiv({ cls: 'mr-review-topbar' });
+    this.renderTabs(bar, PERIOD_TABS, this.period, (period) => this.show(period, this.anchor));
 
     const nav = bar.createDiv({ cls: 'mr-review-nav' });
     const prevBtn = nav.createEl('button', { cls: 'mr-btn mr-btn-ghost', attr: { type: 'button' } });
@@ -248,15 +312,11 @@ export class MeridiemReviewView extends AlmanacView {
     });
   }
 
-  private renderEmptyState(summary: PeriodSummary): void {
+  private renderEmptyState(icon: string, title: string, text: string): void {
     const empty = this.contentEl.createDiv({ cls: 'mr-review-empty' });
-    const icon = empty.createDiv({ cls: 'mr-review-empty-icon' });
-    setIcon(icon, 'calendar-range');
-    empty.createEl('h3', { cls: 'mr-review-empty-title', text: 'No days logged yet' });
-    empty.createEl('p', {
-      cls: 'mr-muted',
-      text: `Nothing has been recorded for ${summary.label}. Open a daily note to start tracking metrics, habits, and reflections.`,
-    });
+    setIcon(empty.createDiv({ cls: 'mr-review-empty-icon' }), icon);
+    empty.createEl('h3', { cls: 'mr-review-empty-title', text: title });
+    empty.createEl('p', { cls: 'mr-muted', text });
     const openBtn = empty.createEl('button', {
       cls: 'mr-btn mr-btn-primary',
       text: 'Open today',
@@ -639,6 +699,8 @@ export class MeridiemReviewView extends AlmanacView {
       if (record.spent !== null) {
         badges.createSpan({ cls: 'mr-badge', text: formatMoney(record.spent, currency) });
       }
+      const photos = record.pictures.length;
+      if (photos > 0) badges.createSpan({ cls: 'mr-badge', text: photoCount(photos) });
 
       const { schedule } = record;
       const plan = schedule.length === 0 ? '' : planText(schedule.length, plannedMinutes(schedule));
@@ -658,10 +720,11 @@ export class MeridiemReviewView extends AlmanacView {
         if (record.data.weight !== null) bits.push(`${formatNumber(record.data.weight)} wt`);
         if (record.data.steps !== null) bits.push(`${formatNumber(record.data.steps)} steps`);
         if (record.data.habit !== null) bits.push(record.data.habit ? 'Clean' : 'Reset');
-        item.createDiv({
-          cls: 'mr-feed-line mr-muted',
-          text: bits.length > 0 ? bits.join(' · ') : 'Metrics logged',
-        });
+        // A day with only photos has said so already.
+        if (bits.length === 0 && photos === 0) bits.push('Metrics logged');
+        if (bits.length > 0) {
+          item.createDiv({ cls: 'mr-feed-line mr-muted', text: bits.join(' · ') });
+        }
       }
 
       item.addEventListener('click', (event) => {

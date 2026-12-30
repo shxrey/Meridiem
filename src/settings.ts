@@ -12,6 +12,7 @@ import {
 } from './core/habits';
 import { oneLine } from './core/markdown';
 import { readPresets } from './core/nutrition';
+import { readPictureFolder } from './core/pictures';
 import { PROFILES, currentProfile, profileSettings } from './core/profiles';
 import { readRecurringTasks, scheduleLabel } from './core/recurring';
 import { taskKey } from './core/rollover';
@@ -55,11 +56,12 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   visionModel: '',
   extraHabits: [],
   recurringTasks: [],
-  sections: { schedule: false, study: false, expenses: false, journal: false },
+  sections: readSections(null),
   currency: '$',
   monthlyBudget: null,
   morningPrompts: ['Intention', 'Gratitude'],
   eveningPrompts: ['Win', 'Lesson', 'Tomorrow'],
+  photoFolder: '',
 };
 
 const SECTION_SETTINGS: readonly { id: SectionId; name: string; desc: string }[] = [
@@ -82,6 +84,11 @@ const SECTION_SETTINGS: readonly { id: SectionId; name: string; desc: string }[]
     id: 'journal',
     name: 'Journal',
     desc: 'Your own prompts for the morning and the evening.',
+  },
+  {
+    id: 'pictures',
+    name: 'Pictures',
+    desc: 'Photos in a strip under that heading, and a photo wall in the month and year reviews.',
   },
 ];
 
@@ -109,6 +116,7 @@ export function readSettings(saved: unknown): MeridiemSettings {
     monthlyBudget: readBudget(partial.monthlyBudget),
     morningPrompts: readPrompts(partial.morningPrompts, DEFAULT_SETTINGS.morningPrompts),
     eveningPrompts: readPrompts(partial.eveningPrompts, DEFAULT_SETTINGS.eveningPrompts),
+    photoFolder: readPictureFolder(partial.photoFolder) ?? '',
   };
   delete (settings as { geminiApiKey?: unknown }).geminiApiKey;
   return settings;
@@ -265,6 +273,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
           this.promptSetting(box, 'morningPrompts', 'Morning prompts');
           this.promptSetting(box, 'eveningPrompts', 'Evening prompts');
         }
+        if (id === 'pictures' && sections.pictures) this.photoFolderSetting(box);
       }
       if (!Object.values(sections).includes(true)) return;
       new Setting(box)
@@ -291,6 +300,29 @@ export class MeridiemSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings[key].join(', '))
           .onChange((value) => this.save({ [key]: readPrompts(value.split(',')) })),
       );
+  }
+
+  private photoFolderSetting(parent: HTMLElement): void {
+    const about =
+      'Where new photos are saved. Leave blank for the folder where Obsidian keeps attachments.';
+    const setting = new Setting(parent).setName('Photo folder').setDesc(about);
+    setting.addText((text) =>
+      text
+        .setPlaceholder('Same as Obsidian')
+        .setValue(this.plugin.settings.photoFolder)
+        .onChange((value) => {
+          const photoFolder = readPictureFolder(value);
+          const wrong = photoFolder === null;
+          text.inputEl.toggleClass('mr-setting-invalid', wrong);
+          text.inputEl.setAttribute('aria-invalid', String(wrong));
+          setting.setDesc(
+            wrong
+              ? 'Not saved. Use a folder in your vault, such as Photos/Daily, without .. or : * ? " < > | # ^ [ ].'
+              : about,
+          );
+          if (!wrong) this.save({ photoFolder });
+        }),
+    );
   }
 
   private drawProfiles(): void {

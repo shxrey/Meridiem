@@ -1,6 +1,7 @@
 import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
 import { formatMoney, sumMoney } from './expenses';
 import { habitValue } from './habits';
+import type { Picture } from './pictures';
 import { DAY, plannedMinutes, type TimeBlock } from './schedule';
 import { sumSubjects, toHours, type SubjectTime } from './study';
 import type { JournalEntry } from './tasks';
@@ -24,6 +25,7 @@ export interface DayRecord {
   spent: number | null;
   study: SubjectTime[];
   journal: JournalEntry[];
+  pictures: Picture[];
 }
 
 export interface LinearTrend {
@@ -208,7 +210,7 @@ export function linearWeightTrend(
 /** A day without the sections that are turned off. The note, and an export of it, keep them. */
 export function shownRecord(
   record: DayRecord,
-  { schedule, study, expenses, journal }: MeridiemSettings['sections'],
+  { schedule, study, expenses, journal, pictures }: MeridiemSettings['sections'],
 ): DayRecord {
   return {
     ...record,
@@ -216,12 +218,13 @@ export function shownRecord(
     study: study ? record.study : [],
     spent: expenses ? record.spent : null,
     journal: journal ? record.journal : [],
+    pictures: pictures ? record.pictures : [],
   };
 }
 
 /** Whether a day says anything. A new note doesn't, even with its default calorie target. */
 export function hasEntry(record: DayRecord): boolean {
-  const { data, win, tomorrow, big3Total, schedule, spent, study, journal } = record;
+  const { data, win, tomorrow, big3Total, schedule, spent, study, journal, pictures } = record;
   const { date: _date, caloriesTarget: _target, alias, habits, ...logged } = data;
   const text = [win, tomorrow, alias].some((value) => value !== '');
   return (
@@ -231,6 +234,7 @@ export function hasEntry(record: DayRecord): boolean {
     schedule.length > 0 ||
     study.length > 0 ||
     journal.length > 0 ||
+    pictures.length > 0 ||
     Object.keys(habits).length > 0 ||
     Object.values(logged).some((value) => value !== null)
   );

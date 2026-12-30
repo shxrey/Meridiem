@@ -2544,6 +2544,7 @@ input.mr-setting-invalid {
   gap: 4px;
   width: 100%;
   height: auto; /* Obsidian gives every button one line's height; these hold several. */
+  min-height: 44px;
   white-space: normal;
   padding: 12px 14px;
   border: 1px solid var(--mr-line);
@@ -3112,5 +3113,379 @@ input.mr-setting-invalid {
 
   .mr-mood-choices button.mr-choice {
     flex: 1 1 calc(33% - 4px);
+  }
+}
+
+/* ---------- Photos: the strip, a closer look, and the wall ---------- */
+
+/* Made `hidden` like the timeline: a day shown inside another note keeps its pictures as they are. */
+.mr-scope .mr-strip {
+  --mr-thumb: 112px; /* At common note widths the next photo then peeks in, which says there are more. */
+  position: relative;
+  display: block;
+  padding: 6px 0 16px; /* Padding, not margin, for the same reason as the check-in. */
+  font-family: var(--mr-sans);
+  text-indent: 0;
+  white-space: normal;
+  cursor: default;
+  user-select: none;
+}
+
+/* It folds away with its heading, in Reading view and in the editor. */
+.mr-scope .is-collapsed > .mr-strip,
+.mr-scope .cm-line:has(> .cm-fold-indicator.is-collapsed) + .mr-strip {
+  display: none;
+}
+
+/* Lines with nothing but pictures, which the strip shows. */
+.mr-scope .mr-picture-block {
+  display: none;
+}
+
+/* Pictures beside some text, and in the editor also those the cursor is in. */
+.mr-scope .mr-small-pictures img:not([width]) {
+  width: auto;
+  max-height: 88px;
+}
+
+.mr-scope .mr-strip-body {
+  display: flex;
+  gap: 8px;
+}
+
+.mr-scope .mr-strip-row {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+
+.mr-scope button.mr-thumb {
+  position: relative;
+  flex: none;
+  width: var(--mr-thumb);
+  height: var(--mr-thumb);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: var(--mr-hover);
+  box-shadow: none;
+  color: var(--mr-muted);
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.mr-scope .mr-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mr-scope button.mr-thumb:hover img {
+  filter: brightness(1.08);
+}
+
+/* On a photo, so the same in both themes. */
+.mr-scope .mr-thumb-caption {
+  position: absolute;
+  inset: auto 0 0;
+  overflow: hidden;
+  padding: 20px 8px 6px;
+  /* Dark enough behind the first line of text to read it on a white photo. */
+  background: linear-gradient(transparent, rgba(10, 11, 8, 0.64) 20px, rgba(10, 11, 8, 0.8));
+  color: #f4f5f0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A photo that is gone or can't be read: an icon, and its name on the tile itself. */
+.mr-scope button.mr-thumb.is-broken {
+  border: 1px dashed var(--mr-line-strong);
+}
+
+.mr-scope .mr-thumb.is-broken .mr-icon {
+  --icon-size: 20px;
+}
+
+.mr-scope .mr-thumb.is-broken .mr-thumb-caption {
+  background: none;
+  color: var(--mr-muted);
+}
+
+.mr-scope .mr-strip-add {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  height: var(--mr-thumb); /* The row is taller where it has a scrollbar. */
+}
+
+.mr-scope button.mr-strip-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 44px;
+  height: auto;
+  min-height: 44px;
+  padding: 0;
+  border: 1px dashed var(--mr-line-strong);
+  border-radius: 8px;
+  background: var(--mr-elevated);
+  box-shadow: none;
+  color: var(--mr-muted);
+  font-family: var(--mr-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mr-scope button.mr-strip-button:hover,
+.mr-scope .is-dropping button.mr-strip-button {
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
+}
+
+/* With photos beside it, the button is only its icon. Its name stays for screen readers. */
+.mr-scope .mr-strip:not(.is-empty) .mr-strip-label,
+.mr-scope .mr-lightbox-bar > button .mr-lightbox-label,
+.is-phone .mr-scope .mr-lightbox-label {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.mr-scope .mr-strip:not(.is-empty) .mr-strip-hint {
+  display: none;
+}
+
+.mr-scope .mr-strip-hint {
+  font-weight: 400;
+}
+
+.mr-scope .mr-strip.is-empty .mr-strip-row {
+  display: none;
+}
+
+.mr-scope .mr-strip.is-empty .mr-strip-add {
+  flex: 1;
+  flex-direction: row;
+  height: 52px;
+}
+
+.mr-scope .mr-strip-status {
+  position: absolute;
+  bottom: 0;
+  color: var(--mr-muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.mr-scope.mr-lightbox {
+  width: min(1280px, 94vw);
+  max-width: none;
+  height: 92vh;
+  max-height: none;
+}
+
+.mr-scope.mr-lightbox .modal-title {
+  overflow: hidden;
+  padding-right: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-scope.mr-lightbox .modal-content {
+  flex: 1;
+  gap: 0;
+  padding: 12px 0 0;
+  overflow: hidden;
+}
+
+.mr-scope .mr-lightbox-stage {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  place-items: center;
+  overflow: hidden;
+  background: var(--mr-elevated);
+  cursor: zoom-in;
+  touch-action: none; /* Its own zooming and swiping. */
+  user-select: none;
+}
+
+.mr-scope .mr-lightbox-stage.is-zoomed {
+  cursor: grab;
+}
+
+.mr-scope .mr-lightbox-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  background: #ffffff; /* Behind a drawing without a background of its own. */
+  transition: transform 160ms ease-out;
+}
+
+.mr-scope .mr-lightbox-stage.is-broken img {
+  display: none;
+}
+
+.mr-scope .mr-lightbox-stage.is-moving img {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-scope .mr-lightbox-stage img {
+    transition: none;
+  }
+}
+
+.mr-scope .mr-lightbox-message {
+  position: absolute;
+  max-width: 80%;
+  color: var(--mr-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.mr-scope .mr-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.mr-scope .mr-lightbox-bar button.mr-btn {
+  min-width: max(32px, var(--mr-tap-s));
+  padding-inline: 8px;
+  border-color: transparent;
+}
+
+.mr-scope .mr-lightbox-count {
+  min-width: 9ch;
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.mr-scope .mr-lightbox-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* On a phone it fills the screen below the status bar, like Obsidian's own sheets. */
+.is-phone .mr-scope.mr-lightbox {
+  width: 100%;
+  height: calc(100% - var(--safe-area-inset-top, 0px));
+  margin-top: auto;
+  border-width: 1px 0 0;
+  border-radius: 14px 14px 0 0;
+}
+
+/* In line with the close button. */
+.is-phone .mr-scope.mr-lightbox .modal-header {
+  align-items: center;
+  padding-top: 8px;
+}
+
+.is-phone .mr-scope .mr-lightbox-bar {
+  padding-bottom: max(8px, var(--safe-area-inset-bottom, 0px));
+}
+
+.mr-scope .mr-review-tabs {
+  display: flex;
+  width: max-content;
+  margin-bottom: 20px;
+}
+
+.mr-scope .mr-wall {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mr-scope .mr-wall-month {
+  margin: 14px 0 0;
+  color: var(--mr-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mr-scope .mr-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 8px;
+}
+
+/* A year has many more, in up to twelve grids. */
+.mr-scope .mr-wall-month + .mr-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+}
+
+.mr-scope .mr-wall-grid button.mr-thumb {
+  width: auto;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.mr-scope :is(.mr-wall-date, .mr-wall-alias) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mr-scope .mr-wall-alias {
+  font-weight: 400;
+}
+
+.mr-scope .mr-wall-count {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(10, 11, 8, 0.72);
+  color: #f4f5f0;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.mr-scope .mr-wall-count .mr-icon {
+  --icon-size: 12px;
+}
+
+@container mr-review (max-width: 480px) {
+  .mr-scope .mr-review-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: auto;
+  }
+
+  /* Three across on most phones. */
+  .mr-scope .mr-wall :is(.mr-wall-grid, .mr-wall-month + .mr-wall-grid) {
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 6px;
   }
 }

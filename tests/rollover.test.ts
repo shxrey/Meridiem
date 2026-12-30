@@ -34,7 +34,7 @@ type: meridiem-daily
 - **Win:** Ignore this later section line
 `;
 
-const NO_EXTRAS = { schedule: [], spent: null, study: [], journal: [] };
+const NO_EXTRAS = { schedule: [], spent: null, study: [], journal: [], pictures: [] };
 
 describe('extractSectionDetails', () => {
   it('extracts Big 3 counts, unchecked items without Big 3 prefix, and check-in bullets', () => {

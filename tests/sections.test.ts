@@ -10,9 +10,9 @@ import {
   type NotePlan,
 } from '../src/core/sections';
 
-const OFF = { schedule: false, study: false, expenses: false, journal: false };
+const OFF = { schedule: false, study: false, expenses: false, journal: false, pictures: false };
 const FULL: NotePlan = {
-  sections: { schedule: true, study: true, expenses: true, journal: true },
+  sections: { schedule: true, study: true, expenses: true, journal: true, pictures: true },
   morningPrompts: ['Intention', 'Gratitude'],
   eveningPrompts: ['Win', 'Lesson', 'Tomorrow'],
 };
@@ -94,12 +94,21 @@ describe('addSections', () => {
   it('stays in front of a code block that nobody closed, and adds nothing twice', () => {
     const open = '## To-Do\n- [ ] x\n\n```\ncode\n\n## Expenses\n- 5 example\n';
     const { text, added } = addSections(open, FULL);
-    expect(added).toEqual(['Schedule', 'Study', 'Expenses', 'Journal']);
+    expect(added).toEqual(['Schedule', 'Study', 'Expenses', 'Journal', 'Pictures']);
     expect(text.endsWith(open.slice(open.indexOf('```')))).toBe(true);
     expect(addSections(text, FULL)).toEqual({ text, added: [] });
     const once = insertBullet(open, 'Expenses', '40 bus');
     const twice = insertBullet(once, 'Expenses', '60 tea');
     expect([once, twice].map((note) => extractSectionDetails(note).spent)).toEqual([40, 100]);
+  });
+
+  it('adds a heading for pictures without a blank bullet under it', () => {
+    const plan = { ...FULL, sections: { ...OFF, pictures: true } };
+    expect(addSections('# Mine\n\nText\n', plan)).toEqual({
+      text: '# Mine\n\nText\n\n## Pictures\n',
+      added: ['Pictures'],
+    });
+    expect(addSections(noteContent('2027-01-04'), plan).added).toEqual([]);
   });
 
   it('works in a note without any of the headings', () => {
@@ -151,7 +160,8 @@ describe('extractSectionDetails with sections', () => {
       .replace('## Expenses\n- ', '## Expenses\n- 120 eggs\n- 40 bus')
       .replace('**Intention:** ', '**Intention:** Calm')
       .replace('**Win:** ', '**Win:** Shipped')
-      .replace('**Tomorrow:** ', '**Tomorrow:** Rest');
+      .replace('**Tomorrow:** ', '**Tomorrow:** Rest')
+      .concat('![[Photos/lake.jpg|Dawn]]\n');
     expect(extractSectionDetails(note)).toMatchObject({
       win: 'Shipped',
       tomorrow: 'Rest',
@@ -163,6 +173,7 @@ describe('extractSectionDetails with sections', () => {
       ],
       schedule: [{ start: 540, end: 630, text: '#os Paging' }],
       journal: [{ prompt: 'Intention', text: 'Calm' }],
+      pictures: [{ target: 'Photos/lake.jpg', caption: 'Dawn', web: false }],
     });
   });
 
