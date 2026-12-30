@@ -1,4 +1,10 @@
-import { findLevel2Heading, findSectionEnd, lineEnding, oneLine } from './markdown';
+import {
+  findLevel2Heading,
+  findSectionEnd,
+  insertSection,
+  lineEnding,
+  oneLine,
+} from './markdown';
 import { big3Marker, classifyLines } from './tasks';
 
 export interface UncheckedTask {
@@ -7,11 +13,11 @@ export interface UncheckedTask {
   raw: string;
 }
 
-const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/;
+const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/s;
 const EMPTY_TASK = /^\s*[-*+] \[ \]\s*$/;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
-const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/i;
-const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/i;
+const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/is;
+const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/is;
 
 export interface SectionDetails {
   win: string;
@@ -81,11 +87,7 @@ export function insertTodoLines(text: string, items: readonly string[]): string 
   const lines = text.split(/\r?\n/);
   const headingIndex = classifyLines(lines).indexOf('todo-heading');
 
-  if (headingIndex < 0) {
-    if (text === '') return `## To-Do${eol}${formatted.join(eol)}${eol}`;
-    const separator = text.endsWith('\n') ? eol : `${eol}${eol}`;
-    return `${text}${separator}## To-Do${eol}${formatted.join(eol)}${eol}`;
-  }
+  if (headingIndex < 0) return insertSection(text, ['## To-Do', ...formatted], []);
 
   const sectionEnd = findSectionEnd(lines, headingIndex);
   let insertAt = sectionEnd;
@@ -111,11 +113,7 @@ export function insertScratchpadLine(text: string, line: string, timestamp?: str
   const lines = text.split(/\r?\n/);
   const headingIndex = findLevel2Heading(lines, 'scratchpad');
 
-  if (headingIndex < 0) {
-    if (text === '') return `## Scratchpad${eol}${entry}${eol}`;
-    const separator = text.endsWith('\n') ? eol : `${eol}${eol}`;
-    return `${text}${separator}## Scratchpad${eol}${entry}${eol}`;
-  }
+  if (headingIndex < 0) return insertSection(text, ['## Scratchpad', entry], []);
 
   const sectionEnd = findSectionEnd(lines, headingIndex);
   let insertAt = sectionEnd;
@@ -129,9 +127,15 @@ export function insertScratchpadLine(text: string, line: string, timestamp?: str
   return lines.join(eol);
 }
 
-/** The Tasks plugin adds these to a task by itself when it is made, ticked or cancelled. */
-const TASKS_STAMP =
-  /[➕✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2}|[[(](?:created|completion|cancelled)::[^\])]*[\])]/gu;
+/**
+ * The Tasks plugin adds these dates to a task by itself when it is made, ticked or cancelled. A
+ * field that holds anything but a date was written by someone, and tells two tasks apart.
+ */
+const STAMP_FIELD = '(?:created|completion|cancelled)::\\s*\\d{4}-\\d{2}-\\d{2}\\s*';
+const TASKS_STAMP = new RegExp(
+  `[➕✅❌]\\uFE0F?\\s*\\d{4}-\\d{2}-\\d{2}|\\[${STAMP_FIELD}\\]|\\(${STAMP_FIELD}\\)`,
+  'gu',
+);
 
 /** What makes two tasks the same one: their words, whatever the case, spacing or added dates. */
 export const taskKey = (text: string): string =>

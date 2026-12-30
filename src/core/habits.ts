@@ -27,9 +27,14 @@ const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype', PRIMARY_
  */
 export function sanitizeHabitId(raw: string): string {
   if (RESERVED_KEYS.has(raw.trim().toLowerCase())) return '';
-  const plain = raw.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').normalize('NFC');
-  const slug = plain.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-/, '');
-  const id = Array.from(slug).slice(0, 32).join('').replace(/-$/, '');
+  const plain = raw
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]|\p{Variation_Selector}/gu, '')
+    .normalize('NFC');
+  // A mark belongs to the letter before it. Without one it is only what is left of an emoji.
+  const words = plain.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+  const id = Array.from(words.join('-')).slice(0, 32).join('').replace(/-$/, '');
   return RESERVED_KEYS.has(id) ? '' : id;
 }
 
@@ -48,6 +53,18 @@ export function readHabitDefs(raw: unknown): HabitDef[] {
     out.push({ id, label });
   }
   return out;
+}
+
+/** Gives a habit a new name. A blank one changes nothing, and `null` means the habit is gone. */
+export function renameHabit(
+  habits: readonly HabitDef[],
+  id: string,
+  name: string,
+): { habits: HabitDef[]; label: string } | null {
+  const habit = habits.find((item) => item.id === id);
+  if (!habit) return null;
+  const label = name.trim() || habit.label;
+  return { habits: habits.map((item) => (item === habit ? { id, label } : item)), label };
 }
 
 export function readHabitMap(raw: unknown): Record<string, boolean> {
@@ -97,7 +114,8 @@ export function buildHabitPatch(
   if (id === PRIMARY_HABIT_ID) return { habit: value };
   const key = sanitizeHabitId(id);
   if (!key) return {};
-  const map = raw.habits || {};
+  // Only a blank property is free to use: `false` or `0` is something someone wrote.
+  const map = raw.habits === '' ? {} : (raw.habits ?? {});
   if (typeof map !== 'object' || (Array.isArray(map) && map.length > 0)) {
     throw new Error('The habits property is not a map');
   }

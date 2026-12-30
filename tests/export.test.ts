@@ -148,3 +148,17 @@ describe('toJson', () => {
     ]);
   });
 });
+
+describe('text that a spreadsheet could run', () => {
+  const alias = (text: string): string => {
+    const row = { ...SAMPLE[1]!, data: { ...SAMPLE[1]!.data, alias: text } };
+    return toCsv([row]).split('2027-01-05,')[1]!;
+  };
+
+  it('is marked as text, even behind spaces', () => {
+    for (const text of ['=1+1', ' =1+1', '\u00a0+1', '\n-1', '\t@SUM(A1)', '＝1+1']) {
+      expect(alias(text)).toMatch(/^"?'/);
+    }
+    expect(alias('a = b')).toMatch(/^a = b,/);
+  });
+});

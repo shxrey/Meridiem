@@ -81,6 +81,8 @@ export default class MeridiemPlugin extends Plugin {
       onTick: (state) => this.onTimerTick(state),
       onComplete: (result) => void this.logFocus(result),
     });
+    // Before anything else can start a session, which would overwrite the saved one.
+    this.timer.restore(this.device.get('focus-session'));
 
     const almanacHost = this.buildAlmanacHost();
     this.registerView(REVIEW_VIEW_TYPE, (leaf) => new MeridiemReviewView(leaf, almanacHost));
@@ -106,7 +108,6 @@ export default class MeridiemPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.rerenderReading();
       this.sync();
-      this.timer.restore(this.device.get('focus-session'));
     });
   }
 
@@ -243,10 +244,13 @@ export default class MeridiemPlugin extends Plugin {
 
   async pullRollover(date: IsoDate): Promise<void> {
     try {
-      const items = await this.notes.rollover(date);
-      if (items.length > 0) await this.notes.appendTodos(date, items);
+      const added = await this.notes.pullRollover(date);
       this.dismissRollover(date);
-      new Notice(`Pulled ${items.length === 1 ? '1 task' : `${items.length} tasks`} from yesterday.`);
+      new Notice(
+        added === 0
+          ? 'Yesterday’s tasks are already in this note.'
+          : `Pulled ${added === 1 ? '1 task' : `${added} tasks`} from yesterday.`,
+      );
     } catch (error) {
       console.error('Meridiem: could not pull in tasks', error);
       new Notice("Meridiem couldn't add yesterday's tasks. Try again.");
@@ -283,6 +287,8 @@ export default class MeridiemPlugin extends Plugin {
       new Notice(action.error);
       return;
     }
+    // A link that opens Obsidian can get here before the vault knows its files.
+    await this.whenReady();
     const today = localDay(new Date());
     try {
       switch (action.kind) {
@@ -335,6 +341,7 @@ export default class MeridiemPlugin extends Plugin {
           return;
         }
         case 'start-focus': {
+          this.timer.completeIfDue();
           // Starting over would throw away focus that hasn't been logged yet.
           const { status, remainingSeconds } = this.timer.getState();
           if (status === 'idle') {
@@ -384,6 +391,10 @@ export default class MeridiemPlugin extends Plugin {
 
   unmountCheckin(el: HTMLElement): void {
     this.checkins.delete(el);
+  }
+
+  private whenReady(): Promise<void> {
+    return new Promise((resolve) => this.app.workspace.onLayoutReady(resolve));
   }
 
   private async loadSettings(): Promise<void> {
@@ -494,6 +505,8 @@ export default class MeridiemPlugin extends Plugin {
     const hours = elapsedToHours(seconds);
     const day = localDay(new Date(endedAt));
     try {
+      // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
+      await this.whenReady();
       const file = await this.notes.ensure(day);
       const { deepWorkHours } = await this.store.amend(file, (now) => ({
         deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
@@ -598,6 +611,7 @@ export default class MeridiemPlugin extends Plugin {
       id: 'toggle-focus-timer',
       name: 'Start or pause focus timer',
       callback: () => {
+        this.timer.completeIfDue();
         const state = this.timer.getState();
         if (state.status === 'idle') {
           this.timer.start();
@@ -649,9 +663,9 @@ export default class MeridiemPlugin extends Plugin {
       }),
     );
     this.registerEvent(
-      metadataCache.on('changed', (file) => {
-        this.store.settle(file);
-        this.queueSync();
+      metadataCache.on('changed', (file, data) => {
+        const isCurrent = async (): Promise<boolean> => (await vault.cachedRead(file)) === data;
+        void this.store.settle(file, isCurrent).then(queue, queue);
       }),
     );
     this.registerEvent(workspace.on('quit', (tasks) => tasks.addPromise(this.store.flushAll())));

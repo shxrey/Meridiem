@@ -1,4 +1,4 @@
-import { fitField, parseInput, readDaily } from './daily';
+import { fitField, plainNumber, readDaily, readFinished } from './daily';
 import { PRIMARY_HABIT_ID, readMood, sanitizeHabitId } from './habits';
 import { oneLine } from './markdown';
 import type { MoodValue, NumberField } from '../types';
@@ -66,9 +66,9 @@ export function parseMeridiemUri(
     const mode = read('mode').toLowerCase() || 'set';
     // Guessing "set" for a misspelled "add" would replace the day's total.
     if (mode !== 'set' && mode !== 'add') return { error: `Unknown mode "${mode}". Use set or add.` };
-    const parsed = parseInput(read('value'), field);
-    if (!parsed.valid || parsed.value === null) return { error: `Invalid value for ${field}.` };
-    const value = fitField(parsed.value, field) ?? 0;
+    const parsed = readFinished(read('value'), field);
+    if (parsed === null) return { error: `Invalid value for ${field}.` };
+    const value = fitField(parsed, field) ?? 0;
     if (mode === 'add' && value === 0) return { error: `Value for ${field} must be above 0.` };
     return { kind: 'log-metric', field, value, mode };
   }
@@ -95,8 +95,8 @@ export function parseMeridiemUri(
   if (action === 'start-focus') {
     const raw = read('minutes');
     if (raw === '') return { kind: 'start-focus', minutes: null };
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 240) {
+    const parsed = plainNumber(raw);
+    if (parsed === null || parsed < 1 || parsed > 240) {
       return { error: 'Focus minutes must be between 1 and 240.' };
     }
     return { kind: 'start-focus', minutes: Math.round(parsed) };
@@ -105,12 +105,18 @@ export function parseMeridiemUri(
   return { error: `Unknown Meridiem action "${action}".` };
 }
 
-/** The property to write for a logged number, or nothing when adding it would pass the limit. */
+/**
+ * The property to write for a logged number, or nothing when adding it would pass the limit. Throws
+ * when there is something to add to that isn't a number, because writing would replace it.
+ */
 export function metricPatch(
   raw: Record<string, unknown>,
   { field, value, mode }: Pick<LogMetric, 'field' | 'value' | 'mode'>,
 ): Record<string, unknown> {
   if (mode === 'set') return { [field]: value };
-  const total = fitField((readDaily(raw)[field] ?? 0) + value, field);
+  const held = raw[field] ?? '';
+  const current = readDaily(raw)[field];
+  if (current === null && held !== '') throw new Error(`The ${field} property is not a number`);
+  const total = fitField((current ?? 0) + value, field);
   return total === null ? {} : { [field]: total };
 }
