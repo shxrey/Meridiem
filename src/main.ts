@@ -49,6 +49,7 @@ export default class MeridiemPlugin extends Plugin {
   private unloaded = false;
   private today: IsoDate = localDay(new Date());
   private modal: Modal | null = null;
+  private drawnLook = '';
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -95,6 +96,7 @@ export default class MeridiemPlugin extends Plugin {
       else void this.openDay(localDay(new Date()));
     });
 
+    this.drawnLook = this.sectionLook();
     this.registerEditorExtension([enterKeymap(), sectionDecorations(this)]);
     this.registerMarkdownPostProcessor((el, context) => {
       decorateReading(this, el, context);
@@ -126,12 +128,44 @@ export default class MeridiemPlugin extends Plugin {
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();
+    this.redrawSections();
     this.sync();
     await this.repaint();
   }
 
+  /** What the settings change about how a note's sections are drawn. */
+  sectionLook(): string {
+    const { sections, currency } = this.settings;
+    return JSON.stringify([sections, currency]);
+  }
+
+  /** Brings open notes in line after a section was turned on or off. */
+  private redrawSections(): void {
+    const look = this.sectionLook();
+    if (look === this.drawnLook) return;
+    this.drawnLook = look;
+    this.app.workspace.updateOptions();
+    this.rerenderReading();
+  }
+
+  /** Puts the sections that are turned on into today's note, where it doesn't have them. */
+  async addMissingSections(): Promise<void> {
+    try {
+      const added = await this.notes.addMissingSections(localDay(new Date()));
+      new Notice(
+        added.length === 0
+          ? 'Today’s note has every section you turned on.'
+          : `Added to today’s note: ${added.join(', ')}.`,
+      );
+    } catch (error) {
+      console.error('Meridiem: could not add sections', error);
+      new Notice("Meridiem couldn't add the sections. Try again.");
+    }
+  }
+
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.redrawSections();
     this.sync();
     await this.repaint();
   }
@@ -483,6 +517,7 @@ export default class MeridiemPlugin extends Plugin {
       addScratchpad: async (note, timestamp) => {
         await this.notes.appendScratchpad(today(), note, timestamp);
       },
+      addExpense: (line) => this.notes.appendExpense(today(), line),
       saveTodayPatch: async (patch) => {
         const file = await this.notes.ensure(day);
         this.store.set(file, patch);
@@ -568,6 +603,28 @@ export default class MeridiemPlugin extends Plugin {
       name: 'Log a meal',
       callback: () => this.openMealModal(),
     });
+    const whenOn = (id: string, name: string, on: () => boolean, run: () => void): void => {
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking) => {
+          if (on() && !checking) run();
+          return on();
+        },
+      });
+    };
+    whenOn(
+      'log-expense',
+      'Log an expense',
+      () => this.settings.sections.expenses,
+      () => this.openCapture('expense'),
+    );
+    whenOn(
+      'add-sections',
+      'Add missing sections to today’s note',
+      () => Object.values(this.settings.sections).includes(true),
+      () => void this.addMissingSections(),
+    );
     this.addCommand({
       id: 'seed-recurring',
       name: 'Seed recurring tasks',

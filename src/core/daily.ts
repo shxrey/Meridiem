@@ -1,5 +1,6 @@
 import { findDate, longTitle } from './dates';
 import { readHabitMap, readMood } from './habits';
+import { addSections, type NotePlan } from './sections';
 import type { DailyFrontmatter, IsoDate, NumberField } from '../types';
 
 export const NOTE_TYPE = 'meridiem-daily';
@@ -61,9 +62,26 @@ export function isDailyFrontmatter(raw: Record<string, unknown> | null | undefin
   return raw.type === NOTE_TYPE || classes.includes(NOTE_TYPE);
 }
 
+const NO_SECTIONS: NotePlan = {
+  sections: { schedule: false, study: false, expenses: false, journal: false },
+  morningPrompts: [],
+  eveningPrompts: [],
+};
+
 /** The whole file for a new day. Plain Markdown, nothing hidden, every metric blank. */
-export function noteContent(date: IsoDate, caloriesTarget: number | null = null): string {
-  return `---
+export function noteContent(
+  date: IsoDate,
+  caloriesTarget: number | null = null,
+  plan: NotePlan = NO_SECTIONS,
+): string {
+  const inJournal = plan.sections.journal
+    ? [...plan.morningPrompts, ...plan.eveningPrompts].map((prompt) => prompt.toLowerCase())
+    : [];
+  // A prompt that moved to the journal isn't asked twice.
+  const checkin = ['Win', 'Tomorrow']
+    .filter((prompt) => !inJournal.includes(prompt.toLowerCase()))
+    .map((prompt) => `- **${prompt}:** \n`);
+  const note = `---
 date: ${date}
 type: ${NOTE_TYPE}
 cssclasses:
@@ -94,11 +112,10 @@ dayRating:
 - 
 
 ## Check-in
-- **Win:** 
-- **Tomorrow:** 
-
+${checkin.join('')}
 ## Pictures
 `;
+  return addSections(note, plan).text;
 }
 
 const FIELD_RULES: Record<NumberField, { decimal: boolean; max: number }> = {

@@ -5,7 +5,10 @@ import {
   lineEnding,
   oneLine,
 } from './markdown';
-import { big3Marker, classifyLines } from './tasks';
+import { sumExpenses } from './expenses';
+import { sectionsAfter } from './sections';
+import { readStudy, type StudyEntry } from './study';
+import { answerTo, big3Marker, classifyLines, readAnswers, type JournalEntry } from './tasks';
 
 export interface UncheckedTask {
   section: 'big3' | 'todo';
@@ -16,8 +19,6 @@ export interface UncheckedTask {
 const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/s;
 const EMPTY_TASK = /^\s*[-*+] \[ \]\s*$/;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
-const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/is;
-const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/is;
 
 export interface SectionDetails {
   win: string;
@@ -27,6 +28,11 @@ export interface SectionDetails {
   unchecked: UncheckedTask[];
   /** The text of every Big 3 and To-Do row, ticked or not. */
   tasks: string[];
+  /** Money written down under Expenses, or `null` when there is none. */
+  spent: number | null;
+  study: StudyEntry[];
+  /** The journal's answers, without the win and tomorrow. */
+  journal: JournalEntry[];
 }
 
 export function extractSectionDetails(text: string): SectionDetails {
@@ -62,21 +68,19 @@ export function extractSectionDetails(text: string): SectionDetails {
     }
   }
 
-  let win = '';
-  let tomorrow = '';
-  const checkinStart = roles.indexOf('checkin-heading');
-  if (checkinStart >= 0) {
-    const checkinEnd = findSectionEnd(lines, checkinStart);
-    for (let index = checkinStart + 1; index < checkinEnd; index += 1) {
-      const line = lines[index] as string;
-      const winMatch = WIN_LINE.exec(line);
-      if (winMatch && win === '') win = (winMatch[1] as string).trim();
-      const tomorrowMatch = TOMORROW_LINE.exec(line);
-      if (tomorrowMatch && tomorrow === '') tomorrow = (tomorrowMatch[1] as string).trim();
-    }
-  }
-
-  return { win, tomorrow, big3Done, big3Total, unchecked, tasks };
+  const { checkin, journal } = readAnswers(lines, roles);
+  const answers = [...checkin, ...journal];
+  return {
+    win: answerTo(answers, 'Win'),
+    tomorrow: answerTo(answers, 'Tomorrow'),
+    big3Done,
+    big3Total,
+    unchecked,
+    tasks,
+    spent: sumExpenses(lines.filter((_, index) => roles[index] === 'expenses-row')).spent,
+    study: lines.flatMap((line, index) => readStudy(line, roles[index] ?? null) ?? []),
+    journal: journal.filter(({ prompt }) => !/^(win|tomorrow)$/i.test(prompt)),
+  };
 }
 
 export function insertTodoLines(text: string, items: readonly string[]): string {
@@ -104,27 +108,28 @@ export function insertTodoLines(text: string, items: readonly string[]): string 
   return lines.join(eol);
 }
 
-export function insertScratchpadLine(text: string, line: string, timestamp?: string): string {
-  const trimmed = oneLine(line);
-  if (trimmed === '') return text;
-  const eol = lineEnding(text);
-  const stamp = timestamp?.trim() ?? '';
-  const entry = stamp === '' ? `- ${trimmed}` : `- ${stamp} ${trimmed}`;
+/** Adds a bullet to the end of a section, writing the section first if the note has none. */
+export function insertBullet(text: string, title: string, item: string): string {
+  const entry = oneLine(item);
+  if (entry === '') return text;
+  const bullet = `- ${entry}`;
+  const key = title.toLowerCase();
   const lines = text.split(/\r?\n/);
-  const headingIndex = findLevel2Heading(lines, 'scratchpad');
+  const headingIndex = findLevel2Heading(lines, key);
+  if (headingIndex < 0) return insertSection(text, [`## ${title}`, bullet], sectionsAfter(key));
 
-  if (headingIndex < 0) return insertSection(text, ['## Scratchpad', entry], []);
-
-  const sectionEnd = findSectionEnd(lines, headingIndex);
-  let insertAt = sectionEnd;
+  let insertAt = findSectionEnd(lines, headingIndex);
   while (insertAt > headingIndex + 1 && (lines[insertAt - 1] as string).trim() === '') {
     insertAt -= 1;
   }
   // A blank bullet at the end is waiting for exactly this line.
   const waiting = insertAt > headingIndex + 1 && EMPTY_BULLET.test(lines[insertAt - 1] as string);
-  if (waiting) lines[insertAt - 1] = entry;
-  else lines.splice(insertAt, 0, entry);
-  return lines.join(eol);
+  lines.splice(waiting ? insertAt - 1 : insertAt, waiting ? 1 : 0, bullet);
+  return lines.join(lineEnding(text));
+}
+
+export function insertScratchpadLine(text: string, line: string, timestamp = ''): string {
+  return line.trim() === '' ? text : insertBullet(text, 'Scratchpad', `${timestamp} ${line}`);
 }
 
 /**

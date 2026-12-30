@@ -2,6 +2,8 @@ import { dayNumber, formatDate, localDay, weekdayIndex } from '../core/dates';
 import { habitValue } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import { heatmapLevel, monthGrid, type DayRecord, type LinearTrend } from '../core/rollups';
+import type { BudgetBurn } from '../core/expenses';
+import { toHours, topSubjects, type SubjectTime } from '../core/study';
 import type { HeatmapMetric, IsoDate, MeridiemSettings } from '../types';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -766,4 +768,37 @@ export function createSparkline(
 
   wrap.appendChild(svg);
   return wrap;
+}
+
+/** How much of a budget is gone, with a mark for how much of the month is. */
+export function createBudgetBar(
+  parent: HTMLElement,
+  { percent, pace }: Pick<BudgetBurn, 'percent' | 'pace'>,
+): void {
+  // The figures around the bar say the same in words.
+  const bar = parent.createDiv({ cls: 'mr-budget-bar', attr: { 'aria-hidden': 'true' } });
+  bar.toggleClass('is-over', percent > 100);
+  bar.setCssProps({ '--mr-width': `${Math.min(100, Math.max(0, percent))}%` });
+  if (!pace) return;
+  bar.setCssProps({ '--mr-left': `${pace.percent}%` });
+  bar.createSpan({ cls: 'mr-budget-pace' });
+}
+
+/** One bar per subject, the longest first. */
+export function createSubjectChart(parent: HTMLElement, study: readonly SubjectTime[]): void {
+  if (study.length === 0) {
+    const text = 'No study time yet. Write lines like “1.5h #dsa Graphs” under Study in a daily note.';
+    parent.createDiv({ cls: 'mr-chart-empty', text });
+    return;
+  }
+  const subjects = topSubjects(study);
+  const most = Math.max(...subjects.map(({ minutes }) => minutes));
+  const list = parent.createEl('ul', { cls: 'mr-subjects' });
+  for (const { subject, minutes } of subjects) {
+    const row = list.createEl('li', { cls: 'mr-subject' });
+    row.createSpan({ cls: 'mr-subject-name', text: subject });
+    const bar = row.createDiv({ cls: 'mr-subject-track' }).createDiv({ cls: 'mr-subject-bar' });
+    bar.setCssProps({ '--mr-width': `${(minutes / most) * 100}%` });
+    row.createSpan({ cls: 'mr-mono', text: `${formatNumber(toHours(minutes))} h` });
+  }
 }
