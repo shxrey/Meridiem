@@ -617,6 +617,17 @@ describe('spending, study and journal', () => {
     });
   });
 
+  it('counts a planned hour once when a block runs into the next day', () => {
+    const plan = (start: number, end: number) => ({ schedule: [{ start, end, text: 'Lab' }] });
+    const night = new Map([
+      ['2027-01-04', makeRecord('2027-01-04', {}, plan(1380, 1560))],
+      ['2027-01-05', makeRecord('2027-01-05', {}, plan(0, 120))],
+      ['2027-01-06', makeRecord('2027-01-06', {}, plan(0, 1440))],
+    ]);
+    const week = computeRollup('2027-01-04', 'week', (date) => night.get(date) ?? null, goals);
+    expect(week.planned).toEqual({ blocks: 3, minutes: 180 + 1440 });
+  });
+
   it('goes into a saved review, with the budget only for a month', () => {
     const week = renderReviewMarkdown(rollup('week'), look('Habit', 3000));
     expect(week).toContain(
@@ -758,6 +769,79 @@ describe('a saved review and the optional sections', () => {
     expect(cleared).toBe(review([]));
     expect(cleared).toContain('## Journal\n_No answers logged._\n');
     expect(updateReview(cleared, review(tea))).toBe(review(tea));
+  });
+
+  describe('with answers from before prompts were bold', () => {
+    const DAY_LINE = '- **2027-01-05:** ';
+    /** The same review as it used to be written. */
+    const old = (text: string): string => text.replace(/\*\*([^*:\d]+):\*\*(?= )/g, '$1:');
+    const two = [
+      { prompt: 'Intention', text: 'Calm' },
+      { prompt: 'Lesson', text: 'Rest' },
+    ];
+    const journalOf = (text: string): string => text.slice(text.indexOf('## Journal\n') + 11);
+
+    it('replaces the old line with the new one, and keeps what was added under it', () => {
+      const before = old(review(two));
+      expect(before).toContain(`## Journal\n${DAY_LINE}Intention: Calm · Lesson: Rest\n`);
+      expect(updateReview(before, review(two))).toBe(review(two));
+      const noted = before.replace('Lesson: Rest\n', 'Lesson: Rest\n  - and water\n');
+      expect(journalOf(updateReview(noted, review(two)))).toBe(
+        `${DAY_LINE}**Intention:** Calm · **Lesson:** Rest\n  - and water\n`,
+      );
+    });
+
+    it('knows it by one answer that is still the same', () => {
+      const changed = [two[0]!, { prompt: 'Lesson', text: 'Rest more' }];
+      expect(updateReview(old(review(two)), review(changed))).toBe(review(changed));
+    });
+
+    it('clears one that was left beside the new line by an earlier save', () => {
+      const line = `${DAY_LINE}Intention: Calm · Lesson: Rest\n`;
+      const both = review(two).replace('## Journal\n', `## Journal\n${line}`);
+      expect(both).toContain(`${line}${DAY_LINE}**Intention:**`);
+      expect(updateReview(both, review(two))).toBe(review(two));
+      expect(updateReview(both, review([]))).toBe(review([]));
+    });
+
+    it('keeps lines someone wrote themselves, also when they look like an answer', () => {
+      const own = [
+        `${DAY_LINE}Went to the sea`,
+        `${DAY_LINE}Lesson: pack a coat`,
+        '- **2027-01-06:** Lesson: Rest',
+        '- **2027-01-06:** Note: rain',
+      ].join('\n');
+      const mixed = old(review(two)).replace(/\n$/, `\n${own}\n`);
+      const next = updateReview(mixed, review(two));
+      expect(journalOf(next)).toBe(`${DAY_LINE}**Intention:** Calm · **Lesson:** Rest\n\n${own}\n`);
+      expect(updateReview(next, review(two))).toBe(next);
+      expect(journalOf(updateReview(next, review([])))).toBe(`${own}\n`);
+    });
+  });
+
+  describe('with a habit that is named like a section', () => {
+    const named = (habit: string, study: boolean, minutes = 60): string => {
+      const sections = { ...OFF, study };
+      const lookup = (date: string) =>
+        makeRecord(date, { habit: date < '2027-01-07' }, { study: [{ subject: 'os', minutes }] });
+      const goals = { weightGoal: null, stepGoal: null, sections };
+      return renderReviewMarkdown(computeRollup('2027-01-04', 'week', lookup, goals), look(habit, null, sections));
+    };
+    const rows = (text: string): string[] => text.match(/^\| (Study|No sugar) .*/gm)!;
+    const HABIT = '3/7 (43% · best streak 3) |';
+
+    it('keeps the row of the section when it is turned off', () => {
+      const saved = named('Study', true);
+      expect(rows(saved)).toEqual([`| Study | ${HABIT}`, '| Study | 7h total (os 7h) |']);
+      expect(updateReview(saved, named('Study', false))).toBe(saved);
+      expect(updateReview(saved, named('Study', true, 120))).toBe(named('Study', true, 120));
+    });
+
+    it('does not take the row of the habit for the section', () => {
+      const saved = named('Study', false);
+      expect(updateReview(saved, named('No sugar', false))).toBe(named('No sugar', false));
+      expect(rows(updateReview(saved, named('Study', true)))).toHaveLength(2);
+    });
   });
 
   it('keeps what it says about a section that was turned off since', () => {

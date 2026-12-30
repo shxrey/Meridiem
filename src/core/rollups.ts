@@ -1,7 +1,7 @@
 import { addDays, dayNumber, formatDate, weekOf, weekdayIndex } from './dates';
 import { formatMoney, sumMoney } from './expenses';
 import { habitValue } from './habits';
-import { plannedMinutes, type TimeBlock } from './schedule';
+import { DAY, plannedMinutes, type TimeBlock } from './schedule';
 import { sumSubjects, toHours, type SubjectTime } from './study';
 import type { JournalEntry } from './tasks';
 import type {
@@ -335,6 +335,13 @@ export function computeRollup(
   const avgSleepRaw = mean(sleepValues);
 
   const spending = days.flatMap(({ spent }) => spent ?? []);
+  // All on one line, because a block that runs past midnight can overlap one on the next day.
+  const blocks = days.flatMap(({ date, schedule }) =>
+    schedule.map(({ start, end }) => {
+      const midnight = dayNumber(date) * DAY;
+      return { start: start + midnight, end: end + midnight };
+    }),
+  );
 
   return {
     period,
@@ -370,10 +377,7 @@ export function computeRollup(
     big3Total,
     spent: spending.length > 0 ? sumMoney(spending) : null,
     spendingDays: spending.length,
-    planned: {
-      blocks: days.reduce((sum, { schedule }) => sum + schedule.length, 0),
-      minutes: days.reduce((sum, { schedule }) => sum + plannedMinutes(schedule), 0),
-    },
+    planned: { blocks: blocks.length, minutes: plannedMinutes(blocks) },
     study: sumSubjects(days.flatMap(({ study }) => study)),
     days,
   };
@@ -583,8 +587,31 @@ const DATED_ITEM = /^- \*\*(\d{4}-\d{2}-\d{2}):\*\* /;
 /** People keep a journal of their own under the same heading; ours name the prompt in bold. */
 const DATED_ANSWER = /^- \*\*(\d{4}-\d{2}-\d{2}):\*\* \*\*[^*]+:\*\* /;
 const EMPTY_LIST = /^_No \w+ logged\._$/;
+
+/** What a dated line says, part by part and without the bold: `2027-01-05 Lesson: Rest`. */
+function datedParts(line: string): string[] {
+  const [start, date] = DATED_ITEM.exec(line) ?? [];
+  if (start === undefined) return [];
+  const parts = line.slice(start.length).replace(/\*\*/g, '').split(' · ');
+  return parts.map((part) => `${date} ${part.trim()}`);
+}
+const LAST_FIXED_ROW = /^\|\s*Big 3\s*\|/;
 /** Rows that are only written while their section is turned on. */
 const OPTIONAL_ROW = /^\|\s*(Schedule|Spending|Study)\s*\|/;
+
+/**
+ * The optional rows of a table, by name. They come after the ones that are always there, so a habit
+ * that is called `Study`, which has its row further up, isn't taken for the section.
+ */
+function optionalRows(table: readonly string[]): Map<string, string> {
+  const fixed = table.map((line) => LAST_FIXED_ROW.test(line)).lastIndexOf(true);
+  return new Map(
+    table.slice(fixed + 1).flatMap((line): [string, string][] => {
+      const name = OPTIONAL_ROW.exec(line)?.[1];
+      return name ? [[name, line]] : [];
+    }),
+  );
+}
 
 /** Splits a review at its `##` headings. The first block holds everything above them. */
 function reviewBlocks(text: string): ReviewBlock[] {
@@ -616,28 +643,36 @@ function updateTable(lines: readonly string[], fresh: readonly string[]): string
   if (start < 0) return [...trimBlank(lines), '', ...table];
   const after = lines.slice(start);
   const end = after.findIndex((line) => !line.startsWith('|'));
-  const optional = (line: string): string | undefined => OPTIONAL_ROW.exec(line)?.[1];
-  const written = table.map(optional);
-  const kept = (end < 0 ? after : after.slice(0, end)).filter((line) => {
-    const name = optional(line);
-    return name !== undefined && !written.includes(name);
-  });
+  const written = optionalRows(table);
+  const kept = [...optionalRows(end < 0 ? after : after.slice(0, end))].flatMap(([name, line]) =>
+    written.has(name) ? [] : line,
+  );
   return [...lines.slice(0, start), ...table, ...kept, ...(end < 0 ? [] : after.slice(end))];
 }
 
-/** Swaps in the new list. A line nested under a day stays with that day; other text follows. */
+/**
+ * Swaps in the new list. A line nested under a day stays with that day; other text follows.
+ *
+ * Reviews saved before prompts were bold have answers like `- **2027-01-05:** Lesson: Rest`, which
+ * someone could also have written themselves. The rule: such a line is an old one of ours, and makes
+ * way, if at least one of its ` · ` parts is word for word an answer in our own line for that day,
+ * new or saved before. Any other line stays, because losing someone's words is worse than an old
+ * answer they have to delete by hand.
+ */
 function updateList(
   lines: readonly string[],
   fresh: readonly string[],
   heading: string,
 ): string[] {
   const isJournal = heading === JOURNAL;
-  const ours = isJournal ? DATED_ANSWER : DATED_ITEM;
+  const isNew = (line: string): boolean => (isJournal ? DATED_ANSWER : DATED_ITEM).test(line);
+  const said = new Set([...lines.filter(isNew), ...fresh].flatMap(datedParts));
+  const isOld = (line: string): boolean => isJournal && datedParts(line).some((part) => said.has(part));
   const nested = new Map<string, string[]>();
   const rest: string[] = [];
   let day = '';
   for (const line of lines) {
-    const dated = ours.exec(line);
+    const dated = isNew(line) || isOld(line) ? DATED_ITEM.exec(line) : null;
     if (dated) {
       day = dated[1]!;
     } else if (day !== '' && /^\s+\S/.test(line)) {

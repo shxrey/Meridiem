@@ -325,6 +325,7 @@ export default class MeridiemPlugin extends Plugin {
     }
     // A link that opens Obsidian can get here before the vault knows its files.
     await this.whenReady();
+    if (this.unloaded) return; // Turned off while the link was waiting.
     const today = localDay(new Date());
     try {
       switch (action.kind) {
@@ -507,32 +508,31 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private buildCaptureHost(): CaptureHost {
-    const today = (): IsoDate => localDay(new Date());
     // The numbers on screen belong to the day the dialog was opened, even if midnight passes.
-    const day = today();
+    const opened = localDay(new Date());
     return {
       getSettings: () => this.settings,
       getTodayData: () => {
-        const file = this.notes.find(day);
+        const file = this.notes.find(opened);
         if (file) return this.notes.read(file);
         return readDaily({ caloriesTarget: this.settings.defaultCalorieTarget });
       },
-      addTodo: async (item) => {
-        await this.notes.appendTodos(today(), [item]);
+      addTodo: async (item, day) => {
+        await this.notes.appendTodos(day, [item]);
       },
-      addScratchpad: async (note, timestamp) => {
-        await this.notes.appendScratchpad(today(), note, timestamp);
+      addScratchpad: async (note, timestamp, day) => {
+        await this.notes.appendScratchpad(day, note, timestamp);
       },
-      addExpense: (line) => this.notes.appendExpense(today(), line),
+      addExpense: (line, day) => this.notes.appendExpense(day, line),
       saveTodayPatch: async (patch) => {
-        const file = await this.notes.ensure(day);
+        const file = await this.notes.ensure(opened);
         this.store.set(file, patch);
         const saved = await this.store.flush(file);
         this.refresh();
         return saved;
       },
       openMealModal: () => this.openMealModal(),
-      openToday: () => this.openDay(today()),
+      openToday: () => this.openDay(localDay(new Date())),
     };
   }
 

@@ -81,8 +81,9 @@ export function readBlock(line: string): TimeBlock | null {
   return { ...block, text: plainText(text!) };
 }
 
+/** Past midnight the clock starts again, but a day that is full ends at 24:00, not where it began. */
 export const formatClock = (minutes: number): string =>
-  `${pad2(Math.floor(minutes / 60) % 24)}:${pad2(minutes % 60)}`;
+  `${pad2(minutes === DAY ? 24 : Math.floor(minutes / 60) % 24)}:${pad2(minutes % 60)}`;
 
 /** Places a day's blocks side by side. `null` when there is nothing to draw. */
 export function layOut(blocks: readonly TimeBlock[]): Timeline | null {
@@ -112,9 +113,9 @@ export function layOut(blocks: readonly TimeBlock[]): Timeline | null {
 }
 
 /** Minutes with a block in them. Two at the same time are still one stretch of the day. */
-export function plannedMinutes(blocks: readonly TimeBlock[]): number {
+export function plannedMinutes(blocks: readonly TimeSpan[]): number {
   let total = 0;
-  let until = 0;
+  let until = -Infinity;
   for (const { start, end } of [...blocks].sort((a, b) => a.start - b.start)) {
     total += Math.max(0, end - Math.max(start, until));
     until = Math.max(until, end);

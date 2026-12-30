@@ -17,7 +17,7 @@ import { readBlock, type TimeBlock } from '../core/schedule';
 import { sectionTotal } from '../core/sections';
 import { big3Marker, classifyLines, isDailyText, type LineRole } from '../core/tasks';
 import type MeridiemPlugin from '../main';
-import { createTimeline } from '../ui/timeline';
+import { createTimeline, totalInfo } from '../ui/timeline';
 import { isDailyDoc } from './document';
 
 const LINE_CLASS: Partial<Record<LineRole, string>> = {
@@ -102,7 +102,7 @@ class TotalWidget extends WidgetType {
   }
 
   override toDOM(): HTMLElement {
-    return createSpan({ cls: 'mr-section-total', text: this.text });
+    return createSpan(totalInfo(this.text));
   }
 }
 
@@ -233,7 +233,7 @@ export function decorateReading(
   }
   for (const [role, on] of [['study-row', sections.study], ['expenses-row', sections.expenses]] as const) {
     const total = on ? sectionTotal(role, rows(role), currency) : '';
-    if (total) el.createDiv({ cls: 'mr-section-total', text: total });
+    if (total) el.createDiv(totalInfo(total));
   }
   if (!roles.includes('checkin-heading')) return;
 

@@ -804,13 +804,9 @@ body {
 
 /* ---------- Schedule, study and expenses ---------- */
 
-/* A day shown inside another note has none of our colours there, so its plain list is enough. */
-:not(.mr-scope *).mr-timeline,
-:not(.mr-scope *).mr-section-total {
-  display: none;
-}
-
+/* The timeline and the totals are made `hidden`, so a day shown inside another note does without. */
 .mr-scope .mr-timeline {
+  display: block;
   padding: 4px 0 12px; /* Padding, not margin, for the same reason as the check-in. */
   font-family: var(--mr-sans);
   font-size: 12px;
@@ -888,11 +884,13 @@ body {
 }
 
 .mr-scope span.mr-section-total {
+  display: inline;
   margin-left: 12px;
 }
 
 /* Reading view puts it under the list, in line with the text. */
 .mr-scope div.mr-section-total {
+  display: block;
   padding-inline-start: 34px;
 }
 
