@@ -187,6 +187,20 @@ describe('linearWeightTrend', () => {
   });
 });
 
+describe('canExport', () => {
+  it('goes by everything a day has, also in sections that are turned off', () => {
+    const goals = { weightGoal: null, stepGoal: null };
+    const picture = { target: 'a.png', caption: '', web: false };
+    const month = (record: DayRecord | null) =>
+      computeRollup('2027-01-04', 'month', (date) => (date === '2027-01-04' ? record : null), { ...goals, sections: OFF });
+    const photosOnly = month(makeRecord('2027-01-04', {}, { pictures: [picture] }));
+    expect([photosOnly.loggedDays, photosOnly.canExport]).toEqual([0, true]);
+    expect(month(makeRecord('2027-01-04', {}, { spent: 5 })).canExport).toBe(true);
+    expect(month(makeRecord('2027-01-04')).canExport).toBe(false);
+    expect(month(null).canExport).toBe(false);
+  });
+});
+
 describe('hasEntry', () => {
   it('does not count an untouched note, even with a default calorie target', () => {
     expect(hasEntry(makeRecord('2027-01-04'))).toBe(false);

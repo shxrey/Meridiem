@@ -3405,6 +3405,15 @@ input.mr-setting-invalid {
   padding-top: 8px;
 }
 
+/* A tablet has a computer's small close button, on a screen for fingers. Obsidian has two names for it. */
+.is-tablet .mr-scope.mr-lightbox .modal-close-button,
+.is-tablet .mr-scope.mr-lightbox .modal-header-button {
+  top: 8px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+}
+
 .is-phone .mr-scope .mr-lightbox-bar {
   padding-bottom: max(8px, var(--safe-area-inset-bottom, 0px));
 }

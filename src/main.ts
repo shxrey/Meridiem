@@ -477,6 +477,7 @@ export default class MeridiemPlugin extends Plugin {
         }),
       getAccentFor: async (date) => (await this.wallpapers.forDay(date)).palette,
       findPicture: (picture, date) => this.photos.files.find(picture, this.notes.path(date)),
+      photoVersion: (file) => this.photos.thumbnails.versionOf(file),
       watchThumbnails: (scroller) => this.photos.thumbnails.watch(scroller),
     };
   }
@@ -730,12 +731,17 @@ export default class MeridiemPlugin extends Plugin {
     this.registerEvent(
       vault.on('modify', (file) => {
         // A photo that was edited. Notes come in below, once Obsidian has read them again.
-        if (file instanceof TFile && file.extension !== 'md') this.queueSync();
+        if (!(file instanceof TFile) || file.extension === 'md') return;
+        this.photos.thumbnails.forget(file);
+        this.queueSync();
       }),
     );
     this.registerEvent(
       vault.on('delete', (file) => {
-        if (file instanceof TFile) this.store.forget(file);
+        if (file instanceof TFile) {
+          this.store.forget(file);
+          this.photos.thumbnails.forget(file);
+        }
         this.queueSync();
       }),
     );

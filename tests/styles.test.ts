@@ -12,7 +12,7 @@ describe('styles.css', () => {
     const parts = /mr-(?:timeline|section-total|budget|subject|strip|thumb|picture|small|lightbox|wall\b|review-tab)/;
     const ours = selectors.filter((selector) => parts.test(selector));
     expect(ours.length).toBeGreaterThan(60);
-    expect(ours.filter((selector) => !/^(?:\.is-phone )?\.mr-scope[ .]/.test(selector))).toEqual([]);
+    expect(ours.filter((selector) => !/^(?:\.is-(?:phone|tablet) )?\.mr-scope[ .]/.test(selector))).toEqual([]);
   });
 
   it('never reaches for what is outside them', () => {

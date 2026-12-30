@@ -6,6 +6,8 @@ import { showIcon, type Loader } from './thumbnails';
 export interface StripHost {
   /** The file a picture is in, or `null`. */
   find(picture: Picture): TFile | null;
+  /** Another number means that there is something else in the file. */
+  versionOf(file: TFile): number;
   watch(scroller: HTMLElement): Loader;
   add(files: File[]): void;
   /** Shows a photo large, or opens its file in a tab. */
@@ -58,14 +60,22 @@ export class PictureStrip {
     const before = this.keys;
     this.keys = pictures.map((picture, index) => {
       const file = this.host.find(picture);
-      const key = JSON.stringify([picture, file?.path, file?.stat.mtime]);
+      const key = JSON.stringify([picture, file?.path, file && this.host.versionOf(file)]);
       if (key === before[index]) return key;
       const tile = this.tile(picture, file, index);
-      if (index < before.length) row.children[index]!.replaceWith(tile);
-      else row.append(tile);
+      const old = row.children[index];
+      if (old) {
+        this.drop(old);
+        old.replaceWith(tile);
+      } else {
+        row.append(tile);
+      }
       return key;
     });
-    while (row.children.length > pictures.length) row.lastElementChild!.remove();
+    while (row.children.length > pictures.length) {
+      this.drop(row.lastElementChild!);
+      row.lastElementChild!.remove();
+    }
     // The new ones are at the end.
     if (before.length > 0 && pictures.length > before.length) row.scrollLeft = row.scrollWidth;
   }
@@ -82,6 +92,11 @@ export class PictureStrip {
 
   destroy(): void {
     this.loader.stop();
+  }
+
+  private drop(tile: Element): void {
+    const image = tile.querySelector('img');
+    if (image) this.loader.drop(image);
   }
 
   private tile(picture: Picture, file: TFile | null, index: number): HTMLElement {

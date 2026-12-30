@@ -1,3 +1,4 @@
+import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFile } from 'obsidian';
 import { noteContent } from '../src/core/daily';
@@ -195,6 +196,21 @@ describe('a late message about an older version of a note', () => {
 });
 
 describe('new photos', () => {
+  /** An image element that opens every file but a broken one, and draws nothing. */
+  beforeEach(() => {
+    vi.stubGlobal('createEl', () => ({
+      src: '',
+      naturalWidth: 8,
+      naturalHeight: 8,
+      async decode(this: { src: string; naturalWidth: number }) {
+        const file = resolveObjectURL(this.src)!;
+        const text = await file.text();
+        const isDrawing = text.startsWith('<svg');
+        if (text.includes('broken') || isDrawing !== (file.type === 'image/svg+xml')) throw new Error('Broken');
+        if (text.includes('width="0"')) this.naturalWidth = 0;
+      },
+    }));
+  });
   /** What a JPEG starts with, unless it says otherwise. */
   const photo = (name: string, start = '\xff\xd8\xff\xe0'): File =>
     new File([Uint8Array.from(`${start} ${name}`, (char) => char.charCodeAt(0))], name);
@@ -275,6 +291,48 @@ describe('new photos', () => {
     expect(vault.paths()).toHaveLength(2);
   });
 
+  it('are refused when there is nothing to see in them, whatever they start like', async () => {
+    const { vault, add } = await open();
+    const { problems } = await add(
+      photo('broken.gif', 'GIF89a'),
+      photo('empty.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="0"/>'),
+      photo('a.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    );
+    expect(problems).toEqual([
+      "“broken.gif” can't be opened here. Save it as a JPEG or PNG and try again.",
+      "“empty.svg” can't be opened here. Save it as a JPEG or PNG and try again.",
+    ]);
+    expect(vault.paths()).toEqual([NOTE, 'Attachments/2027-01-05-a.svg']);
+    expect(vault.text(NOTE)).toBe('## Pictures\n![[Attachments/2027-01-05-a.svg]]\n\n');
+  });
+
+  it('are refused when they have scripts in them', async () => {
+    const { vault, add } = await open();
+    const drawing = (inside: string): string => `<svg xmlns="http://www.w3.org/2000/svg"${inside}</svg>`;
+    const { problems } = await add(
+      photo('one.svg', drawing('><script>alert(1)</script>')),
+      photo('two.png', drawing(` onload="alert(1)">`)),
+      photo('late.svg', drawing(`>${' '.repeat(5000)}<a href="javascript:alert(1)">x</a>`)),
+    );
+    expect(problems).toEqual(
+      ['one.svg', 'two.png', 'late.svg'].map(
+        (name) => `“${name}” has scripts in it. Save it as a PNG and try again.`,
+      ),
+    );
+    expect(vault.paths()).toEqual([NOTE]);
+    expect(vault.text(NOTE)).toBe('## Pictures\n');
+  });
+
+  it('are not counted for a note any longer than they are being added', async () => {
+    const { vault, note } = await open();
+    const { photos } = vault.plugin;
+    const { adding } = photos as unknown as { adding: Map<TFile, number> };
+    const both = [photos.add(note, [photo('a.jpg')]), photos.add(note, [photo('b.jpg'), photo('c.jpg')])];
+    expect(adding.get(note)).toBe(3);
+    await Promise.all(both);
+    expect(adding.size).toBe(0);
+  });
+
   it('stay when only the link goes wrong, which can be tried again', async () => {
     const { vault, note, files, add } = await open();
     vault.broken.add('notes');
@@ -307,10 +365,15 @@ describe('new photos', () => {
     await add(photo('a.jpg'));
     vi.stubGlobal('window', { ...window, requestAnimationFrame: (run: () => void) => (run(), 0) });
     const drawn = vault.countRefreshes();
+    const { thumbnails } = vault.plugin.photos;
+    const [link] = await vault.plugin.notes.pictures(vault.plugin.app.vault.getFileByPath(NOTE)!);
+    const changed = vault.plugin.app.vault.getFileByPath(link!.target)!;
+    const version = thumbnails.versionOf(changed);
     vault.touch(NOTE);
     expect(drawn()).toBe(0); // A note waits until Obsidian has read it again.
-    vault.touch('Attachments/2027-01-05-a.jpg');
+    vault.touch('Attachments/2027-01-05-a.jpg'); // Its time can stay the same.
     expect(drawn()).toBe(1);
+    expect(thumbnails.versionOf(changed)).not.toBe(version);
   });
 
   it('are linked as far as it got when the plugin is turned off halfway', async () => {

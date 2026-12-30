@@ -19,6 +19,8 @@ export interface AlmanacHost {
   getAccentFor(date: IsoDate): Promise<AccentPalette>;
   /** The file a picture in a day's note is in, or `null`. */
   findPicture(picture: Picture, date: IsoDate): TFile | null;
+  /** Another number means that there is something else in the file. */
+  photoVersion(file: TFile): number;
   watchThumbnails(scroller: HTMLElement): Loader;
 }
 

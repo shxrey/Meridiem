@@ -88,8 +88,8 @@ All of these start off, so your new notes stay as they are until you want more.
 ### Photo strip & Photo Wall (coming in `0.3.0`)
 Off until you turn on **Pictures** in Settings or pick the **Full** profile.
 - **A strip in your note.** The images under `## Pictures` show as one row of thumbnails with their captions, in Live Preview and in Reading view. The note keeps ordinary links, `![[photo.jpg|caption]]` or `![caption](photo.jpg)`. A picture with text beside it also stays in its line, only smaller.
-- **A closer look.** Click a photo to see it large. Zoom with the wheel, two fingers or a tap, and move on with the arrow keys or a swipe. **Edit link** goes to its line in the note, and **Open file** to the photo itself. `Ctrl`/`Cmd`-click opens the file straight away.
-- **Add photos** by pasting or dropping them into the section, or with the button at the end of the row. Phones get one button for the camera and one for the gallery. A photo is saved first and linked after that, so a save that fails never leaves a broken link behind. A file that isn't a photo is turned away, whatever its name says.
+- **A closer look.** Click a photo to see it large. Zoom with the wheel, two fingers or a tap, and move on with the arrow keys or a swipe. In a photo that is zoomed in, the arrow keys look around. **Edit link** goes to its line in the note, and **Open file** to the photo itself. `Ctrl`/`Cmd`-click opens the file straight away.
+- **Add photos** by pasting or dropping them into the section, or with the button at the end of the row. Phones get one button for the camera and one for the gallery. A photo is saved first and linked after that, so a save that fails never leaves a broken link behind. A file that isn't a photo is turned away, whatever its name says, and so are a photo that can't be opened and an SVG with scripts in it.
 - **Your choice of folder.** New photos go where Obsidian keeps attachments, or into a folder you pick, such as `Photos/Daily`. They are named after the day, like `2026-12-30-canal.jpg`, and never replace a file that is already there. Photos that Obsidian can't show, such as an iPhone's HEIC, are saved as a JPEG if your device can open them.
 - **Photo Wall.** The month and year reviews get a **Photos** tab with a tile for every day that has photos: the first one, the date, the day's alias, and how many there are. Click a tile to open that day's note. Thumbnails are made as you scroll and never saved.
 - Highlights show how many photos a day has, and exports list them in a new last column.
@@ -199,7 +199,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~210 KB, zero runtime dependencies)
+npm run build      # production main.js (~216 KB, zero runtime dependencies)
 ```
 
 ## License

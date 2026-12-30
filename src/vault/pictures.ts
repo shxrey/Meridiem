@@ -9,6 +9,7 @@ import {
   pictureType,
   type Picture,
 } from '../core/pictures';
+import { isActiveSvg } from '../core/svg';
 import type { MeridiemSettings } from '../types';
 import type { DailyNotes } from './notes';
 
@@ -21,6 +22,8 @@ export interface AddedPictures {
 
 interface PictureHost {
   settings: () => MeridiemSettings;
+  /** Whether a photo can be drawn. A file can start like one and still have nothing to show. */
+  opens: (photo: Blob) => Promise<boolean>;
   /** Makes a JPEG of a photo Obsidian can't show, or `null` when it isn't one. */
   convert: (file: Blob) => Promise<Blob | null>;
   /** Changes a note where it is being edited. `false` when it isn't open anywhere. */
@@ -89,7 +92,10 @@ export class PictureFiles {
     try {
       const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
       const type = pictureType(head);
-      const photo = type ? file : await this.host.convert(file);
+      if (type === 'svg' && isActiveSvg(await file.text())) {
+        return `${name} has scripts in it. Save it as a PNG and try again.`;
+      }
+      const photo = type ? await this.whole(file, type) : await this.host.convert(file);
       if (!photo) {
         return claimsPicture(file)
           ? `${name} can't be opened here. Save it as a JPEG or PNG and try again.`
@@ -103,6 +109,12 @@ export class PictureFiles {
       console.error('Meridiem: could not save a photo', error);
       return `${name} couldn't be saved. Check the photo folder in settings.`;
     }
+  }
+
+  private async whole(file: File, type: string): Promise<File | null> {
+    // Only a drawing is taken at its word about what it is.
+    const mime = type === 'svg' ? 'image/svg+xml' : '';
+    return (await this.host.opens(new Blob([file], { type: mime }))) ? file : null;
   }
 
   private async freePath(note: TFile, name: string): Promise<string> {

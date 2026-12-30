@@ -1,13 +1,7 @@
 /** Pure logic for the photos under `## Pictures`. Nothing here knows about a vault or a screen. */
 import type { IsoDate } from '../types';
-import {
-  HEADING,
-  findLevel2Heading,
-  findSectionEnd,
-  insertLines,
-  insertSection,
-  readBlocks,
-} from './markdown';
+import { HEADING, findLevel2Heading, findSectionEnd, insertLines, insertSection } from './markdown';
+import { readProse } from './prose';
 import { sectionsAfter } from './sections';
 
 export interface Picture {
@@ -36,16 +30,17 @@ const PICTURE = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
 /** An address in round brackets can hold brackets of its own, as in `photo%20(1).jpg`. */
 const NESTED = String.raw`\([^\s\\()]*(?:\\.[^\s\\()]*)*\)`;
 const ADDRESS = String.raw`[^\s\\()<>]*(?:(?:\\.|${NESTED})[^\s\\()<>]*)*`;
+/** A caption can hold brackets too, as long as each one is closed, as in `Trip [day 1]`. */
+const BRACKETS = String.raw`\[(?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*\]`;
+const CAPTION = String.raw`(?:\\.|${BRACKETS}|[^\\\]\n])*`;
 const TITLE = String.raw`(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?`;
-/** The first four come before the pictures, because a picture inside them isn't one. */
+/** The first two come before the pictures, because a picture inside them isn't one. */
 const TOKEN = new RegExp(
   [
     String.raw`\\.`, // An escaped character.
     '(`+)(?!`).*?[^`]\\1(?!`)', // Code within a line.
-    String.raw`%%[\s\S]*?(?:%%|$)`, // Obsidian's comments, and HTML's.
-    String.raw`<!--[\s\S]*?(?:-->|$)`,
-    String.raw`!\[\[([^[\]\n]+)\]\]`,
-    String.raw`!\[((?:\\.|[^\\\]\n])*)\]\([ \t]*(?:<([^<>\n]*)>|(${ADDRESS}))${TITLE}[ \t]*\)`,
+    String.raw`!\[\[([^[\]|\n]+(?:\|[^\n]*?)?)\]\]`,
+    String.raw`!\[(${CAPTION})\]\([ \t]*(?:<([^<>\n]*)>|(${ADDRESS}))${TITLE}[ \t]*\)`,
   ].join('|'),
   'g',
 );
@@ -54,7 +49,10 @@ const ESCAPED = /\\([!-/:-@[-`{-~])/g;
 const WEB = /^https?:\/\//i;
 /** `data:`, `file:`, `C:` and the like: Obsidian may show these, but they aren't in the vault. */
 const ELSEWHERE = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
-/** `![[photo.jpg|200]]` and `|200x100` set a size, which says nothing about the picture. */
+/**
+ * `![[photo.jpg|200]]` and `|200x100` set a size, which says nothing about the picture. Obsidian
+ * takes only the last part for one, also when the `|` in front of it has a backslash.
+ */
 const SIZE = /^\d+(?:x\d+)?$/;
 
 function decode(address: string): string {
@@ -67,8 +65,9 @@ function decode(address: string): string {
 
 function toPicture(target: string, words: readonly string[], web = false): Picture | null {
   if (!PICTURE.test(web ? target.replace(/[?#].*$/, '') : target)) return null;
-  const said = words.map((word) => word.trim()).filter((word) => word !== '' && !SIZE.test(word));
-  const caption = said.join(' | ');
+  const said = words.map((word) => word.trim());
+  if (SIZE.test(said.at(-1) ?? '')) said.pop();
+  const caption = said.filter(Boolean).join(' | ');
   // Obsidian writes a file's own name there for some links, which says nothing new.
   return { target, caption: `/${target}`.endsWith(`/${caption}`) ? '' : caption, web };
 }
@@ -90,15 +89,12 @@ function fromMarkdown(text: string, address: string): Picture | null {
 const BARE = /^\s*(?:[-*+]\s*)?$/;
 
 export function readPictures(lines: readonly string[]): PictureSection {
-  const heading = findLevel2Heading(lines, 'pictures');
+  const prose = readProse(lines);
+  const heading = findLevel2Heading(prose.lines, 'pictures');
   if (heading < 0) return { heading, end: lines.length, pictures: [], at: [], blocks: [] };
-  const end = findSectionEnd(lines, heading);
-  const { hidden } = readBlocks(lines);
+  const end = Math.min(findSectionEnd(prose.lines, heading), prose.end);
   const first = heading + 1;
-  const text = lines
-    .slice(first, end)
-    .map((line, index) => (hidden[first + index] ? '' : line))
-    .join('\n');
+  const text = prose.lines.slice(first, end).join('\n');
 
   const pictures: Picture[] = [];
   const at: number[] = [];
@@ -143,10 +139,33 @@ export function readPictures(lines: readonly string[]): PictureSection {
   return { heading, end, pictures, at, blocks };
 }
 
+/**
+ * Where a picture is after its note changed, or `-1` when it is gone. It can have a new caption, and
+ * the same picture can be there more than once.
+ */
+export function findPicture(
+  before: readonly Picture[],
+  index: number,
+  now: readonly Picture[],
+): number {
+  const { target, caption } = before[index]!;
+  const isIt = (picture: Picture): boolean => picture.target === target;
+  const isSame = (picture: Picture): boolean => isIt(picture) && picture.caption === caption;
+  for (const test of [isSame, isIt]) {
+    const places = now.flatMap((picture, place) => (test(picture) ? place : []));
+    const nth = before.slice(0, index).filter(test).length;
+    if (places.length > 0) return places[Math.min(nth, places.length - 1)]!;
+  }
+  return -1;
+}
+
 /** Adds links below the pictures a note has, writing the section first when it has none. */
 export function insertPictures(text: string, links: readonly string[]): string {
-  const hasSection = findLevel2Heading(text.split(/\r?\n/), 'pictures') >= 0;
-  const note = hasSection ? text : insertSection(text, ['## Pictures'], sectionsAfter('pictures'));
+  const prose = readProse(text.split(/\r?\n/));
+  const hasSection = findLevel2Heading(prose.lines, 'pictures') >= 0;
+  const note = hasSection
+    ? text
+    : insertSection(text, ['## Pictures'], sectionsAfter('pictures'), prose);
   const lines = note.split(/\r?\n/);
   const { heading, end, blocks } = readPictures(lines);
   const last = blocks.at(-1)?.[1];
@@ -156,8 +175,10 @@ export function insertPictures(text: string, links: readonly string[]): string {
   while (at > heading + 1 && lines[at - 1]!.trim() === '') at -= 1;
   // Right below a line of text, they would be part of its paragraph.
   if (last === undefined && at > heading + 1 && !HEADING.test(lines[at - 1]!)) added.unshift('');
-  // And what someone types in the last line of the note would be part of theirs.
-  for (let below = lines.length - at; below < 2; below += 1) added.push('');
+  // And so would a line below them, or what someone types in the last line of the note.
+  const next = lines[at] ?? '';
+  const isText = next.trim() !== '' && !HEADING.test(next);
+  for (let below = isText ? 1 : lines.length - at; below < 2; below += 1) added.push('');
   return insertLines(note, at, added);
 }
 
