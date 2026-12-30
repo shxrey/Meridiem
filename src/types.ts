@@ -1,6 +1,20 @@
 /** A calendar day as `YYYY-MM-DD`. Plain strings keep time zones and DST out of day math. */
 export type IsoDate = string;
 
+export type MoodValue = 'locked-in' | 'steady' | 'tired' | 'stressed' | 'low';
+
+export interface HabitDef {
+  id: string;
+  label: string;
+}
+
+export type RecurringSchedule = 'daily' | 'weekdays' | 'weekends' | number[];
+
+export interface RecurringTask {
+  text: string;
+  days: RecurringSchedule;
+}
+
 /** What a daily note stores. `null` always means "not logged", never zero. */
 export interface DailyFrontmatter {
   date: IsoDate | null;
@@ -8,6 +22,8 @@ export interface DailyFrontmatter {
   weight: number | null;
   steps: number | null;
   habit: boolean | null;
+  habits: Record<string, boolean>;
+  mood: MoodValue | null;
   caloriesIn: number | null;
   caloriesTarget: number | null;
   proteinG: number | null;
@@ -44,7 +60,8 @@ export type HeatmapMetric =
   | 'habit'
   | 'deepWork'
   | 'workout'
-  | 'calories';
+  | 'calories'
+  | `habit:${string}`;
 
 export interface MealPreset {
   name: string;
@@ -85,6 +102,10 @@ export interface MeridiemSettings {
   /** An OpenAI-compatible server, such as Ollama. Blank turns it off. */
   visionEndpoint: string;
   visionModel: string;
+  /** Optional extra habits (up to 5) shown alongside the primary habit. */
+  extraHabits: HabitDef[];
+  /** Tasks seeded automatically into new daily notes (0 = Monday, 6 = Sunday). */
+  recurringTasks: RecurringTask[];
 }
 
 export interface AccentPalette {

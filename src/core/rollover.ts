@@ -1,4 +1,10 @@
-import { findLevel2Heading, findSectionEnd, lineEnding } from './markdown';
+import {
+  findLevel2Heading,
+  findSectionEnd,
+  insertSection,
+  lineEnding,
+  oneLine,
+} from './markdown';
 import { big3Marker, classifyLines } from './tasks';
 
 export interface UncheckedTask {
@@ -7,11 +13,11 @@ export interface UncheckedTask {
   raw: string;
 }
 
-const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/;
+const TASK_STATE = /^\s*[-*+] \[(.)\](?: |$)(.*)$/s;
 const EMPTY_TASK = /^\s*[-*+] \[ \]\s*$/;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
-const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/i;
-const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/i;
+const WIN_LINE = /^\s*[-*+] \*\*Win:?\*\*:?\s*(.*)$/is;
+const TOMORROW_LINE = /^\s*[-*+] \*\*Tomorrow:?\*\*:?\s*(.*)$/is;
 
 export interface SectionDetails {
   win: string;
@@ -74,18 +80,14 @@ export function extractSectionDetails(text: string): SectionDetails {
 }
 
 export function insertTodoLines(text: string, items: readonly string[]): string {
-  const clean = items.map((item) => item.trim()).filter((item) => item !== '');
+  const clean = items.map(oneLine).filter((item) => item !== '');
   if (clean.length === 0) return text;
   const eol = lineEnding(text);
   const formatted = clean.map((item) => `- [ ] ${item}`);
   const lines = text.split(/\r?\n/);
   const headingIndex = classifyLines(lines).indexOf('todo-heading');
 
-  if (headingIndex < 0) {
-    if (text === '') return `## To-Do${eol}${formatted.join(eol)}${eol}`;
-    const separator = text.endsWith('\n') ? eol : `${eol}${eol}`;
-    return `${text}${separator}## To-Do${eol}${formatted.join(eol)}${eol}`;
-  }
+  if (headingIndex < 0) return insertSection(text, ['## To-Do', ...formatted], []);
 
   const sectionEnd = findSectionEnd(lines, headingIndex);
   let insertAt = sectionEnd;
@@ -103,7 +105,7 @@ export function insertTodoLines(text: string, items: readonly string[]): string 
 }
 
 export function insertScratchpadLine(text: string, line: string, timestamp?: string): string {
-  const trimmed = line.trim();
+  const trimmed = oneLine(line);
   if (trimmed === '') return text;
   const eol = lineEnding(text);
   const stamp = timestamp?.trim() ?? '';
@@ -111,11 +113,7 @@ export function insertScratchpadLine(text: string, line: string, timestamp?: str
   const lines = text.split(/\r?\n/);
   const headingIndex = findLevel2Heading(lines, 'scratchpad');
 
-  if (headingIndex < 0) {
-    if (text === '') return `## Scratchpad${eol}${entry}${eol}`;
-    const separator = text.endsWith('\n') ? eol : `${eol}${eol}`;
-    return `${text}${separator}## Scratchpad${eol}${entry}${eol}`;
-  }
+  if (headingIndex < 0) return insertSection(text, ['## Scratchpad', entry], []);
 
   const sectionEnd = findSectionEnd(lines, headingIndex);
   let insertAt = sectionEnd;
@@ -129,8 +127,29 @@ export function insertScratchpadLine(text: string, line: string, timestamp?: str
   return lines.join(eol);
 }
 
-/** The open tasks a note doesn't have yet, each once, so pulling twice can't duplicate anything. */
-export function tasksToPull(open: readonly UncheckedTask[], present: readonly string[]): string[] {
-  const known = new Set(present);
-  return [...new Set(open.map((task) => task.text))].filter((text) => !known.has(text));
+/**
+ * The Tasks plugin adds these dates to a task by itself when it is made, ticked or cancelled. A
+ * field that holds anything but a date was written by someone, and tells two tasks apart.
+ */
+const STAMP_FIELD = '(?:created|completion|cancelled)::\\s*\\d{4}-\\d{2}-\\d{2}\\s*';
+const TASKS_STAMP = new RegExp(
+  `[➕✅❌]\\uFE0F?\\s*\\d{4}-\\d{2}-\\d{2}|\\[${STAMP_FIELD}\\]|\\(${STAMP_FIELD}\\)`,
+  'gu',
+);
+
+/** What makes two tasks the same one: their words, whatever the case, spacing or added dates. */
+export const taskKey = (text: string): string =>
+  text.replace(TASKS_STAMP, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The tasks a note doesn't have yet, each once, so adding them twice can't duplicate anything. */
+export function tasksToPull(wanted: readonly string[], present: readonly string[]): string[] {
+  const known = new Set(present.map(taskKey));
+  const missing: string[] = [];
+  for (const text of wanted) {
+    const key = taskKey(text);
+    if (known.has(key)) continue;
+    known.add(key);
+    missing.push(text);
+  }
+  return missing;
 }

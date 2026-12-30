@@ -26,5 +26,5 @@ jobs:
         run: |
           size=$(stat -c%s main.js)
           echo "main.js is $size bytes"
-          test "$size" -lt 160000
+          test "$size" -lt 165000
           ! grep -q 'data:image' main.js

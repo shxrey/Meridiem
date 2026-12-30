@@ -1,10 +1,12 @@
 import { Keymap, setIcon, type TFile } from 'obsidian';
 import { formatDate, localDay, longTitle, navDates } from '../core/dates';
+import { habitValue } from '../core/habits';
 import type { ThrowbackNote } from '../vault/notes';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
 import { Banner } from './banner';
 import { applyPalette, clearPalette, nameControl } from './dom';
+import { HabitBar } from './habitBar';
 import { HeroHud } from './hud';
 
 /**
@@ -15,6 +17,7 @@ export class NoteHeader {
   readonly el: HTMLElement;
   private readonly banner: Banner;
   private readonly hud: HeroHud;
+  private readonly habits: HabitBar;
   private readonly nav: Record<'previous' | 'week' | 'next', HTMLButtonElement>;
   private readonly weekStrip: HTMLElement;
   private readonly alias: HTMLInputElement;
@@ -82,6 +85,7 @@ export class NoteHeader {
     });
 
     this.hud = new HeroHud(this.el, actions);
+    this.habits = new HabitBar(this.el, (id) => void plugin.cycleHabit(file, id));
 
     this.rollover = this.el.createDiv({ cls: 'mr-rollover' });
     this.rolloverText = this.rollover.createSpan({ cls: 'mr-rollover-text' });
@@ -142,6 +146,13 @@ export class NoteHeader {
       daily,
       date ? notes.streak(date) : { today: daily.habit, days: 0, carried: 0 },
       settings,
+    );
+    this.habits.update(
+      settings.extraHabits.map((habit) => ({
+        ...habit,
+        value: habitValue(daily, habit.id),
+        streak: date ? notes.extraHabitStreak(date, habit.id) : { today: null, days: 0, carried: 0 },
+      })),
     );
     if (date !== this.date) {
       this.date = date;

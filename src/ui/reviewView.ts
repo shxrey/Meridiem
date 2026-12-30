@@ -1,5 +1,6 @@
 import { Keymap, setIcon, type ViewStateResult } from 'obsidian';
 import { findDate, formatDate, localDay } from '../core/dates';
+import { moodLabel, sanitizeHabitId } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import {
   computeRollup,
@@ -82,7 +83,13 @@ export class MeridiemReviewView extends AlmanacView {
   override async setState(state: unknown, result: ViewStateResult): Promise<void> {
     const { period, metric, anchor } = (state ?? {}) as ReviewState;
     if (PERIOD_TABS.some((tab) => tab.value === period)) this.period = period!;
-    if (METRIC_TABS.some((tab) => tab.value === metric)) this.metric = metric!;
+    const validHabitMetric =
+      typeof metric === 'string' &&
+      metric.startsWith('habit:') &&
+      sanitizeHabitId(metric.slice('habit:'.length)) !== '';
+    if (METRIC_TABS.some((tab) => tab.value === metric) || validHabitMetric) {
+      this.metric = metric!;
+    }
     if (anchor !== undefined) this.anchor = this.pin(findDate(anchor));
     await super.setState(state, result);
     await this.refresh(true);
@@ -97,7 +104,7 @@ export class MeridiemReviewView extends AlmanacView {
     const summary = computeRollup(day, this.period, (date) => records.get(date) ?? null, settings);
     return {
       day,
-      content: [today, this.period, day, settings, summary],
+      content: [today, this.period, day, this.metric, settings, summary],
       draw: () => {
         this.renderTopBar(summary);
         if (summary.loggedDays === 0) {
@@ -419,6 +426,20 @@ export class MeridiemReviewView extends AlmanacView {
     const switcher = heatHead.createDiv({ cls: 'mr-metric-switcher', attr: { role: 'group' } });
     const heatBody = heatPanel.createDiv({ cls: 'mr-heatmap-slot' });
 
+    const metricTabs: { value: HeatmapMetric; label: string }[] = [
+      ...METRIC_TABS.map((option) => ({
+        value: option.value,
+        label: option.value === 'habit' ? settings.habitLabel : option.label,
+      })),
+      ...settings.extraHabits.map((habit) => ({
+        value: `habit:${habit.id}` as HeatmapMetric,
+        label: habit.label,
+      })),
+    ];
+    if (!metricTabs.some((tab) => tab.value === this.metric)) {
+      this.metric = 'rating';
+    }
+
     const paintHeatmap = (): void => {
       heatBody.empty();
       createHeatmapGrid(
@@ -432,10 +453,10 @@ export class MeridiemReviewView extends AlmanacView {
       );
     };
 
-    for (const option of METRIC_TABS) {
+    for (const option of metricTabs) {
       const btn = switcher.createEl('button', {
         cls: `mr-pill-btn${this.metric === option.value ? ' is-active' : ''}`,
-        text: option.value === 'habit' ? settings.habitLabel : option.label,
+        text: option.label,
         attr: {
           type: 'button',
           'aria-pressed': String(this.metric === option.value),
@@ -479,6 +500,12 @@ export class MeridiemReviewView extends AlmanacView {
         top.createSpan({ cls: 'mr-feed-alias', text: record.data.alias });
       }
       const badges = top.createDiv({ cls: 'mr-feed-badges' });
+      if (record.data.mood !== null) {
+        badges.createSpan({
+          cls: 'mr-badge is-mood',
+          text: moodLabel(record.data.mood),
+        });
+      }
       if (record.big3Total > 0) {
         badges.createSpan({
           cls: `mr-badge${record.big3Done === record.big3Total ? ' is-good' : ''}`,

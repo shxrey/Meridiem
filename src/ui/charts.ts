@@ -1,4 +1,5 @@
 import { dayNumber, formatDate, localDay, weekdayIndex } from '../core/dates';
+import { habitValue } from '../core/habits';
 import { formatNumber } from '../core/metrics';
 import { heatmapLevel, monthGrid, type DayRecord, type LinearTrend } from '../core/rollups';
 import type { HeatmapMetric, IsoDate, MeridiemSettings } from '../types';
@@ -561,6 +562,10 @@ function formatMetricReadout(
       return data.caloriesTarget === null
         ? `${formatNumber(data.caloriesIn)} kcal`
         : `${formatNumber(data.caloriesIn)} / ${formatNumber(data.caloriesTarget)} kcal`;
+    default: {
+      const val = habitValue(data, metric.slice('habit:'.length));
+      return val === null ? 'Not logged' : val ? 'Clean' : 'Reset';
+    }
   }
 }
 

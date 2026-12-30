@@ -124,3 +124,14 @@ describe('readMealRows', () => {
     ]);
   });
 });
+
+describe('a note with a code fence nobody closed', () => {
+  it('keeps the meals in one table in front of it', () => {
+    const lunch = { label: 'Lunch', calories: 500, proteinG: 30, carbsG: null, fatG: null };
+    const once = addMealRow('# Day\n\n```\ncode\n', lunch, '13:00');
+    const twice = addMealRow(once, lunch, '14:00');
+    expect(readMealRows(twice)).toHaveLength(2);
+    expect(twice.match(/## Meals/g)).toHaveLength(1);
+    expect(twice.endsWith('\n\n```\ncode\n')).toBe(true);
+  });
+});

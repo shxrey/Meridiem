@@ -1,5 +1,6 @@
 import { Keymap, setIcon } from 'obsidian';
 import { formatDate, localDay } from '../core/dates';
+import { habitValue } from '../core/habits';
 import { formatNumber, type HabitStreak } from '../core/metrics';
 import { hasEntry, monthGrid, type DayRecord } from '../core/rollups';
 import type { IsoDate, MeridiemSettings } from '../types';
@@ -22,12 +23,19 @@ function shiftYearMonth(year: number, month: number, delta: number): { year: num
   };
 }
 
-function dayTooltip(date: IsoDate, record: DayRecord | null, habitLabel: string): string {
+function dayTooltip(date: IsoDate, record: DayRecord | null, settings: MeridiemSettings): string {
   const base = formatDate(date, 'ddd, MMM D, YYYY');
   if (!record) return base;
   const parts: string[] = [];
   if (record.data.alias) parts.push(record.data.alias);
-  if (record.data.habit !== null) parts.push(`${habitLabel}: ${record.data.habit ? 'Clean' : 'Reset'}`);
+  if (record.data.habit !== null) {
+    parts.push(`${settings.habitLabel}: ${record.data.habit ? 'Clean' : 'Reset'}`);
+  }
+  const extra = settings.extraHabits.map(({ id }) => habitValue(record.data, id));
+  if (extra.some((value) => value !== null)) {
+    const clean = extra.filter((value) => value === true).length;
+    parts.push(`${clean}/${extra.length} ${extra.length === 1 ? 'habit' : 'habits'}`);
+  }
   if (record.data.dayRating !== null) parts.push(`${record.data.dayRating}/10`);
   if (record.data.steps !== null) parts.push(`${formatNumber(record.data.steps)} steps`);
   return parts.length > 0 ? `${base} — ${parts.join(' · ')}` : base;
@@ -153,7 +161,7 @@ export class MeridiemSidebarView extends AlmanacView {
           cls: `mr-sb-day${date === today ? ' is-today' : ''}${record ? ' is-logged' : ''}`,
           attr: {
             type: 'button',
-            title: dayTooltip(date, record, settings.habitLabel),
+            title: dayTooltip(date, record, settings),
           },
         });
         if (date === today) btn.setAttribute('aria-current', 'date');

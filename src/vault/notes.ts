@@ -1,9 +1,11 @@
 import { normalizePath, type App, type TFile } from 'obsidian';
 import { isDailyFrontmatter, noteContent, readDaily } from '../core/daily';
 import { addDays, dailyNotePath, findDate, throwbackDates, type Throwback } from '../core/dates';
+import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
 import type { MealEntry } from '../core/nutrition';
+import { recurringTasksForDate, seedTasks } from '../core/recurring';
 import {
   extractSectionDetails,
   insertScratchpadLine,
@@ -69,6 +71,13 @@ export class DailyNotes {
     });
   }
 
+  extraHabitStreak(date: IsoDate, id: string): HabitStreak {
+    return habitStreak(date, (day) => {
+      const file = this.find(day);
+      return file ? habitValue(this.read(file), id) : undefined;
+    });
+  }
+
   throwbacks(date: IsoDate): ThrowbackNote[] {
     return throwbackDates(date).flatMap((entry) => {
       const file = this.find(entry.date);
@@ -110,7 +119,23 @@ export class DailyNotes {
     const to = this.find(date);
     if (!from || !to) return [];
     const [before, now] = await Promise.all([this.details(from), this.details(to)]);
-    return tasksToPull(before.unchecked, now.tasks);
+    return tasksToPull(before.unchecked.map(({ text }) => text), now.tasks);
+  }
+
+  /** Adds the tasks left open the day before, and says how many this day's note didn't have. */
+  async pullRollover(date: IsoDate): Promise<number> {
+    const items = await this.rollover(date);
+    return items.length === 0 ? 0 : this.addMissingTasks(await this.ensure(date), items);
+  }
+
+  /** Adds the day's recurring tasks its note doesn't have, and says how many that was. */
+  async seedRecurring(date: IsoDate): Promise<number> {
+    const items = recurringTasksForDate(this.settings().recurringTasks, date);
+    if (items.length === 0) return 0;
+    const isNew = !this.find(date) && !this.creating.has(this.path(date));
+    const file = await this.ensure(date);
+    // A new note starts with them. One that something else is creating already counted them.
+    return isNew ? items.length : this.addMissingTasks(file, items);
   }
 
   async ensure(date: IsoDate): Promise<TFile> {
@@ -180,6 +205,20 @@ export class DailyNotes {
     await workspace.getLeaf(newTab).openFile(file);
   }
 
+  /**
+   * Compares with the file at the moment of writing. The cached copy can be behind, and so can a
+   * second pane where the same button was pressed.
+   */
+  private async addMissingTasks(file: TFile, items: readonly string[]): Promise<number> {
+    let added = 0;
+    await this.app.vault.process(file, (text) => {
+      const seeded = seedTasks(text, items);
+      added = seeded.added;
+      return seeded.text;
+    });
+    return added;
+  }
+
   private create(date: IsoDate): Promise<TFile> {
     const path = this.path(date);
     // Two quick clicks share one creation instead of racing for the same path.
@@ -207,8 +246,9 @@ export class DailyNotes {
 
   private async write(path: string, date: IsoDate): Promise<TFile> {
     await this.ensureFolders(path);
-    const content = noteContent(date, this.settings().defaultCalorieTarget);
-    return this.app.vault.create(path, content);
+    const { defaultCalorieTarget, recurringTasks } = this.settings();
+    const text = noteContent(date, defaultCalorieTarget);
+    return this.app.vault.create(path, insertTodoLines(text, recurringTasksForDate(recurringTasks, date)));
   }
 
   private async record(file: TFile, date: IsoDate): Promise<DayRecord> {
