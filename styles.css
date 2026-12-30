@@ -1375,6 +1375,7 @@ input.mr-setting-invalid {
   background: var(--mr-bg);
   color: var(--mr-ink);
   overflow: hidden;
+  --raised-background: var(--mr-hover); /* The close button's on a phone, whose icon is our ink. */
 }
 
 .modal.mr-modal .modal-close-button {
@@ -1429,6 +1430,7 @@ input.mr-setting-invalid {
 
 .mr-scope button.mr-tab {
   height: auto;
+  min-width: var(--mr-tap-s);
   min-height: var(--mr-tap-s);
   flex: 0 1 auto;
   padding: 4px clamp(6px, 3vw, 12px); /* Four tabs still fit the narrowest phones. */
