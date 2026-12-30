@@ -116,8 +116,13 @@ export class MeridiemReviewView extends AlmanacView {
   }
 
   override onClose(): Promise<void> {
-    this.loader?.stop();
+    this.stopLoading();
     return super.onClose();
+  }
+
+  private stopLoading(): void {
+    this.loader?.stop();
+    this.loader = null;
   }
 
   override getState(): Record<string, unknown> {
@@ -155,12 +160,12 @@ export class MeridiemReviewView extends AlmanacView {
         ? photoDays(summary.days, (picture, date) => this.host.findPicture(picture, date))
         : null;
     // A photo can be moved, replaced or deleted without its note changing.
-    const covers = wall?.map(({ cover }) => cover && [cover.path, cover.stat.mtime]);
+    const covers = wall?.map(({ cover }) => cover && [cover.path, this.host.photoVersion(cover)]);
     return {
       day,
       content: [today, this.period, day, this.metric, settings, summary, budget, covers],
       draw: () => {
-        this.loader?.stop();
+        this.stopLoading();
         this.renderTopBar(summary);
         if (hasWall) {
           this.renderTabs(this.contentEl, VIEW_TABS, this.tab, (tab) => {
@@ -296,7 +301,7 @@ export class MeridiemReviewView extends AlmanacView {
       text: 'CSV',
       attr: { type: 'button' },
     });
-    csvBtn.disabled = summary.days.length === 0;
+    csvBtn.disabled = !summary.canExport;
     csvBtn.addEventListener('click', () => {
       void this.host.exportData('csv', summary);
     });
@@ -306,7 +311,7 @@ export class MeridiemReviewView extends AlmanacView {
       text: 'JSON',
       attr: { type: 'button' },
     });
-    jsonBtn.disabled = summary.days.length === 0;
+    jsonBtn.disabled = !summary.canExport;
     jsonBtn.addEventListener('click', () => {
       void this.host.exportData('json', summary);
     });

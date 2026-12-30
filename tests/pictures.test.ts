@@ -3,6 +3,7 @@ import { noteContent } from '../src/core/daily';
 import {
   HEAD_BYTES,
   claimsPicture,
+  findPicture,
   insertPictures,
   photoCount,
   pictureName,
@@ -12,6 +13,7 @@ import {
   readPictures,
   type Picture,
 } from '../src/core/pictures';
+import { extractSectionDetails } from '../src/core/rollover';
 
 const read = (body: string) => readPictures(`## Pictures\n${body}`.split('\n'));
 const targets = (body: string): string[] => read(body).pictures.map(({ target }) => target);
@@ -97,6 +99,46 @@ describe('readPictures', () => {
     expect(targets('<!-- open\n![[a.png]]')).toEqual([]);
   });
 
+  it('leaves alone what a comment around the whole section hides', () => {
+    const hidden = '%%\n## Pictures\n![](https://example.com/secret.png)\n![[a.png]]\n%%';
+    const html = '<!-- Not now\n\n## Pictures\n![[a.png]]\n-->';
+    for (const note of [hidden, html, `Text\n${hidden}\n\n## Next`, hidden.slice(0, -2)]) {
+      expect(readPictures(note.split('\n')), note).toMatchObject({ heading: -1, pictures: [], blocks: [] });
+      expect(extractSectionDetails(note).pictures, note).toEqual([]);
+    }
+    const { heading, pictures } = readPictures(`${hidden}\n\n## Pictures\n![[b.png]]`.split('\n'));
+    expect([heading, pictures.map(({ target }) => target)]).toEqual([6, ['b.png']]);
+  });
+
+  it('loads nothing from the rest of a line that Obsidian shows as it is', () => {
+    expect(targets('<!-- a --> ![](https://example.com/a.png)\nb <!-- c --> ![[b.png]]')).toEqual(['b.png']);
+  });
+
+  it('goes on below a comment that hides the next heading', () => {
+    expect(targets('%% a\n## Next\n%%\n![[b.png]]\n## Next\n![[c.png]]')).toEqual(['b.png']);
+  });
+
+  it('reads captions with brackets', () => {
+    expect(only('![Trip [day 1]](trip.jpg)')).toEqual({ target: 'trip.jpg', caption: 'Trip [day 1]', web: false });
+    expect(only('![[day [1]] trip](trip.jpg)')?.caption).toBe('[day [1]] trip');
+    expect(only('![Trip [day 1](trip.jpg)')?.caption).toBe('Trip [day 1');
+    expect(only('![[trip.jpg|Trip [1] by car]]')?.caption).toBe('Trip [1] by car');
+    expect(targets('![a] ![b](b.png) [c [d]](e.png)')).toEqual(['b.png']);
+  });
+
+  it('takes only the last part of a caption for a size, as Obsidian does', () => {
+    expect(only('![Room \\| 42|200](photo.jpg)')?.caption).toBe('Room | 42');
+    expect(only('![Room \\| 42](photo.jpg)')?.caption).toBe('Room'); // Drawn 42 pixels wide there.
+    expect(only('![[photo.jpg|7|One]]')?.caption).toBe('7 | One');
+    expect(only('![[photo.jpg|One|7|300x200]]')?.caption).toBe('One | 7');
+  });
+
+  it('does not take examples that are indented as code for pictures', () => {
+    const body = 'Write it like this:\n\n    ![[example.jpg]]\n\t![](example.jpg)\n\n![[real.jpg]]\n- a\n\n  ![[item.jpg]]';
+    expect(targets(body)).toEqual(['real.jpg', 'item.jpg']);
+    expect(read('    ![[example.jpg]]').blocks).toEqual([]);
+  });
+
   it('only looks under its own heading', () => {
     const note = '![[a.png]]\n\n## 📷 Pictures\n![[b.png]]\n### More\n![[c.png]]\n\n## Next\n![[d.png]]';
     const { heading, end, pictures, at } = readPictures(note.split('\n'));
@@ -143,7 +185,9 @@ describe('readPictures', () => {
     const many = Array.from({ length: 3000 }, (_, index) => `![[photo-${index}.jpg]]`);
     const start = performance.now();
     expect(read(many.join('\n')).blocks).toEqual([[1, 3000]]);
-    expect(read('![](('.repeat(3000)).pictures).toEqual([]);
+    for (const piece of ['![]((', '![[a]', '![[[', '[a][', '%% `', '<!-- %']) {
+      expect(read(piece.repeat(3000)).pictures, piece).toEqual([]);
+    }
     expect(performance.now() - start).toBeLessThan(1500);
   });
 });
@@ -192,11 +236,53 @@ describe('insertPictures', () => {
     );
   });
 
+  it('never puts a link where a comment hides it', () => {
+    const add = (note: string): string => insertPictures(note, ['![[a.png]]']);
+    expect(add('## Pictures\n%% later')).toBe('## Pictures\n![[a.png]]\n\n%% later');
+    expect(add('## Pictures\nText <!-- later\n\n')).toBe('## Pictures\n![[a.png]]\n\nText <!-- later\n\n');
+    expect(add('## Pictures\n![[b.png]]\n%% later\n![[c.png]]\n')).toBe(
+      '## Pictures\n![[b.png]]\n![[a.png]]\n\n%% later\n![[c.png]]\n',
+    );
+    expect(add('## Pictures\n%% a\n## Next\n\nb %%\n')).toBe(
+      '## Pictures\n%% a\n## Next\n\nb %%\n\n![[a.png]]\n\n',
+    );
+    // Without a section of its own, or only with one that is hidden.
+    expect(add('Text\n%% later')).toBe('Text\n\n## Pictures\n![[a.png]]\n\n%% later');
+    expect(add('%%\n## Pictures\n%%\n')).toBe('%%\n## Pictures\n%%\n\n## Pictures\n![[a.png]]\n\n');
+    for (const note of ['## Pictures\n%% a', '## Pictures\n- b\n  %%', '<!-- a', '## Pictures\n```\na', '%%\n%% %%']) {
+      const { pictures } = readPictures(add(note).split('\n'));
+      expect(pictures.map(({ target }) => target), note).toEqual(['a.png']);
+    }
+  });
+
   it('keeps Windows line endings, and every other line as it was', () => {
     const note = '## Pictures\r\n![[a.png]]\r\n\r\n## Next\r\n';
     expect(insertPictures(note, ['![[b.png]]'])).toBe(
       '## Pictures\r\n![[a.png]]\r\n![[b.png]]\r\n\r\n## Next\r\n',
     );
+  });
+});
+
+describe('findPicture', () => {
+  const list = (...links: string[]): Picture[] => read(links.join('\n')).pictures;
+  const before = list('![[a.png]]', '![[b.png|One]]', '![[b.png|Two]]', '![[c.png]]');
+
+  it('follows a picture when others come or go in front of it', () => {
+    const now = list('![[new.png]]', '![[b.png|One]]', '![[b.png|Two]]', '![[a.png]]');
+    expect([0, 1, 2, 3].map((index) => findPicture(before, index, now))).toEqual([3, 1, 2, -1]);
+  });
+
+  it('still knows it with another caption', () => {
+    const now = list('![[new.png]]', '![[b.png|1]]', '![[b.png|2]]');
+    expect([1, 2].map((index) => findPicture(before, index, now))).toEqual([1, 2]);
+    expect(findPicture(before, 2, list('![[b.png]]'))).toBe(0);
+  });
+
+  it('tells the same picture apart by which one it was', () => {
+    const twice = list('![[a.png]]', '![[b.png]]', '![[a.png]]');
+    expect(findPicture(twice, 2, list('![[x.png]]', '![[a.png]]', '![[a.png]]'))).toBe(2);
+    expect(findPicture(twice, 2, list('![[a.png]]'))).toBe(0);
+    expect(findPicture(twice, 0, [])).toBe(-1);
   });
 });
 

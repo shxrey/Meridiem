@@ -42,6 +42,8 @@ export interface PeriodSummary {
   label: string;
   totalDays: number;
   loggedDays: number;
+  /** Whether an export would have anything in it. It keeps the sections that are turned off. */
+  canExport: boolean;
   avgWeight: number | null;
   startWeight: number | null;
   endWeight: number | null;
@@ -269,9 +271,11 @@ export function computeRollup(
   let workoutDays = 0;
   let big3Done = 0;
   let big3Total = 0;
+  let canExport = false;
 
   for (const date of range.dates) {
     const found = lookup(date);
+    canExport ||= found !== null && hasEntry(found);
     const record = found && shownRecord(found, settings.sections);
     if (!record || !hasEntry(record)) {
       currentStreak = 0;
@@ -354,6 +358,7 @@ export function computeRollup(
     label: range.label,
     totalDays: range.dates.length,
     loggedDays: days.length,
+    canExport,
     avgWeight: avgWeightRaw === null ? null : round2(avgWeightRaw),
     startWeight,
     endWeight,

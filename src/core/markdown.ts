@@ -16,6 +16,37 @@ export function lineEnding(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
+/** Goes down a note line by line and says which lines are frontmatter or a block of code. */
+export class CodeReader {
+  /** The line of a code fence that isn't closed yet, or `-1`. */
+  opened = -1;
+  private inFrontmatter = false;
+  private fence: string | null = null;
+
+  read(line: string, index: number): boolean {
+    if (index === 0) {
+      this.inFrontmatter = line.trimEnd() === '---';
+      if (this.inFrontmatter) return true;
+    }
+    if (this.inFrontmatter) {
+      this.inFrontmatter = line.trimEnd() !== '---';
+      return true;
+    }
+    if (this.fence !== null) {
+      if (CLOSE_FENCE.exec(line)?.[1]!.startsWith(this.fence)) {
+        this.fence = null;
+        this.opened = -1;
+      }
+      return true;
+    }
+    const open = OPEN_FENCE.exec(line);
+    if (!open) return false;
+    this.fence = (open[1] ?? open[2])!;
+    this.opened = index;
+    return true;
+  }
+}
+
 export interface Blocks {
   /** Whether each line is frontmatter or code, and not the note's own text. */
   hidden: boolean[];
@@ -24,25 +55,9 @@ export interface Blocks {
 }
 
 export function readBlocks(lines: readonly string[]): Blocks {
-  let inFrontmatter = lines[0]?.trimEnd() === '---';
-  let fence: string | null = null;
-  let opened = 0;
-  const hidden = lines.map((line, index) => {
-    if (inFrontmatter) {
-      if (index > 0 && line.trimEnd() === '---') inFrontmatter = false;
-      return true;
-    }
-    if (fence !== null) {
-      if (CLOSE_FENCE.exec(line)?.[1]!.startsWith(fence)) fence = null;
-      return true;
-    }
-    const open = OPEN_FENCE.exec(line);
-    if (!open) return false;
-    fence = (open[1] ?? open[2])!;
-    opened = index;
-    return true;
-  });
-  return { hidden, end: fence === null ? lines.length : opened };
+  const code = new CodeReader();
+  const hidden = lines.map((line, index) => code.read(line, index));
+  return { hidden, end: code.opened < 0 ? lines.length : code.opened };
 }
 
 /** The line after a section's last one: the next `#` or `##` heading, or the end of the text. */
@@ -76,17 +91,19 @@ export function insertLines(text: string, at: number, added: readonly string[]):
 /**
  * Adds a section in front of the first of these headings the note has, or at the end. An unclosed
  * code fence counts as the end: a section after it would be code, and be added again next time.
+ * `prose` is for sections that stay out of comments too.
  */
 export function insertSection(
   text: string,
   section: readonly string[],
   before: readonly string[],
+  prose?: { lines: readonly string[]; end: number },
 ): string {
   if (text === '') return `${section.join('\n')}\n`;
   const lines = text.split(/\r?\n/);
   const isBlank = (index: number): boolean => lines[index]!.trim() === '';
-  const { end } = readBlocks(lines);
-  const heading = before.map((key) => findLevel2Heading(lines, key)).find((index) => index >= 0);
+  const { lines: shown, end } = prose ?? { lines, end: readBlocks(lines).end };
+  const heading = before.map((key) => findLevel2Heading(shown, key)).find((index) => index >= 0);
   const at = heading ?? end;
   if (at < lines.length) {
     const gap = at > 0 && !isBlank(at - 1) ? [''] : [];

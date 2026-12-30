@@ -26,6 +26,16 @@ async function openImage(file: Blob): Promise<HTMLImageElement> {
   }
 }
 
+/** Whether a picture can be drawn on this device. */
+export async function opens(file: Blob): Promise<boolean> {
+  try {
+    const { naturalWidth, naturalHeight } = await openImage(file);
+    return naturalWidth > 0 && naturalHeight > 0;
+  } catch {
+    return false;
+  }
+}
+
 function encode(canvas: HTMLCanvasElement, type: string, quality = 0.82): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }

@@ -1,11 +1,18 @@
 import { EditorView } from '@codemirror/view';
 import { MarkdownView, Notice, type Editor, type MarkdownFileInfo, type TFile } from 'obsidian';
-import { claimsPicture, photoCount, problemText, readPictures, type Picture } from '../core/pictures';
+import {
+  claimsPicture,
+  findPicture,
+  photoCount,
+  problemText,
+  readPictures,
+  type Picture,
+} from '../core/pictures';
 import type MeridiemPlugin from '../main';
 import { PictureFiles } from '../vault/pictures';
 import { offerRetry } from './dom';
 import { Lightbox } from './lightbox';
-import { toJpeg } from './photo';
+import { opens, toJpeg } from './photo';
 import { PictureStrip } from './pictureStrip';
 import { Thumbnails } from './thumbnails';
 
@@ -14,6 +21,8 @@ interface Mounted {
   note: TFile;
   /** In the editor, which says itself what is in the note. */
   live: boolean;
+  /** Counts how often its note was read, because an old answer can come in after a newer one. */
+  reads: number;
 }
 
 /** The photos of daily notes: their strips on screen, a closer look at one, and new ones. */
@@ -29,6 +38,7 @@ export class Photos {
     this.thumbnails = new Thumbnails(app);
     this.files = new PictureFiles(app, notes, {
       settings: () => plugin.settings,
+      opens,
       convert: toJpeg,
       edit: (note, change) => this.edit(note, change),
     });
@@ -44,6 +54,7 @@ export class Photos {
     const strip: PictureStrip = new PictureStrip(
       {
         find: (picture) => this.files.find(picture, note.path),
+        versionOf: (file) => this.thumbnails.versionOf(file),
         watch: (scroller) => this.thumbnails.watch(scroller),
         add: (files) => void this.add(note, files),
         open: (index, asFile) => this.open(strip, note, index, asFile),
@@ -51,7 +62,7 @@ export class Photos {
       pictures,
     );
     strip.setAdding(this.adding.get(note) ?? 0);
-    this.strips.set(strip.el, { strip, note, live });
+    this.strips.set(strip.el, { strip, note, live, reads: 0 });
     return strip.el;
   }
 
@@ -70,10 +81,17 @@ export class Photos {
 
   /** A note or a photo changed on disk. */
   refresh(): void {
-    for (const { strip, note, live } of this.strips.values()) {
-      if (live) strip.update();
-      else void this.plugin.notes.pictures(note).then((pictures) => strip.update(pictures), () => undefined);
+    for (const [el, mounted] of this.strips) {
+      if (mounted.live) mounted.strip.update();
+      else void this.reread(el, mounted);
     }
+  }
+
+  private async reread(el: HTMLElement, mounted: Mounted): Promise<void> {
+    const read = (mounted.reads += 1);
+    const pictures = await this.plugin.notes.pictures(mounted.note).catch(() => null);
+    const isCurrent = this.strips.get(el) === mounted && mounted.reads === read;
+    if (pictures && isCurrent) mounted.strip.update(pictures);
   }
 
   async add(note: TFile, files: readonly File[]): Promise<void> {
@@ -142,7 +160,8 @@ export class Photos {
 
   private count(note: TFile, change: number): void {
     const adding = (this.adding.get(note) ?? 0) + change;
-    this.adding.set(note, adding);
+    if (adding > 0) this.adding.set(note, adding);
+    else this.adding.delete(note);
     for (const mounted of this.strips.values()) {
       if (mounted.note === note) mounted.strip.setAdding(adding);
     }
@@ -181,9 +200,11 @@ export class Photos {
         app,
         {
           find,
+          addressOf: (file) => this.thumbnails.addressOf(file),
           openFile,
-          closed: (last) => strip.focus(last),
-          ...(editor && { edit: (at) => this.goToLink(editor, at) }),
+          // The note can have changed while the photo was open.
+          closed: (last) => strip.focus(findPicture(pictures, last, strip.pictures)),
+          ...(editor && { edit: (last) => this.goToLink(editor, pictures, last) }),
         },
         pictures,
         index,
@@ -192,9 +213,13 @@ export class Photos {
   }
 
   /** Puts the cursor at a picture's link, which also brings the line itself back. */
-  private goToLink(view: EditorView, index: number): void {
-    const line = readPictures(view.state.doc.toString().split('\n')).at[index];
-    if (line === undefined) return;
+  private goToLink(view: EditorView, pictures: readonly Picture[], index: number): void {
+    const now = readPictures(view.state.doc.toString().split('\n'));
+    const line = now.at[findPicture(pictures, index, now.pictures)];
+    if (line === undefined) {
+      new Notice("This photo isn't in the note any more.");
+      return;
+    }
     view.focus();
     view.dispatch({ selection: { anchor: view.state.doc.line(line + 1).from }, scrollIntoView: true });
   }

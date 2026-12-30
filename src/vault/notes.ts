@@ -47,7 +47,7 @@ export class DailyNotes {
   /** Obsidian empties a file's cache for a moment after each write; the last answer stands in. */
   private readonly lastSeen = new WeakMap<TFile, Record<string, unknown>>();
   /** What each note's text says, kept until the file changes: a year view reads 365 of them. */
-  private readonly sections = new WeakMap<TFile, { mtime: number; details: SectionDetails }>();
+  private readonly sections = new WeakMap<TFile, { mtime: number; details: Promise<SectionDetails> }>();
 
   constructor(
     private readonly app: App,
@@ -332,11 +332,20 @@ export class DailyNotes {
 
   private async details(file: TFile): Promise<SectionDetails> {
     const { mtime } = file.stat;
-    const known = this.sections.get(file);
-    if (known?.mtime === mtime) return known.details;
-    const details = extractSectionDetails(await this.app.vault.cachedRead(file));
-    this.sections.set(file, { mtime, details });
-    return details;
+    let known = this.sections.get(file);
+    if (known?.mtime !== mtime) {
+      known = { mtime, details: this.app.vault.cachedRead(file).then(extractSectionDetails) };
+      this.sections.set(file, known);
+    }
+    try {
+      const details = await known.details;
+      // A slow read can come in after a newer one, which says more.
+      const latest = this.sections.get(file) ?? known;
+      return latest === known ? details : latest.details;
+    } catch (error) {
+      if (this.sections.get(file) === known) this.sections.delete(file); // It can be tried again.
+      throw error;
+    }
   }
 
   private properties(file: TFile): Record<string, unknown> | undefined {
