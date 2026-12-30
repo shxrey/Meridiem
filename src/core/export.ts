@@ -26,8 +26,11 @@ const CSV_HEADERS = [
 
 /** Excel guesses an old encoding without this mark, which garbles dashes and accents. */
 const UTF8_MARK = '\uFEFF';
-/** Text that starts like this runs as a formula when a spreadsheet opens the file. */
-const FORMULA = /^[=+\-@\t\r]/;
+/**
+ * Text that starts like this runs as a formula when a spreadsheet opens the file. Some skip the
+ * spaces in front first, and some read the full-width signs the same way.
+ */
+const FORMULA = /^(?:[\t\r]|\s*[=+\-@＝＋－＠])/;
 
 type Cell = string | number | boolean | Record<string, boolean> | null;
 

@@ -30,6 +30,9 @@ function setup(writeMs = 50) {
   return { file, store, calls, errors, fail: () => (failNext = true) };
 }
 
+const current = () => Promise.resolve(true);
+const outdated = () => Promise.resolve(false);
+
 describe('FrontmatterStore', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -88,14 +91,14 @@ describe('FrontmatterStore', () => {
     expect(store.overlay(file)).toEqual({ steps: 5 });
     await vi.advanceTimersByTimeAsync(100);
     expect(store.overlay(file)).toEqual({ steps: 5 });
-    store.settle(file);
+    await store.settle(file, current);
     expect(store.overlay(file)).toEqual({});
   });
 
-  it('keeps unsaved typing when the cache settles early', () => {
+  it('keeps unsaved typing when the cache settles early', async () => {
     const { file, store } = setup();
     store.set(file, { steps: 5 });
-    store.settle(file);
+    await store.settle(file, current);
     expect(store.overlay(file)).toEqual({ steps: 5 });
   });
 
@@ -117,7 +120,7 @@ describe('FrontmatterStore', () => {
     store.set(file, { steps: 5 });
     store.forget(file);
     store.forget(file);
-    store.settle(file);
+    await store.settle(file, current);
     await store.flush(file);
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toHaveLength(0);
@@ -207,5 +210,105 @@ describe('FrontmatterStore', () => {
       for (let step = 0; step < 40; step += 1) await Promise.resolve();
       expect(saved, `${gap} steps later`).toEqual({ first: 1, typed: 1, second: 2 });
     }
+  });
+
+  it('writes in the order things were asked for, so a value typed after an addition wins', async () => {
+    const { file, store } = setup();
+    file.disk.steps = 50;
+    const busy = store.amend(file, () => ({ weight: 70 })); // Something else is being written.
+    const added = store.amend(file, (now) => ({ steps: Number(now.steps) + 20 }));
+    store.set(file, { steps: 100 });
+    expect(store.overlay(file)).toMatchObject({ steps: 100 });
+    const later = store.amend(file, (now) => ({ steps: Number(now.steps) + 1 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    await busy;
+    expect(await added).toEqual({ steps: 70 });
+    expect(await later).toEqual({ steps: 101 });
+    expect(file.disk).toMatchObject({ steps: 101 });
+  });
+
+  it('keeps later typing on top when an earlier write fails', async () => {
+    const { file, store, fail } = setup();
+    fail();
+    store.set(file, { steps: 1, weight: 70 });
+    const added = expect(store.amend(file, () => ({ caloriesIn: 1 }))).rejects.toThrow('disk busy');
+    store.set(file, { steps: 2 });
+    await vi.advanceTimersByTimeAsync(100);
+    await added;
+    expect(store.overlay(file)).toEqual({ steps: 2, weight: 70 });
+    void store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(file.disk).toEqual({ steps: 2, weight: 70, note: 'kept' });
+  });
+
+  it('keeps a newer value on screen when the cache reports an older version of the file', async () => {
+    const { file, store } = setup();
+    store.set(file, { steps: 1 });
+    void store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    store.set(file, { steps: 2 });
+    void store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    await store.settle(file, outdated); // About the first write, but late.
+    expect(store.overlay(file)).toEqual({ steps: 2 });
+    await store.settle(file, current);
+    expect(store.overlay(file)).toEqual({});
+  });
+
+  it('keeps a value that is written while the cache is being compared', async () => {
+    const { file, store } = setup();
+    store.set(file, { steps: 1 });
+    void store.flush(file);
+    await vi.advanceTimersByTimeAsync(100);
+    const settled = store.settle(file, async () => {
+      store.set(file, { steps: 2 });
+      await store.flush(file);
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await settled;
+    expect(store.overlay(file)).toEqual({ steps: 2 });
+  });
+
+  it('says a flush failed when an addition in it could not be saved', async () => {
+    const { file, store, fail } = setup();
+    fail();
+    const failed = expect(store.amend(file, () => ({ caloriesIn: 1 }))).rejects.toThrow('disk busy');
+    store.set(file, { steps: 5 });
+    const flushed = store.flush(file);
+    await vi.advanceTimersByTimeAsync(200);
+    await failed;
+    expect(await flushed).toBe(false);
+    expect(file.disk).toMatchObject({ steps: 5 });
+    expect(await store.flush(file)).toBe(true);
+  });
+
+  it('stops writing to a file that was deleted, and says so to whoever is waiting', async () => {
+    const { file, store, calls, errors } = setup();
+    const first = store.amend(file, () => ({ caloriesIn: 1 }));
+    const second = expect(store.amend(file, () => ({ caloriesIn: 2 }))).rejects.toThrow('deleted');
+    store.set(file, { steps: 5 });
+    const flushed = store.flush(file);
+    await vi.advanceTimersByTimeAsync(10); // The first write is under way.
+    store.forget(file);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+    await second;
+    expect(await flushed).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(errors).toEqual([]);
+    expect(store.overlay(file)).toEqual({});
+  });
+
+  it('does not report or keep a write that failed because its file was deleted', async () => {
+    const { file, store, errors, fail } = setup();
+    fail();
+    store.set(file, { steps: 5 });
+    const flushed = store.flush(file);
+    await vi.advanceTimersByTimeAsync(10);
+    store.forget(file);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await flushed).toBe(false);
+    expect(errors).toEqual([]);
   });
 });

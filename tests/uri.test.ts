@@ -208,3 +208,39 @@ describe('parseMeridiemUri', () => {
     });
   });
 });
+
+describe('numbers in links', () => {
+  const steps = (value: string) => parseMeridiemUri({ do: 'log-metric', field: 'steps', value });
+
+  it('takes digits grouped the ways people write them', () => {
+    for (const value of ['12431', '12,431', '12 431', '12\u202f431', '12431.0']) {
+      expect(steps(value)).toMatchObject({ value: 12431 });
+    }
+    expect(steps('1,20,000')).toMatchObject({ value: 120_000 });
+  });
+
+  it('refuses a slip instead of guessing a bigger number', () => {
+    for (const value of ['1,5', '1,,', '1,', ',5', '12,34', '1,2345', '20\n00', '2 0', '0,500', '1e3', '-5']) {
+      expect(steps(value)).toEqual({ error: 'Invalid value for steps.' });
+    }
+    expect(parseMeridiemUri({ do: 'log-metric', field: 'weight', value: '71,4,2' })).toHaveProperty('error');
+    for (const minutes of ['1e2', '0x20', '5 0', 'soon']) {
+      expect(parseMeridiemUri({ do: 'start-focus', minutes })).toHaveProperty('error');
+    }
+  });
+
+  it('adds to a total that was typed as text, and refuses to replace one it cannot read', () => {
+    const add = { field: 'steps', value: 20, mode: 'add' } as const;
+    expect(metricPatch({ steps: '8,000' }, add)).toEqual({ steps: 8020 });
+    expect(metricPatch({ steps: '' }, add)).toEqual({ steps: 20 });
+    expect(() => metricPatch({ steps: 'about 8000' }, add)).toThrow('not a number');
+    expect(() => metricPatch({ steps: [8000] }, add)).toThrow('not a number');
+  });
+
+  it('keeps the text of a link on one line, whatever kind of break is in it', () => {
+    expect(parseMeridiemUri({ do: 'add-todo', text: 'Call\u2028## Big 3' })).toEqual({
+      kind: 'add-todo',
+      text: 'Call ## Big 3',
+    });
+  });
+});

@@ -2,7 +2,13 @@ import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import { chatEndpoint } from './core/estimate';
-import { MAX_EXTRA_HABITS, PRIMARY_HABIT_ID, readHabitDefs, sanitizeHabitId } from './core/habits';
+import {
+  MAX_EXTRA_HABITS,
+  PRIMARY_HABIT_ID,
+  readHabitDefs,
+  renameHabit,
+  sanitizeHabitId,
+} from './core/habits';
 import { oneLine } from './core/markdown';
 import { readPresets } from './core/nutrition';
 import { readRecurringTasks, scheduleLabel } from './core/recurring';
@@ -315,12 +321,16 @@ export class MeridiemSettingTab extends PluginSettingTab {
         const input = createEl('input', { type: 'text', value: label, attr: { 'aria-label': 'Habit name' } });
         const remove = name.closest('.mr-setting-row')?.querySelector('button');
         input.addEventListener('change', () => {
-          const { extraHabits } = this.plugin.settings;
-          const renamed = oneLine(input.value) || extraHabits.find((item) => item.id === id)!.label;
-          input.value = renamed;
-          remove?.setAttribute('aria-label', `Remove ${renamed}`);
+          const renamed = renameHabit(this.plugin.settings.extraHabits, id, oneLine(input.value));
+          if (!renamed) {
+            // Another device removed it while the new name was being typed.
+            redraw(list, draw);
+            return;
+          }
+          input.value = renamed.label;
+          remove?.setAttribute('aria-label', `Remove ${renamed.label}`);
           // The id stays, so the streak does too.
-          this.save({ extraHabits: extraHabits.map((item) => (item.id === id ? { id, label: renamed } : item)) });
+          this.save({ extraHabits: renamed.habits });
         });
         name.replaceWith(input);
       }

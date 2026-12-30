@@ -112,3 +112,19 @@ describe('scheduleLabel', () => {
     expect(scheduleLabel([0, 2, 6])).toBe('Mon, Wed, Sun');
   });
 });
+
+describe('seedTasks around code', () => {
+  it('adds a task once, even in a note with a fence nobody closed', () => {
+    const notes = [
+      '## To-Do\n- [ ] \n\n~~~\ncode\n',
+      '# Day\n~~~\n## To-Do\n- [ ] \n',
+      '## To-Do\n```\ncode\n```js\n- [ ] Gym\n',
+      '# Day\n```one line of code```\n\n## To-Do\n- [ ] \n',
+    ];
+    for (const note of notes) {
+      const once = seedTasks(note, ['Gym']);
+      expect(once.added).toBe(1);
+      expect(seedTasks(once.text, ['Gym'])).toEqual({ text: once.text, added: 0 });
+    }
+  });
+});

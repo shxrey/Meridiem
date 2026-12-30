@@ -7,9 +7,25 @@ export const NOTE_TYPE = 'meridiem-daily';
 const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-/** Numbers someone typed as text (`"71.4"`) still count; anything else is not logged. */
+const PLAIN = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+/** Thousands in threes, set apart by commas or spaces, or by commas the Indian way: `12,34,567`. */
+const GROUPED =
+  /^(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?:[ \u00A0\u202F]\d{3})+|[1-9]\d?(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
+
+/**
+ * A number somebody finished writing, or `null`. Commas in places nobody puts them are a slip, and
+ * reading `1,5` as 15 would turn a small slip into a wrong total.
+ */
+export function plainNumber(text: string): number | null {
+  const typed = text.trim();
+  return PLAIN.test(typed) || GROUPED.test(typed) ? Number(typed.replace(/[,\s]/g, '')) : null;
+}
+
+/** Numbers someone typed as text (`"71.4"`, `"8,000"`) still count; anything else is not logged. */
 const readNumber = (value: unknown): number | null =>
-  typeof value === 'string' && value.trim() !== '' ? finite(Number(value)) : finite(value);
+  typeof value === 'string' && value.trim() !== ''
+    ? (finite(Number(value)) ?? plainNumber(value))
+    : finite(value);
 
 const readBoolean = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null);
 
@@ -125,4 +141,13 @@ export function parseInput(text: string, field: NumberField): ParsedInput {
   if (!shape.test(digits)) return { valid: false };
   const value = Number(digits);
   return value <= max ? { valid: true, value } : { valid: false };
+}
+
+/** Reads a number that arrives finished, such as one in a link, or `null` when a field can't hold it. */
+export function readFinished(text: string, field: NumberField): number | null {
+  const { decimal, max } = FIELD_RULES[field];
+  const typed = text.trim();
+  const value = plainNumber(decimal ? typed.replace(/^(\d+),(\d{1,2})$/, '$1.$2') : typed);
+  if (value === null || value > max || (!decimal && !Number.isInteger(value))) return null;
+  return value;
 }

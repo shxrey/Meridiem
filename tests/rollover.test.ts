@@ -113,7 +113,7 @@ describe('insertTodoLines', () => {
 
   it('appends a new To-Do section when missing', () => {
     expect(insertTodoLines('', ['First'])).toBe('## To-Do\n- [ ] First\n');
-    expect(insertTodoLines('# Note', ['First'])).toBe('# Note\n\n## To-Do\n- [ ] First\n');
+    expect(insertTodoLines('# Note', ['First'])).toBe('# Note\n\n## To-Do\n- [ ] First');
     expect(insertTodoLines('# Note\n', ['First'])).toBe('# Note\n\n## To-Do\n- [ ] First\n');
   });
 });
@@ -146,6 +146,9 @@ describe('tasksToPull', () => {
   it('keeps tasks apart when their own words or due dates differ', () => {
     expect(tasksToPull(['Pay rent 📅 2027-01-30'], ['Pay rent 📅 2026-12-30'])).toHaveLength(1);
     expect(tasksToPull(['Read [notes]'], ['Read (book)'])).toHaveLength(1);
+    expect(tasksToPull(['Read [created:: chapter 1]'], ['Read [created:: chapter 2]'])).toHaveLength(1);
+    expect(tasksToPull(['Call [completion:: by Sam]'], ['Call'])).toHaveLength(1);
+    expect(tasksToPull(['Pay (due:: 2027-01-30)'], ['Pay (due:: 2026-12-30)'])).toHaveLength(1);
   });
 });
 
@@ -213,10 +216,37 @@ describe('insertScratchpadLine', () => {
 
   it('creates Scratchpad when missing and ignores headings inside frontmatter/fences', () => {
     expect(insertScratchpadLine('', 'Idea')).toBe('## Scratchpad\n- Idea\n');
-    expect(insertScratchpadLine('# Note', 'Idea')).toBe('# Note\n\n## Scratchpad\n- Idea\n');
+    expect(insertScratchpadLine('# Note', 'Idea')).toBe('# Note\n\n## Scratchpad\n- Idea');
     expect(insertScratchpadLine('# Note\n', 'Idea')).toBe('# Note\n\n## Scratchpad\n- Idea\n');
 
     const emptyScratchpad = '## Scratchpad\n';
     expect(insertScratchpadLine(emptyScratchpad, 'First')).toBe('## Scratchpad\n- First\n');
+  });
+});
+
+describe('text with the line breaks only some programs see', () => {
+  it('becomes one plain line when it is added', () => {
+    for (const mark of ['\u2028', '\u2029', '\u0085', '\v', '\f']) {
+      expect(insertTodoLines('## To-Do\n', [`Call${mark}home`])).toBe('## To-Do\n- [ ] Call home\n');
+    }
+  });
+
+  it('is still read when it is already in a note', () => {
+    const note = '## Big 3\n- [x] **01** Ship\u2028it\n\n## To-Do\n- [ ] Call\u2028home\n';
+    const { tasks, big3Done, unchecked } = extractSectionDetails(note);
+    expect(tasks).toEqual(['Ship\u2028it', 'Call\u2028home']);
+    expect(big3Done).toBe(1);
+    expect(unchecked).toHaveLength(1);
+    expect(tasksToPull(['Call home'], tasks)).toEqual([]);
+  });
+});
+
+describe('a code fence that is never closed', () => {
+  it('gets new lines in front of it, where they are not code', () => {
+    const inside = '## To-Do\n- [ ] a\n\n~~~\ncode\n';
+    expect(insertTodoLines(inside, ['b'])).toBe('## To-Do\n- [ ] a\n- [ ] b\n\n~~~\ncode\n');
+    const above = '# Day\n```js\ncode\n\n## To-Do\n- [ ] a\n';
+    expect(insertTodoLines(above, ['b'])).toBe(above.replace('```js', '\n## To-Do\n- [ ] b\n\n```js'));
+    expect(insertScratchpadLine('~~~\ncode', 'x')).toBe('## Scratchpad\n- x\n\n~~~\ncode');
   });
 });

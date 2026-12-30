@@ -11,6 +11,7 @@ import {
   readHabitDefs,
   readHabitMap,
   readMood,
+  renameHabit,
   sanitizeHabitId,
 } from '../src/core/habits';
 
@@ -173,5 +174,46 @@ describe('habitValue, nextHabitState, buildHabitPatch', () => {
       return raw.habits;
     });
     expect(seen).toEqual([{ run: true, read: true }, { run: true, read: false }, { run: true }]);
+  });
+});
+
+describe('names made of emoji', () => {
+  it('gives no id to one with nothing else in it, so two of them cannot clash', () => {
+    for (const name of ['❤️', '☀️', '👨‍👩‍👧', '#️⃣', '\u0301']) expect(sanitizeHabitId(name)).toBe('');
+  });
+
+  it('uses the letters and numbers around them', () => {
+    expect(sanitizeHabitId('❤️ Water')).toBe('water');
+    expect(sanitizeHabitId('Gym ☀️ early')).toBe('gym-early');
+    expect(sanitizeHabitId('2️⃣ walks')).toBe('2\u20e3-walks');
+    expect(sanitizeHabitId('2\u20e3-walks')).toBe('2\u20e3-walks');
+  });
+});
+
+describe('a habits property that says false or 0', () => {
+  it('is left as it is', () => {
+    for (const habits of [false, 0, true]) {
+      expect(() => buildHabitPatch({ habits }, 'read', true)).toThrow('not a map');
+    }
+  });
+});
+
+describe('renameHabit', () => {
+  const habits = [
+    { id: 'read', label: 'Read' },
+    { id: 'run', label: 'Run' },
+  ];
+
+  it('changes the name and keeps the id', () => {
+    expect(renameHabit(habits, 'run', ' Jog ')).toEqual({
+      habits: [habits[0], { id: 'run', label: 'Jog' }],
+      label: 'Jog',
+    });
+    expect(renameHabit(habits, 'run', '  ')).toEqual({ habits, label: 'Run' });
+  });
+
+  it('says when another device removed the habit meanwhile', () => {
+    expect(renameHabit(habits, 'gone', 'Jog')).toBeNull();
+    expect(renameHabit([], 'run', '')).toBeNull();
   });
 });

@@ -122,23 +122,20 @@ export class DailyNotes {
     return tasksToPull(before.unchecked.map(({ text }) => text), now.tasks);
   }
 
+  /** Adds the tasks left open the day before, and says how many this day's note didn't have. */
+  async pullRollover(date: IsoDate): Promise<number> {
+    const items = await this.rollover(date);
+    return items.length === 0 ? 0 : this.addMissingTasks(await this.ensure(date), items);
+  }
+
   /** Adds the day's recurring tasks its note doesn't have, and says how many that was. */
   async seedRecurring(date: IsoDate): Promise<number> {
     const items = recurringTasksForDate(this.settings().recurringTasks, date);
     if (items.length === 0) return 0;
-    const file = this.find(date);
-    if (!file) {
-      await this.ensure(date); // A new note starts with them.
-      return items.length;
-    }
-    let added = 0;
-    // Compared with the file at the moment of writing: the cached copy can be behind.
-    await this.app.vault.process(file, (text) => {
-      const seeded = seedTasks(text, items);
-      added = seeded.added;
-      return seeded.text;
-    });
-    return added;
+    const isNew = !this.find(date) && !this.creating.has(this.path(date));
+    const file = await this.ensure(date);
+    // A new note starts with them. One that something else is creating already counted them.
+    return isNew ? items.length : this.addMissingTasks(file, items);
   }
 
   async ensure(date: IsoDate): Promise<TFile> {
@@ -206,6 +203,20 @@ export class DailyNotes {
       }
     }
     await workspace.getLeaf(newTab).openFile(file);
+  }
+
+  /**
+   * Compares with the file at the moment of writing. The cached copy can be behind, and so can a
+   * second pane where the same button was pressed.
+   */
+  private async addMissingTasks(file: TFile, items: readonly string[]): Promise<number> {
+    let added = 0;
+    await this.app.vault.process(file, (text) => {
+      const seeded = seedTasks(text, items);
+      added = seeded.added;
+      return seeded.text;
+    });
+    return added;
   }
 
   private create(date: IsoDate): Promise<TFile> {
