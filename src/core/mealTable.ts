@@ -1,5 +1,6 @@
-import { findLevel2Heading, findSectionEnd, insertLines, insertSection } from './markdown';
+import { findSection, findSectionEnd, insertLines, insertSection } from './markdown';
 import type { MealEntry } from './nutrition';
+import { readProse, type Prose } from './prose';
 
 /** One line of a day's `## Meals` table. A blank cell is `null`: nobody said, which isn't zero. */
 export interface MealRow {
@@ -65,8 +66,9 @@ interface MealTable {
   end: number;
 }
 
-function findTable(lines: readonly string[], heading: number): MealTable | null {
-  const sectionEnd = findSectionEnd(lines, heading);
+function findTable(prose: Prose, heading: number): MealTable | null {
+  const { lines } = prose;
+  const sectionEnd = findSectionEnd(prose, heading);
   for (let index = heading + 1; index + 1 < sectionEnd; index += 1) {
     const divider = splitRow(lines[index + 1]!);
     if (divider.length < 2 || !divider.every((cell) => /^:?-+:?$/.test(cell))) continue;
@@ -102,14 +104,15 @@ export function addMealRow(text: string, meal: MealEntry, time: string): string 
   const lines = text.split(/\r?\n/);
   const isBlank = (index: number): boolean => (lines[index] ?? '').trim() === '';
 
-  const heading = findLevel2Heading(lines, 'meals');
+  const prose = readProse(lines);
+  const heading = findSection(prose, 'meals');
   if (heading >= 0) {
-    const found = findTable(lines, heading);
+    const found = findTable(prose, heading);
     if (found) {
       const row = toRow(found.columns.map((column) => (column ? cells[column] : '')));
       return insertLines(text, found.end, [row]);
     }
-    const sectionEnd = findSectionEnd(lines, heading);
+    const sectionEnd = findSectionEnd(prose, heading);
     let index = sectionEnd;
     while (index > heading + 1 && isBlank(index - 1)) index -= 1;
     // Straight under the heading, or a blank line away from whatever else is written there.
@@ -123,8 +126,9 @@ export function addMealRow(text: string, meal: MealEntry, time: string): string 
 /** The meals listed in a note, in the order they were written. */
 export function readMealRows(text: string): MealRow[] {
   const lines = text.split(/\r?\n/);
-  const heading = findLevel2Heading(lines, 'meals');
-  const table = heading < 0 ? null : findTable(lines, heading);
+  const prose = readProse(lines);
+  const heading = findSection(prose, 'meals');
+  const table = heading < 0 ? null : findTable(prose, heading);
   if (!table) return [];
   return lines.slice(table.start, table.end).flatMap((line) => {
     const cells = splitRow(line);

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { insertPictures } from '../src/core/pictures';
 import { noteContent } from '../src/core/daily';
 import { PROFILES, currentProfile, profileSettings } from '../src/core/profiles';
-import { extractSectionDetails, insertBullet } from '../src/core/rollover';
+import { extractSectionDetails, insertBullet, insertTodoLines } from '../src/core/rollover';
+import { dayExcerpt } from '../src/core/tasks';
 import {
   addSections,
   readPrompts,
@@ -122,6 +123,19 @@ describe('addSections', () => {
     expect(addSections('%%\n## Pictures\n', plan).text).toBe('## Pictures\n\n%%\n## Pictures\n');
   });
 
+  it('does not count any other heading in a comment either, nor add to a section there', () => {
+    for (const [open, close] of [['%%', '%%'], ['<!--', '-->']]) {
+      const hidden = `Text\n\n${open}\n## Journal\n- x\n## Expenses\n- 5 old\n## To-Do\n- [ ] old\n${close}\n`;
+      const { text, added } = addSections(hidden, FULL);
+      expect(added).toEqual(['Schedule', 'Study', 'Expenses', 'Journal', 'Pictures']);
+      expect(text.startsWith(hidden)).toBe(true);
+      expect(addSections(text, FULL).added).toEqual([]);
+      const more = insertTodoLines(insertBullet(text, 'Expenses', '40 bus'), ['new']);
+      expect(more.startsWith(hidden)).toBe(true);
+      expect(extractSectionDetails(more)).toMatchObject({ spent: 40, tasks: ['new'] });
+    }
+  });
+
   it('puts no section inside a comment', () => {
     const hidden = 'Text\n\n%%\n## Check-in\n## Pictures\n%%\n';
     expect(addSections(hidden, { ...FULL, sections: { ...OFF, expenses: true } }).text).toBe(
@@ -155,6 +169,14 @@ describe('insertBullet', () => {
     const text = insertBullet(noteContent('2027-01-04'), 'Expenses', '40 bus');
     expect(text).toContain('\n## Expenses\n- 40 bus\n\n## Check-in\n');
     expect(insertBullet('', 'Expenses', '40 bus')).toBe('## Expenses\n- 40 bus\n');
+  });
+
+  it('goes below a comment in its section, or in front of one that is never closed', () => {
+    const note = '## Expenses\n- 5 tea\n\n%%\n## Archived\n%%\n\n## Next\n';
+    expect(insertBullet(note, 'Expenses', '40 bus')).toBe(note.replace('%%\n\n## N', '%%\n- 40 bus\n\n## N'));
+    expect(insertBullet('## Expenses\n- 5 tea\n\n%%\nlater\n', 'Expenses', '40 bus')).toBe(
+      '## Expenses\n- 5 tea\n- 40 bus\n\n%%\nlater\n',
+    );
   });
 
   it('goes below a code block in its section, whatever is in it', () => {
@@ -203,6 +225,20 @@ describe('extractSectionDetails with sections', () => {
       journal: [{ prompt: 'Win', text: 'Later' }],
     });
     expect(extractSectionDetails(note('First'))).toMatchObject({ win: 'First', journal: [] });
+  });
+
+  it('does not take an answer out of a comment, which would hide the real one', () => {
+    const note = (checkin: string): string => `## Journal\n- **Win:** Real\n\n## Check-in\n${checkin}\n`;
+    for (const checkin of [
+      '%%\n- **Win:** Old\n%%',
+      '<!--\n- **Win:** Old\n-->',
+      '- **Win:** %% Old %%',
+      '- **Win:** <!-- Old -->',
+    ]) {
+      expect(extractSectionDetails(note(checkin))).toMatchObject({ win: 'Real', journal: [] });
+      expect(dayExcerpt(note(checkin)).win).toBe('Real');
+    }
+    expect(extractSectionDetails(note('- **Win %% a %%:** Shipped <!-- b --> it')).win).toBe('Shipped it');
   });
 
   it('does not take an answer out of a code block', () => {

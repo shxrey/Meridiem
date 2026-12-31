@@ -39,6 +39,8 @@ import { DeviceStorage } from './vault/device';
 import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
 
+const DIALOG_CHECK_MS = 400;
+
 export default class MeridiemPlugin extends Plugin {
   override settings: MeridiemSettings = { ...DEFAULT_SETTINGS };
   notes!: DailyNotes;
@@ -146,8 +148,11 @@ export default class MeridiemPlugin extends Plugin {
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();
-    // Settings from another device came in: this isn't a new vault after all.
-    if (this.modal instanceof SetupModal && this.modal.isFirstRun) this.closeModal();
+    if (this.modal instanceof SetupModal) {
+      // Settings from another device came in: this isn't a new vault after all.
+      if (this.modal.isFirstRun) this.closeModal();
+      else this.modal.refresh();
+    }
     this.redrawSections();
     this.sync();
     await this.repaint();
@@ -183,8 +188,11 @@ export default class MeridiemPlugin extends Plugin {
     }
   }
 
-  async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+  /** Changes given here only count once they are saved, so none of them can be left half done. */
+  async saveSettings(changes: Partial<MeridiemSettings> = {}): Promise<void> {
+    await this.saveData({ ...this.settings, ...changes });
+    Object.assign(this.settings, changes);
+    this.hasNoSettings = false;
     this.redrawSections();
     this.sync();
     await this.repaint();
@@ -230,9 +238,17 @@ export default class MeridiemPlugin extends Plugin {
   /** Shows the setup guide once, in a vault that never had Meridiem in it. */
   private async welcome(): Promise<void> {
     if (!this.hasNoSettings || !this.device.canRemember || this.device.get('setup-seen')) return;
-    if ((await this.notes.hasAny()) || this.unloaded || !this.hasNoSettings) return;
+    if (await this.notes.hasAny()) return;
+    // Looking through a large vault takes a while. Whatever someone opened since then goes first.
+    while (!this.unloaded && this.isInDialog()) await sleep(DIALOG_CHECK_MS);
+    if (this.unloaded || !this.hasNoSettings) return;
     this.device.set('setup-seen', true);
     this.openSetup(true);
+  }
+
+  /** Whether a dialog is open, ours or not. Obsidian puts the next one in the window in front. */
+  private isInDialog(): boolean {
+    return !!this.modal?.containerEl.isConnected || activeDocument.querySelector('.modal-container') !== null;
   }
 
   openSetup(isFirstRun = false, onSaved = (): void => undefined): void {
@@ -246,9 +262,15 @@ export default class MeridiemPlugin extends Plugin {
         return worked;
       },
       apply: async (profile, theme) => {
-        Object.assign(this.settings, profile && profileSettings(profile), { theme });
-        await this.saveSettings();
+        try {
+          await this.saveSettings({ ...(profile && profileSettings(profile)), ...(theme && { theme }) });
+        } catch (error) {
+          console.error('Meridiem: could not save the setup', error);
+          new Notice("Meridiem couldn't save your choices. Try again.");
+          return false;
+        }
         onSaved();
+        return true;
       },
       openToday: () => this.openDay(localDay(new Date())),
     };

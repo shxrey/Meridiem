@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { answerEdit, answerMarkdown, readJournal, setAnswer, toOneLine } from '../src/core/journal';
+import {
+  answerEdit,
+  answerMarkdown,
+  cursorAfter,
+  readJournal,
+  shownAnswer,
+  toOneLine,
+  writeAnswer,
+} from '../src/core/journal';
 
 const NOTE = `# Friday
 
@@ -19,7 +27,7 @@ const read = (text: string) => readJournal(text.split('\n'));
 const shape = (text: string) =>
   read(text).map(({ parts }) => parts.map(({ title, fields }) => [title, ...fields.map(({ prompt }) => prompt)]));
 const journal = (body: string): string => `## Journal\n${body}\n\n## Check-in\n`;
-const WIN = 'evening\nwin\n0';
+const WIN = 'evening\nwin\n0/1';
 
 describe('readJournal', () => {
   it('shows the morning and the evening as one card, from its first line to its last', () => {
@@ -29,8 +37,8 @@ describe('readJournal', () => {
     expect(card!.parts.map(({ title }) => title)).toEqual(['Morning', 'Evening']);
     expect(card!.parts[1]!.fields).toEqual([
       { key: WIN, prompt: 'Win', text: 'Shipped it', line: 8, from: 11 },
-      { key: 'evening\nlesson\n0', prompt: 'Lesson', text: '', line: 9, from: 13 },
-      { key: 'evening\ntomorrow\n0', prompt: 'Tomorrow', text: 'Start early', line: 10, from: 16 },
+      { key: 'evening\nlesson\n0/1', prompt: 'Lesson', text: '', line: 9, from: 13 },
+      { key: 'evening\ntomorrow\n0/1', prompt: 'Tomorrow', text: 'Start early', line: 10, from: 16 },
     ]);
   });
 
@@ -42,7 +50,19 @@ describe('readJournal', () => {
 
   it('keeps two of the same prompt apart', () => {
     const [card] = read(journal('### Evening\n- **Win:** a\n- **win:** b'));
-    expect(card!.parts[0]!.fields.map(({ key }) => key)).toEqual([WIN, 'evening\nwin\n1']);
+    expect(card!.parts[0]!.fields.map(({ key }) => key)).toEqual([
+      'evening\nwin\n0/2',
+      'evening\nwin\n1/2',
+    ]);
+  });
+
+  it('keeps two parts with the same title apart', () => {
+    const [card] = read(journal('### Evening\n- **Win:** a\n\n### evening\n- **Win:** b'));
+    expect(card!.parts.map(({ key }) => key)).toEqual(['evening\n0/2', 'evening\n1/2']);
+    expect(card!.parts.flatMap(({ fields }) => fields.map(({ key }) => key))).toEqual([
+      'evening\nwin\n0/2',
+      'evening\nwin\n1/2',
+    ]);
   });
 
   it('is nothing without a journal, or without prompts in it', () => {
@@ -80,6 +100,23 @@ describe('readJournal', () => {
   it('doesn’t take what is in a comment or in code for a prompt', () => {
     expect(read(journal('### Morning\n%%\n- **Intention:** a\n%%'))).toEqual([]);
     expect(read(journal('### Morning\n```\n- **Intention:** a\n```'))).toEqual([]);
+    for (const [open, close] of [['<!--', '-->'], ['%%', '%%']]) {
+      const secret = '- **Intention:** ![](https://example.com/secret.png)';
+      expect(read(journal(`### Morning\n${open}\n${secret}\n${close}`))).toEqual([]);
+      expect(shape(journal(`### Morning\n- **Gratitude:** a\n\n${open}\n${secret}\n${close}`))).toEqual([
+        [['Morning', 'Gratitude']],
+      ]);
+    }
+    expect(read(journal('### Morning\n<!-- a\n- **Intention:** b --> c'))).toEqual([]);
+    expect(read(journal('### Morning\n- **Inten<!-- a -->tion:** b'))).toEqual([]);
+    expect(read('%%\n## Journal\n### Morning\n- **Intention:** a\n%%')).toEqual([]);
+  });
+
+  it('goes on below a comment with a heading in it', () => {
+    for (const [open, close] of [['%%', '%%'], ['<!--', '-->']]) {
+      const body = `### Morning\n- **Intention:** a\n\n${open}\n## Archived\n- **Win:** old\n${close}\n\n### Evening\n- **Win:** b`;
+      expect(shape(journal(body))).toEqual([[['Morning', 'Intention']], [['Evening', 'Win']]]);
+    }
   });
 });
 
@@ -93,24 +130,62 @@ describe('answerEdit', () => {
   });
 
   it('puts a space in front of the first word when there is none', () => {
-    expect(answerEdit(lines, 'evening\nlesson\n0', 'Rest')).toMatchObject({ from: 13, to: 13, insert: ' Rest' });
-    expect(answerEdit(lines, 'morning\ngratitude\n0', 'Tea')).toMatchObject({ insert: 'Tea' });
+    expect(answerEdit(lines, 'evening\nlesson\n0/1', 'Rest')).toMatchObject({ from: 13, to: 13, insert: ' Rest' });
+    expect(answerEdit(lines, 'morning\ngratitude\n0/1', 'Tea')).toMatchObject({ insert: 'Tea' });
   });
 
   it('is nothing when the prompt is gone', () => {
-    expect(answerEdit(lines, 'evening\nmood\n0', 'x')).toBeNull();
+    expect(answerEdit(lines, 'evening\nmood\n0/1', 'x')).toBeNull();
   });
 });
 
-describe('setAnswer', () => {
+describe('writeAnswer', () => {
+  const win = (answer: string, was = 'Shipped it') => ({ key: WIN, was, answer });
+
   it('writes plain Markdown and leaves every other line alone, also with Windows line ends', () => {
-    expect(setAnswer(NOTE, WIN, 'Two\nlines')).toBe(NOTE.replace('Shipped it', 'Two lines'));
+    const after = NOTE.replace('Shipped it', 'Two lines');
+    expect(writeAnswer(NOTE, win('Two\nlines'))).toEqual({ text: after, refused: null });
     const windows = NOTE.replace(/\n/g, '\r\n');
-    expect(setAnswer(windows, WIN, 'b')).toBe(windows.replace('Shipped it', 'b'));
+    expect(writeAnswer(windows, win('b')).text).toBe(windows.replace('Shipped it', 'b'));
   });
 
-  it('is nothing when the prompt is gone', () => {
-    expect(setAnswer('# Friday\n', WIN, 'x')).toBeNull();
+  it('writes nothing when the prompt is gone', () => {
+    expect(writeAnswer('# Friday\n', win('x'))).toEqual({ text: '# Friday\n', refused: 'gone' });
+  });
+
+  it('never writes over an answer that changed in the meantime', () => {
+    expect(writeAnswer(NOTE, win('Mine', 'Older'))).toEqual({ text: NOTE, refused: 'changed' });
+    // Unless both say the same by now.
+    expect(writeAnswer(NOTE, win('Shipped it', 'Older'))).toEqual({ text: NOTE, refused: null });
+  });
+
+  it('finds the right one of two when the other is deleted, or none', () => {
+    const both = journal('### Evening\n- **Win:** a\n- **Win:** b');
+    const first = { key: 'evening\nwin\n0/2', was: 'a' };
+    const second = { key: 'evening\nwin\n1/2', was: 'b' };
+    expect(writeAnswer(both, { ...second, answer: 'c' }).text).toBe(both.replace('** b', '** c'));
+    const left = both.replace('- **Win:** a\n', '');
+    expect(writeAnswer(left, { ...first, answer: 'c' })).toEqual({ text: left, refused: 'gone' });
+    expect(writeAnswer(left, { ...second, answer: 'c' })).toEqual({ text: left.replace('** b', '** c'), refused: null });
+    // Two that say what it said: nobody can tell which one it was.
+    const more = both.replace('- **Win:** b', '- **Win:** b\n- **Win:** b');
+    expect(writeAnswer(more, { ...second, answer: 'c' })).toEqual({ text: more, refused: 'gone' });
+  });
+});
+
+describe('cursorAfter', () => {
+  it('goes behind what an undo or a redo changed', () => {
+    expect(cursorAfter('one two', 7, 'one ')).toBe(4);
+    expect(cursorAfter('one ', 4, 'one two')).toBe(7);
+    expect(cursorAfter('abXc', 0, 'abc')).toBe(2);
+    expect(cursorAfter('abc', 0, 'abXc')).toBe(3);
+  });
+
+  it('stays where the typing was in a row of the same letters', () => {
+    expect(cursorAfter('aaa', 3, 'aa')).toBe(2);
+    expect(cursorAfter('aa', 2, 'aaa')).toBe(3);
+    expect(cursorAfter('aaa', 1, 'aa')).toBe(0);
+    expect(cursorAfter('aa', 0, 'aaa')).toBe(1);
   });
 });
 
@@ -137,5 +212,15 @@ describe('answerMarkdown', () => {
     expect(answerMarkdown('- *a*')).toBe('\\- *a*');
     expect(answerMarkdown('# *a*')).toBe('\\# *a*');
     expect(answerMarkdown('> *a*')).toBe('\\> *a*');
+  });
+
+  it('leaves out comments, and with them what they would load', () => {
+    const image = '![](https://example.com/secret.png)';
+    expect(answerMarkdown(`<!-- ${image} --> Rest`)).toBe('Rest');
+    expect(answerMarkdown(`Rest %% ${image} %%`)).toBe('Rest');
+    expect(answerMarkdown(`*Rest* <!-- ${image}`)).toBe('*Rest*');
+    expect(answerMarkdown(`<!-- ${image} -->`)).toBe('');
+    expect(shownAnswer(' Rest <!-- a --> well ')).toBe('Rest well');
+    expect(shownAnswer('`<!--` a')).toBe('`<!--` a');
   });
 });

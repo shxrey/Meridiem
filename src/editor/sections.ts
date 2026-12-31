@@ -136,7 +136,7 @@ class JournalWidget extends WidgetType {
   ) {
     super();
     this.key = JSON.stringify(
-      parts.map(({ title, fields }) => [title, fields.map(({ key, prompt, text }) => [key, prompt, text])]),
+      parts.map(({ key: part, title, fields }) => [part, title, fields.map(({ key, prompt, text }) => [key, prompt, text])]),
     );
   }
 

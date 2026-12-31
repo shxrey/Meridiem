@@ -1,8 +1,10 @@
-import { BlockReader, NEW_BLOCK, indentOf } from './blocks';
+import { BlockReader, NEW_BLOCK, indentOf, type LineKind } from './blocks';
 
 export interface Prose {
   /** The note's lines: blank where they are code, and with a mark in place of every comment. */
   lines: string[];
+  /** What each line is. One that starts in a comment is text, whatever the comment has in it. */
+  kinds: LineKind[];
   /** The line after the note's own text: code or a comment that is never closed hides what follows. */
   end: number;
 }
@@ -69,9 +71,14 @@ class CommentFinder {
   }
 }
 
+/** A text as it reads without its comments. */
+export const withoutComments = (text: string): string =>
+  text.includes(COMMENT) ? text.replaceAll(COMMENT, ' ').replace(/\s+/g, ' ').trim() : text;
+
 /** What a note says, without its properties, code and comments, going by what Obsidian hides. */
 export function readProse(lines: readonly string[]): Prose {
   const blocks = new BlockReader();
+  const kinds: LineKind[] = [];
   let comment: OpenComment | null = null;
   let opened = -1;
 
@@ -88,7 +95,9 @@ export function readProse(lines: readonly string[]): Prose {
     }
     if (comment?.isInText && BREAK.test(line)) comment.close = null;
     const isLazy = blocks.isLazy(line);
-    if (!comment && blocks.read(line, index) !== 'text') return '';
+    const kind = comment ? 'text' : blocks.read(line, index);
+    kinds.push(kind);
+    if (kind !== 'text') return '';
 
     const comments = new CommentFinder(line);
     let text = '';
@@ -134,5 +143,5 @@ export function readProse(lines: readonly string[]): Prose {
   };
   const shown = lines.map(readLine);
   if (comment === null) opened = blocks.opened;
-  return { lines: shown, end: opened < 0 ? lines.length : opened };
+  return { lines: shown, kinds, end: opened < 0 ? lines.length : opened };
 }
