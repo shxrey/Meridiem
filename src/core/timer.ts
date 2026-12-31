@@ -11,6 +11,8 @@ export interface TimerSnapshot {
 
 /** A focus session or a break, saved on this device so it outlives a restart. Times are clock milliseconds. */
 export interface FocusSession {
+  /** Stays the same through a restart, so that a session can't be logged twice. */
+  id: string;
   phase: Phase;
   startedAt: number;
   durationMs: number;
@@ -22,6 +24,7 @@ export interface FocusSession {
 }
 
 export interface FocusResult {
+  id: string;
   phase: Phase;
   seconds: number;
   plannedSeconds: number;
@@ -54,9 +57,16 @@ export function createTimerState(minutes: number, phase: Phase = 'focus'): Timer
   };
 }
 
-export function startSession(minutes: number, now: number, phase: Phase = 'focus'): FocusSession {
+export const newId = (): string => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+export function startSession(
+  minutes: number,
+  now: number,
+  phase: Phase = 'focus',
+  id = newId(),
+): FocusSession {
   const durationMs = readMinutes(minutes) * 60_000;
-  return { phase, startedAt: now, durationMs, elapsedMs: 0, running: true, since: now };
+  return { id, phase, startedAt: now, durationMs, elapsedMs: 0, running: true, since: now };
 }
 
 /** Time focused so far. The clock may have been set back, and nobody focuses past the end. */
@@ -73,9 +83,14 @@ export function resumeSession(session: FocusSession, now: number): FocusSession 
   return { ...session, running: true, since: now };
 }
 
+/** Moves a running session along with a clock that was set from `now` to `clock`, with all its time. */
+export const resetClock = (session: FocusSession, now: number, clock: number): FocusSession =>
+  resumeSession(pauseSession(session, now), clock);
+
 export function sessionResult(session: FocusSession, now: number): FocusResult {
   const focused = focusedMs(session, now);
   return {
+    id: session.id,
     phase: session.phase,
     seconds: Math.floor(focused / 1000),
     plannedSeconds: session.durationMs / 1000,
@@ -102,7 +117,8 @@ export function readSession(saved: unknown): FocusSession | null {
   // Before 0.4 there were no breaks, and nobody asked when a session began.
   const phase = rest.phase === 'short' || rest.phase === 'long' ? rest.phase : 'focus';
   const startedAt = Number.isFinite(rest.startedAt) ? rest.startedAt : since! - elapsedMs!;
-  const session = { phase, startedAt, durationMs, elapsedMs, running: running === true, since } as FocusSession;
+  const id = typeof rest.id === 'string' ? rest.id : String(startedAt);
+  const session = { id, phase, startedAt, durationMs, elapsedMs, running: running === true, since } as FocusSession;
   const inRange = session.durationMs > 0 && session.durationMs <= MAX_MINUTES * 60_000;
   return inRange && session.elapsedMs >= 0 ? session : null;
 }
@@ -115,6 +131,11 @@ export function formatCountdown(seconds: number): string {
   return hours > 0 ? `${hours}:${pad2(mins)}:${pad2(secs)}` : `${pad2(mins)}:${pad2(secs)}`;
 }
 
+/**
+ * Deep work is kept in steps of 0.05 h, like the numbers people type there, so a session can be up
+ * to a minute and a half off in it. The lines under Study and Focus keep the exact minutes, and
+ * the totals of the garden and of the hours by subject are made from those.
+ */
 export function elapsedToHours(elapsedSeconds: number): number {
   if (elapsedSeconds < 60) return 0;
   return Math.max(0.05, Math.round((elapsedSeconds / 3600) * 20) / 20);

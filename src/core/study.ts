@@ -1,5 +1,5 @@
 import { dayNumber } from './dates';
-import { DAY, readBlock, type TimeSpan } from './schedule';
+import { DAY, plainText, readBlock, type TimeSpan } from './schedule';
 import type { LineRole } from './tasks';
 import type { IsoDate } from '../types';
 
@@ -16,8 +16,11 @@ export interface StudyEntry extends SubjectTime {
   words: string;
   /** When the block in the schedule is, which is only a plan. `null` for time that was logged. */
   planned: TimeSpan | null;
-  /** Written the way a focus session is: whole minutes, the subject, then the task it was for. */
-  isTimed?: true;
+  /**
+   * For a line written the way a focus session is, `50m #dsa Graphs – BFS`: the words of every task
+   * it can be for, because a task can have a dash in it as well as in front of the note.
+   */
+  timedFor?: readonly string[];
 }
 
 /** Where a tag and a time together say what the time went to. Study comes first: it is the log. */
@@ -31,8 +34,26 @@ const DURATION =
 /** A line's bullet, box and Big 3 number. */
 const MARKER = /^\s*[-*+] (?:\[.\] )?(?:\*\*\d+\*\*)?/;
 /** The dates the Tasks plugin keeps in a task. Any other date is part of what someone wrote. */
-export const TASK_DATES =
+const TASK_DATES =
   /[➕✅❌📅📆🗓🛫⏳⌛]\uFE0F?\s*\d{4}-\d{2}-\d{2}|[[(](?:created|completion|cancelled|due|scheduled|start)::\s*\d{4}-\d{2}-\d{2}\s*[\])]/gu;
+/** What it keeps there besides dates: how often, how urgent, and what a task waits for. */
+const TASK_FIELDS =
+  /🔁\uFE0F?[^➕✅❌📅📆🗓🛫⏳⌛🔺⏫🔼🔽⏬🆔⛔🏁#[(]*|[🔺⏫🔼🔽⏬]\uFE0F?|[🆔⛔🏁]\uFE0F?\s*[\w,-]*|[[(][\w-]+::[^\])]*[\])]/gu;
+const BLOCK_ID = /\s\^[\w-]+\s*$/;
+const COMMENTS = /%%.*?%%|<!--.*?-->|%%|<!--/gs;
+/** Between the task and the note in a line that a focus session wrote. */
+export const NOTE_DASH = ' – ';
+/** What someone can put there by hand instead. */
+const NOTE_STARTS = /\s[–—-]\s|:\s/;
+
+export const withoutComments = (text: string): string => text.replace(COMMENTS, ' ');
+
+/** A task as it was meant to be read, without what plugins keep in it. */
+export const bareTask = (text: string): string =>
+  withoutComments(text).replace(TASK_DATES, ' ').replace(TASK_FIELDS, ' ').replace(BLOCK_ID, '');
+
+export const withoutDuration = (text: string): string =>
+  text.replace(DURATION, (time) => (time.startsWith('(') ? ' (' : ' ')).replace(/\(\s*\)/g, ' ');
 
 function readDuration(line: string): number | null {
   const match = DURATION.exec(line);
@@ -44,13 +65,16 @@ function readDuration(line: string): number | null {
 
 /** The first tag. `#task` is how the Tasks plugin marks a task, not something to study. */
 export function readSubject(line: string): string | undefined {
-  const tags = [...line.matchAll(TAGS)].map((match) => match[1]!.replace(/\/+$/, '').toLowerCase());
+  const tags = [...withoutComments(line).matchAll(TAGS)].map((match) => match[1]!.replace(/\/+$/, '').toLowerCase());
   return tags.find((tag) => tag !== '' && tag !== 'task');
 }
 
+/** What a line says besides its box, its time and its tags. */
+const bareLine = (line: string): string =>
+  plainText(withoutDuration(bareTask(line.replace(MARKER, ''))).replace(TAGS, ' '));
+
 /** Lowercase words with a space on both sides of each, so one text can be looked for in another. */
-function readWords(line: string): string {
-  const text = line.replace(MARKER, '').replace(TASK_DATES, ' ').replace(DURATION, ' ').replace(TAGS, ' ');
+function readWords(text: string): string {
   return ` ${(text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map((word) => `${word} `).join('')}`;
 }
 
@@ -63,12 +87,15 @@ export function readStudy(line: string, role: LineRole | null): StudyEntry | nul
   if (!role || !(isPlan || LOGS.includes(role)) || UNTICKED.test(line)) return null;
   const subject = readSubject(line);
   const block = isPlan || role === 'study-row' ? readBlock(line) : null;
+  const bare = bareLine(line);
   if (!subject || (isPlan && !block)) return null;
-  const minutes = readDuration(line) ?? (block ? block.end - block.start : 0);
+  const minutes = readDuration(withoutComments(line)) ?? (block ? block.end - block.start : 0);
   if (minutes <= 0 || minutes > DAY) return null;
   const planned = isPlan && block ? { start: block.start, end: block.end } : null;
+  const parts = bare.split(NOTE_STARTS);
+  const timedFor = parts.map((_, index) => readWords(parts.slice(0, index + 1).join(' ')));
   const isTimed = role === 'study-row' && TIMED.test(line);
-  return { subject, minutes, role, words: readWords(line), planned, ...(isTimed && { isTimed }) };
+  return { subject, minutes, role, words: readWords(bare), planned, ...(isTimed && { timedFor }) };
 }
 
 /** Adds up time by subject, the most first. Nothing is rounded here, so the parts make up the total. */
@@ -95,7 +122,7 @@ const isSameSession = (a: StudyEntry, b: StudyEntry): boolean =>
  */
 const wasTimed = (task: StudyEntry, entries: readonly StudyEntry[]): boolean =>
   task.words.trim() !== '' &&
-  entries.some(({ isTimed, subject, words }) => isTimed && subject === task.subject && words.startsWith(task.words));
+  entries.some(({ timedFor, subject }) => subject === task.subject && timedFor?.includes(task.words));
 
 /**
  * A session written under Study is often a ticked task as well, and counts once. Two equal lines

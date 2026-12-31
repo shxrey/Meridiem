@@ -1,4 +1,5 @@
 import { Notice, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { CaptureQueue } from '../core/capture';
 import { addDays, clockTime, localDay } from '../core/dates';
 import {
   PRESETS,
@@ -12,15 +13,14 @@ import {
   taskLabel,
   type FocusEntry,
   type FocusSettings,
+  type OpenTask,
 } from '../core/focus';
-import { oneLine } from '../core/markdown';
 import { PLANT_HEIGHT, PLANT_WIDTH, plantSeed, plantStage, ridge, skyPoint } from '../core/plant';
-import type { UncheckedTask } from '../core/rollover';
 import { formatCountdown, type TimerSnapshot } from '../core/timer';
 import type MeridiemPlugin from '../main';
-import type { MeridiemSettings } from '../types';
+import type { MeridiemSettings, Soundscape } from '../types';
 import { AlmanacView, type AlmanacHost, type Page } from './almanacView';
-import { nameControl, redraw } from './dom';
+import { nameControl, redraw, sendField } from './dom';
 import type { FocusDesk } from './focusDesk';
 import { createPlant, drawEntry, drawPlant, svg } from './plantSvg';
 import { SoundPlayer } from './sound';
@@ -44,8 +44,8 @@ const LENGTHS: readonly { key: keyof FocusSettings; name: string; unit: string }
 
 interface RoomData {
   settings: MeridiemSettings;
-  open: UncheckedTask[];
-  pinned: UncheckedTask | null;
+  open: OpenTask[];
+  pinned: OpenTask | null;
   garden: FocusEntry[];
   subjects: string[];
 }
@@ -86,6 +86,11 @@ export class MeridiemFocusView extends AlmanacView {
   private isCustom = false;
   private chosen: number | null = null;
   private about = '';
+  /** Someone is putting a character together, which nothing may interrupt. */
+  private isComposing = false;
+  /** What the sound was last told, so that one that can't play isn't tried every second. */
+  private heard: Soundscape | null = null;
+  private readonly added = new CaptureQueue();
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -111,8 +116,12 @@ export class MeridiemFocusView extends AlmanacView {
   override async onOpen(): Promise<void> {
     this.contentEl.addClass('mr-room-view');
     this.register(this.desk.watch((state) => this.tick(state)));
-    this.registerDomEvent(this.contentEl, 'pointerdown', () => this.sound.wake());
-    this.registerDomEvent(this.contentEl, 'keydown', () => this.sound.wake());
+    const wake = (): void => {
+      this.sound.wake();
+      this.heard = null;
+    };
+    this.registerDomEvent(this.contentEl, 'pointerdown', wake);
+    this.registerDomEvent(this.contentEl, 'keydown', wake);
     await super.onOpen();
   }
 
@@ -201,17 +210,17 @@ export class MeridiemFocusView extends AlmanacView {
     const work = room.createDiv({ cls: 'mr-card mr-room-work' });
     work.createDiv({ cls: 'mr-label', text: 'Working on' });
     const pinned = work.createDiv({ cls: 'mr-room-pinned' });
-    const subject = this.field(work, 'Subject', 'dsa', '#');
+    // Kept as it is typed, because a session can end with someone still in the field.
+    const subject = this.field(work, 'Subject', 'dsa', '#', (value) => desk.update({ subject: value }));
     subject.addEventListener('change', () => {
       const tag = cleanSubject(subject.value);
       if (!tag && subject.value.trim()) new Notice('A subject is one word with letters in it, such as dsa.');
       subject.value = tag;
-      desk.update({ subject: tag });
+      this.pickSubject(tag);
     });
     const subjects = work.createDiv({ cls: 'mr-room-subjects' });
-    const note = this.field(work, 'Note', 'Optional');
+    const note = this.field(work, 'Note', 'Optional', '', (value) => desk.update({ note: value }));
     note.maxLength = 120;
-    note.addEventListener('input', () => desk.update({ note: note.value }));
     const target = work.createDiv({ cls: 'mr-modal-hint' });
 
     const list = room.createDiv({ cls: 'mr-card mr-room-tasks' });
@@ -263,7 +272,13 @@ export class MeridiemFocusView extends AlmanacView {
     return button;
   }
 
-  private field(parent: HTMLElement, name: string, placeholder: string, before = ''): HTMLInputElement {
+  private field(
+    parent: HTMLElement,
+    name: string,
+    placeholder: string,
+    before: string,
+    keep: (value: string) => void,
+  ): HTMLInputElement {
     const row = parent.createEl('label', { cls: 'mr-room-field' });
     row.createSpan({ cls: 'mr-label', text: name });
     const box = row.createSpan({ cls: 'mr-room-box' });
@@ -277,7 +292,19 @@ export class MeridiemFocusView extends AlmanacView {
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing) input.blur();
     });
+    const listen = (type: 'input' | 'compositionend'): void =>
+      input.addEventListener(type, (event) => {
+        this.isComposing = (event as InputEvent).isComposing === true;
+        if (!this.isComposing) keep(input.value);
+      });
+    listen('input');
+    listen('compositionend'); // Which comes after its last input.
     return input;
+  }
+
+  private pickSubject(subject: string): void {
+    this.desk.update({ subject });
+    void this.refresh();
   }
 
   private buildAdd(parent: HTMLElement): void {
@@ -290,11 +317,7 @@ export class MeridiemFocusView extends AlmanacView {
     });
     nameControl(input, 'Add a to-do');
     const add = async (): Promise<void> => {
-      const text = oneLine(input.value);
-      if (!text) return input.focus();
-      input.value = '';
-      input.focus();
-      if (!(await this.desk.addTask(text)) && !input.value) input.value = text;
+      await sendField(this.added, input, (text, day) => this.desk.addTask(text, day));
       await this.refresh();
     };
     input.addEventListener('keydown', (event) => {
@@ -312,18 +335,22 @@ export class MeridiemFocusView extends AlmanacView {
     this.drawPresets(parts, settings);
 
     this.part(parts.pinned, [pinned, state.task], () => this.drawPinned(parts.pinned, pinned, state.task));
-    if (parts.subject.doc.activeElement !== parts.subject) parts.subject.value = state.subject;
-    if (parts.note.doc.activeElement !== parts.note) parts.note.value = state.note;
-    this.part(parts.subjects, [subjects, state.subject], () => {
+    const tag = cleanSubject(state.subject);
+    if (!this.isComposing) {
+      for (const [input, value] of [[parts.subject, state.subject], [parts.note, state.note]] as const) {
+        if (input.value !== value) input.value = value;
+      }
+    }
+    this.part(parts.subjects, [subjects, tag], () => {
       for (const subject of subjects) {
-        const isOn = subject === state.subject;
+        const isOn = subject === tag;
         this.button(parts.subjects, 'mr-room-chip', `#${subject}`, () =>
-          this.desk.update({ subject: isOn ? '' : subject }),
+          this.pickSubject(isOn ? '' : subject),
         ).setAttribute('aria-pressed', String(isOn));
       }
     });
     const places = ['Deep work'];
-    if (settings.sections.study && state.subject) places.push('Study');
+    if (settings.sections.study && tag) places.push('Study');
     if (settings.logFocusHistory) places.push('Focus');
     const last = places.pop()!;
     parts.target.setText(`Logged to ${places.length > 0 ? `${places.join(', ')} and ${last}` : last} in today’s note.`);
@@ -379,13 +406,13 @@ export class MeridiemFocusView extends AlmanacView {
           const next = readFocusSettings({ ...now, [key]: typed }, now);
           input.value = String(next[key]);
           this.isCustom = true;
-          void this.plugin.saveSettings(next);
+          void this.plugin.saveSettings({ [key]: next[key] });
         });
       }
     });
   }
 
-  private drawPinned(el: HTMLElement, pinned: UncheckedTask | null, task: string): void {
+  private drawPinned(el: HTMLElement, pinned: OpenTask | null, task: string): void {
     const { desk } = this;
     if (!task) {
       el.createDiv({ cls: 'mr-room-blank', text: 'Pin one of today’s tasks, or just start.' });
@@ -395,16 +422,16 @@ export class MeridiemFocusView extends AlmanacView {
     el.createDiv({ cls: 'mr-room-task-name', text: taskLabel(task).label || task });
     const buttons = el.createDiv({ cls: 'mr-room-pinned-buttons' });
     if (pinned) {
-      this.button(buttons, 'mr-btn', 'Mark done', () => void this.finish(pinned));
+      const done = this.button(buttons, 'mr-btn', 'Mark done', () => void this.finish(pinned, done));
     }
     this.button(buttons, 'mr-btn mr-btn-ghost', 'Unpin', () => desk.pin(null));
   }
 
-  private drawTask(parent: HTMLElement, task: UncheckedTask): void {
+  private drawTask(parent: HTMLElement, task: OpenTask): void {
     const { label, subject } = taskLabel(task.text);
     const name = label || task.text;
     const row = parent.createDiv({ cls: 'mr-room-task' });
-    const tick = this.button(row, 'mr-room-tick', '', () => void this.finish(task));
+    const tick = this.button(row, 'mr-room-tick', '', () => void this.finish(task, tick));
     nameControl(tick, `Mark done: ${name}`);
     tick.createSpan({ cls: 'mr-room-box-mark' });
     const pin = this.button(row, 'mr-room-pin', '', () => this.desk.pin(task));
@@ -414,9 +441,11 @@ export class MeridiemFocusView extends AlmanacView {
     setIcon(pin.createSpan({ cls: 'mr-icon', attr: { 'aria-hidden': 'true' } }), 'pin');
   }
 
-  private async finish(task: UncheckedTask): Promise<void> {
+  private async finish(task: OpenTask, button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
     await this.desk.completeTask(task);
     await this.refresh();
+    button.disabled = false; // Still there when it couldn't be ticked off.
   }
 
   private drawGarden({ garden: bed, totals, detail }: Parts, garden: readonly FocusEntry[]): void {
@@ -506,17 +535,19 @@ export class MeridiemFocusView extends AlmanacView {
     if (!parts || !data) return;
     const { settings, garden } = data;
     const cycle = this.desk.state;
-    const { note: _note, ...about } = cycle;
+    const { note: _note, subject: _subject, ...about } = cycle;
     const next = JSON.stringify(about);
     if (next !== this.about) {
-      // Another task or subject, or a session that ended: more than the clock changes.
+      // Another task, or a session that ended: more than the clock changes.
       this.about = next;
       void this.refresh();
     }
     const { phase, status, durationSeconds, remainingSeconds, elapsedSeconds } = state;
     const isBreak = phase !== 'focus';
     const isIdle = status === 'idle';
-    this.sound.play(!isBreak && status === 'running' ? this.host.getSettings().focusSound : 'off');
+    const sound = !isBreak && status === 'running' ? this.host.getSettings().focusSound : 'off';
+    if (sound !== this.heard) this.sound.play(sound);
+    this.heard = sound;
 
     const growth = elapsedSeconds / durationSeconds;
     const set = (el: HTMLElement, text: string): void => {

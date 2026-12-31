@@ -4,11 +4,12 @@ import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
+import type { PendingSession } from './core/focus';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
 import { addDeepWork, createTimerState, formatCountdown, type TimerSnapshot } from './core/timer';
-import { metricPatch, parseMeridiemUri } from './core/uri';
+import { heldNumber, metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, foldParts, nudgeEditor, sectionDecorations } from './editor/sections';
 import { profileSettings } from './core/profiles';
@@ -59,6 +60,8 @@ export default class MeridiemPlugin extends Plugin {
   private pluginDir = '';
   /** Whether there were no settings yet, which a new install and one nobody ever changed have in common. */
   private hasNoSettings = false;
+  /** Settings are saved one after another, each on top of the one before. */
+  private saveChain: Promise<void> = Promise.resolve();
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -139,7 +142,7 @@ export default class MeridiemPlugin extends Plugin {
 
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
-    await this.loadSettings();
+    await this.inTurn(() => this.loadSettings());
     if (this.modal instanceof SetupModal) {
       // Settings from another device came in: this isn't a new vault after all.
       if (this.modal.isFirstRun) this.closeModal();
@@ -182,12 +185,20 @@ export default class MeridiemPlugin extends Plugin {
 
   /** Changes given here only count once they are saved, so none of them can be left half done. */
   async saveSettings(changes: Partial<MeridiemSettings> = {}): Promise<void> {
-    await this.saveData({ ...this.settings, ...changes });
-    Object.assign(this.settings, changes);
+    await this.inTurn(async () => {
+      await this.saveData({ ...this.settings, ...changes });
+      Object.assign(this.settings, changes);
+    });
     this.hasNoSettings = false;
     this.redrawSections();
     this.sync();
     await this.repaint();
+  }
+
+  private inTurn(run: () => Promise<void>): Promise<void> {
+    const done = this.saveChain.then(run);
+    this.saveChain = done.catch(() => undefined);
+    return done;
   }
 
   /** Reloads wallpapers and accents in every open daily note. */
@@ -338,16 +349,7 @@ export default class MeridiemPlugin extends Plugin {
         this.refresh();
         return saved;
       },
-      savePresets: async (presets) => {
-        const before = this.settings.mealPresets;
-        this.settings.mealPresets = presets;
-        try {
-          await this.saveSettings();
-        } catch (error) {
-          this.settings.mealPresets = before;
-          throw error;
-        }
-      },
+      savePresets: (presets) => this.saveSettings({ mealPresets: presets }),
     };
     this.openModal(new MealModal(this.app, host));
   }
@@ -461,16 +463,23 @@ export default class MeridiemPlugin extends Plugin {
           return;
         }
         case 'start-focus': {
-          const { timer } = this.focus;
+          const { focus } = this;
+          const { timer } = focus;
           timer.completeIfDue();
           // Starting over would throw away focus that hasn't been logged yet. A break can go.
-          const { status, remainingSeconds } = timer.getState();
-          if (!this.focus.isFocusing) {
-            await this.focus.label(action);
-            this.focus.startFocus(action.minutes ?? undefined);
-            new Notice(`Focus timer started (${timer.getState().durationSeconds / 60} min).`);
-            return;
+          if (!focus.isFocusing) {
+            const hasStarted = await focus.startFrom(action);
+            if (this.unloaded) return;
+            if (hasStarted || !focus.isFocusing) {
+              new Notice(
+                hasStarted
+                  ? `Focus timer started (${timer.getState().durationSeconds / 60} min).`
+                  : 'The timer changed while that link was opening. Try it again.',
+              );
+              return;
+            }
           }
+          const { status, remainingSeconds } = timer.getState();
           timer.resume();
           const verb = status === 'paused' ? 'resumed' : 'is already running';
           new Notice(`Focus timer ${verb} (${formatCountdown(remainingSeconds)} left).`);
@@ -646,13 +655,27 @@ export default class MeridiemPlugin extends Plugin {
     this.updateStatusBar(state);
   }
 
-  /** Adds focused time to the day it ended on, and says what that day comes to. */
-  async addFocusHours(day: IsoDate, hours: number): Promise<number> {
+  /**
+   * Adds focused time to the day it ended on, and says what that day comes to. `begin` hears what it
+   * was right before it changes, and can still stop it by throwing. A `from` of an earlier try that
+   * was cut off tells whether that one got through: then the note has something else by now.
+   */
+  async addFocusHours(
+    { day, hours, from }: PendingSession,
+    begin: (from: number | null) => void,
+  ): Promise<{ total: number; isSure: boolean }> {
     const file = await this.notes.ensure(day);
-    const { deepWorkHours } = await this.store.amend(file, (now) => ({
-      deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
-    }));
-    return deepWorkHours;
+    let isSure = true;
+    const { deepWorkHours } = await this.store.amend(file, (now) => {
+      const held = heldNumber(now, 'deepWorkHours');
+      if (from !== undefined && held !== from) {
+        isSure = held === addDeepWork(from, hours);
+        return { deepWorkHours: held };
+      }
+      begin(held);
+      return { deepWorkHours: addDeepWork(held, hours) };
+    });
+    return { total: deepWorkHours ?? 0, isSure };
   }
 
   private updateStatusBar(timerState: TimerSnapshot = this.focus.timer.getState()): void {
@@ -856,7 +879,7 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private async saveAll(): Promise<void> {
-    await Promise.all([this.store.flushAll(), this.journals.flushAll()]);
+    await Promise.all([this.focus.settled(), this.saveChain, this.store.flushAll(), this.journals.flushAll()]);
   }
 
   /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */

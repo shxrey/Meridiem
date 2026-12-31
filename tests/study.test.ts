@@ -46,6 +46,9 @@ describe('readStudy', () => {
     expect(readStudy('- [x] #task Paging 1h #os', 'todo-row')).toMatchObject({ subject: 'os' });
     expect(readStudy('- [x] #tasks 1h', 'todo-row')).toMatchObject({ subject: 'tasks' });
     expect(readStudy('- [x] #TASK, Paging 1h #os', 'todo-row')).toMatchObject({ subject: 'os' });
+    // A comment isn't there to be read.
+    expect(readStudy('- [x] Graphs %%2h #secret%% 1h #dsa', 'todo-row')).toMatchObject({ subject: 'dsa', minutes: 60 });
+    expect(readStudy('- [x] 1h Graphs %%#secret%%', 'todo-row')).toBeNull();
     for (const tag of ['#task,', '#TASK', '#Task.', '#task/']) {
       expect(readStudy(`- [x] 1h ${tag} Paging`, 'todo-row')).toBeNull();
     }
@@ -133,6 +136,16 @@ describe('totals', () => {
       total(`## To-Do\n- [x] ${todo}\n\n## Study\n${study.map((row) => `- ${row}\n`).join('')}`);
     expect(day('1h #dsa Graphs', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
     expect(day('2h #dsa Graphs', '50m #dsa Graphs – BFS', '20m #dsa Graphs')).toEqual([['dsa', 70]]);
+    // A task that only starts with the same words is another one.
+    expect(day('1h #dsa Set 3', '25m #dsa Set 3 extensions')).toEqual([['dsa', 85]]);
+    for (const note of [' – extensions', ' — extensions', ' - extensions', ': extensions']) {
+      expect(day('1h #dsa Set 3', `25m #dsa Set 3${note}`)).toEqual([['dsa', 25]]);
+    }
+    expect(day('1h #dsa Read – part 2', '25m #dsa Read – part 2 – slowly')).toEqual([['dsa', 25]]);
+    expect(day('1h #dsa Read – part 2', '25m #dsa Read')).toEqual([['dsa', 85]]);
+    // Whatever plugins and links add to it, on either side.
+    expect(day('Graphs (1h) #dsa 🔁 every week ⏫ 📅 2027-01-09 ✅ 2027-01-04 ^g1', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
+    expect(day('[[Notes/Graphs|Graphs]] 1h #dsa [priority:: high] %% 3h #os %%', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
     // Another task, another subject, or no words to know it by.
     expect(day('1h #dsa Trees', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
     expect(day('1h #os Graphs', '50m #dsa Graphs')).toEqual([['os', 60], ['dsa', 50]]);

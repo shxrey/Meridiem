@@ -3,6 +3,8 @@ import { formatDate, localDay } from '../core/dates';
 import {
   afterBreak,
   afterFocus,
+  cleanSubject,
+  findTask,
   focusLine,
   isLive,
   loggedElsewhere,
@@ -18,12 +20,16 @@ import {
   type FocusLabel,
   type FocusLog,
   type FocusStatus,
+  type OpenTask,
+  type PendingSession,
+  type TaskPlace,
+  type TickProblem,
 } from '../core/focus';
-import { taskKey, type UncheckedTask } from '../core/rollover';
-import { elapsedToHours, type FocusResult, type TimerSnapshot } from '../core/timer';
-import type { MeridiemUriAction } from '../core/uri';
+import { elapsedToHours, newId, type FocusResult, type TimerSnapshot } from '../core/timer';
+import { NotANumber, type MeridiemUriAction } from '../core/uri';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
+import { offerRetry } from './dom';
 import { EndFocusModal } from './endFocus';
 import { ringBell } from './sound';
 import { FocusTimer } from './timer';
@@ -33,6 +39,13 @@ const today = (): IsoDate => localDay(new Date());
 /** What a link asks for, which can leave out what the session is for. */
 type FocusLink = Extract<MeridiemUriAction, { kind: 'start-focus' | 'log-focus' }>;
 
+const placeOf = ({ section, nth, twins }: TaskPlace): TaskPlace => ({ section, nth, twins });
+const NEW_DAY = 'It’s a new day, so that task is in yesterday’s note now.';
+const TICK_PROBLEMS: Record<TickProblem, string> = {
+  gone: 'That task has changed in today’s note, or there are more like it. Look at the list again.',
+  status: 'The Tasks plugin has another status in between, so the task isn’t done yet. Change it in the note.',
+};
+
 /**
  * Everything about focus that outlives the room: the countdown, where someone is in the cycle, what
  * they work on, and what is written down when a session ends.
@@ -40,7 +53,12 @@ type FocusLink = Extract<MeridiemUriAction, { kind: 'start-focus' | 'log-focus' 
 export class FocusDesk {
   readonly timer: FocusTimer;
   private cycle: FocusCycle = newCycle(today());
-  private log: FocusLog = { day: today(), lines: [] };
+  private log: FocusLog = { day: today(), lines: [], pending: [] };
+  /** One thing at a time is written down, in the order it happened. */
+  private queue: Promise<void> = Promise.resolve();
+  private isRestoring = false;
+  /** Tasks that are being ticked off right now. */
+  private readonly ticking = new Set<string>();
   private readonly watchers = new Set<(state: TimerSnapshot) => void>();
 
   constructor(private readonly plugin: MeridiemPlugin) {
@@ -48,6 +66,7 @@ export class FocusDesk {
       idle: () => ({ phase: this.state.next, minutes: this.minutes() }),
       save: (session) => plugin.device.set('focus-session', session),
       onTick: (state) => this.tell(state),
+      onDue: (result) => result.phase === 'focus' && this.keep(result, 'completed', this.cycle),
       onComplete: (result) => this.finished(result),
     });
   }
@@ -57,7 +76,15 @@ export class FocusDesk {
     const { device } = this.plugin;
     this.cycle = readCycle(device.get('focus-room'), today());
     this.log = readFocusLog(device.get('focus-log'), today());
+    this.isRestoring = true;
     this.timer.restore(device.get('focus-session'));
+    this.isRestoring = false;
+    if (this.log.pending.length > 0) void this.flush();
+  }
+
+  /** Resolves when what is being written now is written. Whatever can't start yet waits on the device. */
+  async settled(): Promise<void> {
+    if (this.plugin.app.workspace.layoutReady) await this.queue;
   }
 
   /** Calls back whenever the countdown or the cycle changes. Returns how to stop that. */
@@ -76,7 +103,7 @@ export class FocusDesk {
     return this.timer.isActive && this.timer.getState().phase === 'focus';
   }
 
-  update(change: Partial<FocusLabel>): void {
+  update(change: Partial<FocusLabel & Pick<FocusCycle, 'place'>>): void {
     this.set({ ...this.state, ...change });
   }
 
@@ -113,7 +140,9 @@ export class FocusDesk {
 
   end(status: 'partial' | 'abandoned'): void {
     const label = this.cycle;
-    const result = this.timer.stop();
+    const result = this.timer.stop((ended) => {
+      if (ended.seconds >= 60) this.keep(ended, status, label);
+    });
     if (!result) return; // It ran out while the question was on screen, and is logged in full.
     if (result.seconds < 60) {
       this.set({ ...label, last: null });
@@ -121,84 +150,92 @@ export class FocusDesk {
       return;
     }
     this.set({ ...afterFocus(label, status, this.plugin.settings), note: '' });
-    void this.write(result, status, label);
   }
 
-  /** Today's garden: what the note keeps, then what only this device does. */
+  /** Today's garden: what the note keeps, then what only this device does, or still has to write. */
   async garden(): Promise<FocusEntry[]> {
-    const lines = [...(await this.plugin.notes.focusLines(today())), ...this.todaysLog().lines];
-    return lines.flatMap((line) => readFocusLine(line) ?? []);
+    const kept = await this.plugin.notes.focusLines(today());
+    const { day, lines, pending } = this.todaysLog();
+    const waiting = pending.filter((item) => item.day === day && !item.isPlaced).map(({ entry }) => entry);
+    return [...[...kept, ...lines].flatMap((line) => readFocusLine(line) ?? []), ...waiting];
   }
 
   /** Today's open tasks, and the one that is pinned. A pin on a task that is gone comes off. */
-  async tasks(): Promise<{ open: UncheckedTask[]; pinned: UncheckedTask | null }> {
+  async tasks(): Promise<{ open: OpenTask[]; pinned: OpenTask | null }> {
     await this.plugin.whenReady(); // Before that no note can be found, and every pin would come off.
     const open = await this.plugin.notes.openTasks(today());
-    const { task } = this.state;
-    const pinned = task ? findTask(open, task) : null;
-    if (task && !pinned && !this.isFocusing) this.update({ task: '', subject: '' });
+    const { task, place } = this.state;
+    const pinned = task ? findTask(open, task, place) : null;
+    if (task && !pinned && !this.isFocusing) this.pin(null);
     return { open, pinned };
   }
 
-  pin(task: UncheckedTask | null): void {
+  pin(task: OpenTask | null): void {
     const { subject } = this.state;
-    if (!task) return this.update({ task: '', subject: '' });
-    this.update({ task: task.text, subject: taskLabel(task.text).subject || subject });
+    if (!task) return this.update({ task: '', place: null, subject: '' });
+    if (this.isStale(task)) return;
+    const { text } = task;
+    this.update({ task: text, place: placeOf(task), subject: taskLabel(text).subject || subject });
   }
 
-  async completeTask(task: UncheckedTask): Promise<void> {
+  async completeTask(task: OpenTask): Promise<void> {
+    const key = JSON.stringify(task);
+    if (this.ticking.has(key) || this.isStale(task)) return;
+    this.ticking.add(key);
     try {
-      const worked = await this.plugin.notes.completeTask(today(), task);
-      if (!worked) new Notice('That task isn’t open in today’s note any more.');
+      const problem = await this.plugin.notes.completeTask(task);
+      if (problem) new Notice(TICK_PROBLEMS[problem]);
     } catch (error) {
       console.error('Meridiem: could not tick off a task', error);
       new Notice("Meridiem couldn't tick that off. Try again.");
     }
+    this.ticking.delete(key);
     this.plugin.refresh();
   }
 
-  /** Returns whether it was added. */
-  async addTask(text: string): Promise<boolean> {
-    try {
-      await this.plugin.notes.appendTodos(today(), [text]);
-      this.plugin.refresh();
-      return true;
-    } catch (error) {
-      console.error('Meridiem: could not add a task', error);
-      new Notice("Meridiem couldn't add that task. Try again.");
-      return false;
-    }
+  /** Whether a task on screen is from before midnight. Today's note can have one with the same words. */
+  private isStale({ day }: OpenTask): boolean {
+    if (day === today()) return false;
+    new Notice(NEW_DAY);
+    this.plugin.refresh();
+    return true;
+  }
+
+  async addTask(text: string, day: IsoDate): Promise<void> {
+    await this.plugin.notes.appendTodos(day, [text]);
+    this.plugin.refresh();
   }
 
   /** Turns the lines under Focus on or off. Today's sessions so far move into the note. */
   async keepInNote(on: boolean): Promise<void> {
     await this.plugin.saveSettings({ logFocusHistory: on });
-    const { lines } = this.todaysLog();
-    if (!on || lines.length === 0) return;
-    this.saveLog([]); // First, so that asking twice can't write them twice.
-    try {
-      await this.plugin.notes.appendFocus(today(), lines);
-    } catch (error) {
-      console.error('Meridiem: could not write the focus history', error);
-      this.saveLog([...lines, ...this.todaysLog().lines]);
-      new Notice("Meridiem couldn't add today's sessions to the note. They are still in the garden.");
-    }
-    this.plugin.refresh();
+    if (on) await this.flush();
   }
 
-  /** What a `start-focus` link says about the session. Saying nothing keeps what is pinned. */
-  async label({ task, subject }: FocusLink): Promise<void> {
-    if (!task && !subject) return;
-    const open = task ? await this.plugin.notes.openTasks(today()) : [];
-    const text = findTask(open, task)?.text ?? task;
-    this.update({ task: text, subject: subject || taskLabel(text).subject, note: '' });
+  /**
+   * Starts what a `start-focus` link asks for, and says whether it did. Looking for its task takes a
+   * moment, in which something else can start or end, or the plugin can be turned off. The link
+   * gives way to that.
+   */
+  async startFrom({ task, subject, minutes }: Extract<FocusLink, { kind: 'start-focus' }>): Promise<boolean> {
+    const { generation } = this.timer;
+    const found = task ? findTask(await this.plugin.notes.openTasks(today()), task, null) : null;
+    if (this.plugin.unloaded || this.isFocusing || generation !== this.timer.generation) return false;
+    const text = found?.text ?? task;
+    // Saying nothing keeps what is pinned.
+    if (task || subject) {
+      const place = found && placeOf(found);
+      this.update({ task: text, place, subject: subject || taskLabel(text).subject, note: '' });
+    }
+    this.startFocus(minutes ?? undefined);
+    return true;
   }
 
   /** Logs time that was focused somewhere else and ended just now. */
-  async logElsewhere({ task, subject, minutes, status }: Extract<FocusLink, { kind: 'log-focus' }>): Promise<void> {
+  logElsewhere({ task, subject, minutes, status }: Extract<FocusLink, { kind: 'log-focus' }>): Promise<void> {
     const label = { task, subject: subject || taskLabel(task).subject, note: '' };
     const { entry, day } = loggedElsewhere(minutes, status, label, this.plugin.settings, Date.now());
-    await this.record(entry, day, elapsedToHours(minutes * 60));
+    return this.add(newId(), day, entry, minutes * 60);
   }
 
   destroy(): void {
@@ -216,6 +253,7 @@ export class FocusDesk {
   }
 
   private set(cycle: FocusCycle): void {
+    if (this.plugin.unloaded) return; // Another copy of the plugin can have it by now.
     this.cycle = cycle;
     this.plugin.device.set('focus-room', cycle);
     this.tell(this.timer.getState());
@@ -228,16 +266,17 @@ export class FocusDesk {
   private finished(result: FocusResult): void {
     const { settings } = this.plugin;
     const now = Date.now();
-    const live = isLive(result, now);
+    // Nobody was there for something that ended before a restart, however short that was.
+    const live = !this.isRestoring && isLive(result, now);
     const before = this.cycle;
     if (live && settings.focusChime) ringBell();
     if (result.phase === 'focus') {
-      const after = afterFocus({ ...before, note: '' }, 'completed', settings, now - result.endedAt);
+      const label = { ...before, subject: cleanSubject(before.subject), note: '' };
+      const after = afterFocus(label, 'completed', settings, now - result.endedAt);
       const isNewDay = before.day !== today();
       // Past midnight the break is still due, but yesterday's task isn't in today's note.
-      if (isNewDay && live) this.set({ ...after, day: today(), task: '', subject: '' });
+      if (isNewDay && live) this.set({ ...after, day: today(), task: '', place: null, subject: '' });
       else this.set(isNewDay ? newCycle(today()) : after);
-      void this.write(result, 'completed', before);
     } else {
       this.set(afterBreak(before, result.phase));
       if (live && !settings.autoStartPhases) new Notice('Break over. The next session is ready when you are.');
@@ -245,59 +284,117 @@ export class FocusDesk {
     if (live && settings.autoStartPhases) this.begin(this.cycle.next);
   }
 
-  private async write(result: FocusResult, status: FocusStatus, label: FocusLabel): Promise<void> {
-    const day = localDay(new Date(result.endedAt));
-    await this.record(toEntry(result, status, label), day, elapsedToHours(result.seconds));
-    await this.tasks().catch(() => undefined);
+  private keep(result: FocusResult, status: FocusStatus, label: FocusLabel): void {
+    // The subject can still be in its field, the way someone is typing it.
+    const entry = toEntry(result, status, { ...label, subject: cleanSubject(label.subject) });
+    void this.add(result.id, localDay(new Date(result.endedAt)), entry, result.seconds);
   }
 
-  /** Writes a session down: its hours, a line for its subject, and its plant. */
-  private async record(entry: FocusEntry, day: IsoDate, hours: number): Promise<void> {
+  /** Saves on this device that a session is over, and then writes it down. */
+  private add(id: string, day: IsoDate, entry: FocusEntry, seconds: number): Promise<void> {
+    const { pending } = this.todaysLog();
+    if (!pending.some((item) => item.id === id)) {
+      const isAbandoned = entry.status === 'abandoned';
+      pending.push({ id, day, entry, hours: isAbandoned ? 0 : elapsedToHours(seconds) });
+      this.saveLog();
+      if (isAbandoned) new Notice(`Session abandoned after ${entry.minutes} min. It stands withered in the garden.`);
+    }
+    return this.flush();
+  }
+
+  /** Writes down everything that waits, with what is only on this device if the note is to have it. */
+  private flush(): Promise<void> {
     const { plugin } = this;
-    // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
-    await plugin.whenReady();
+    const run = async (): Promise<void> => {
+      // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
+      await plugin.whenReady();
+      if (plugin.unloaded) return;
+      if (plugin.settings.logFocusHistory) this.moveLines();
+      for (const item of [...this.log.pending]) await this.write(item);
+      plugin.refresh();
+      await this.tasks();
+    };
+    this.queue = this.queue.then(run).catch((error) => console.error('Meridiem: could not log focus', error));
+    return this.queue;
+  }
+
+  /** Puts today's lines among what waits for the note, where they stay until it has them. */
+  private moveLines(): void {
+    const { day, lines, pending } = this.todaysLog();
+    const moving = lines.flatMap((line) => {
+      const entry = readFocusLine(line);
+      return entry ? [{ id: newId(), day, entry, hours: 0, isMoving: true }] : [];
+    });
+    if (moving.length === 0) return;
+    this.log = { day, lines: [], pending: [...moving, ...pending] };
+    this.saveLog();
+  }
+
+  /**
+   * Writes a session down: its hours, a line for its subject, and its plant. Each step is noted on
+   * this device before and after, so one that was cut off is neither lost nor done twice.
+   */
+  private async write(item: PendingSession): Promise<void> {
+    const { plugin } = this;
+    const { day, entry, hours, from, seen } = item;
+    const note = (change: Partial<PendingSession>): void => {
+      // By now another copy of the plugin can be at it.
+      if (plugin.unloaded) throw new Error('Meridiem was turned off');
+      Object.assign(item, change);
+      this.saveLog();
+    };
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
-    if (entry.status === 'abandoned') {
-      new Notice(`Session abandoned after ${entry.minutes} min. It stands withered in the garden.`);
-    } else {
+    let problem: unknown = null;
+    if (hours > 0) {
       try {
-        const total = await plugin.addFocusHours(day, hours);
+        const { total, isSure } = await plugin.addFocusHours(item, (held) => note({ from: held }));
+        note({ hours: 0, from: undefined });
         const what = entry.status === 'completed' ? 'Focus complete' : 'Focus logged';
-        new Notice(`${what}: +${hours} h logged (${total} h ${when}).`);
+        new Notice(
+          isSure
+            ? `${what}: +${hours} h logged (${total} h ${when}).`
+            : `Deep work changed while a session of ${hours} h was being logged. Check that it is in the ${total} h ${when}.`,
+        );
       } catch (error) {
-        console.error('Meridiem: could not log focus time', error);
-        new Notice(`Meridiem couldn't log ${hours} h of focus. Add it to Deep work by hand.`, 0);
+        problem = error;
+        // Nothing was written now. What an earlier try got done is still to be found out.
+        if (!plugin.unloaded) note({ from });
       }
     }
-    const { logFocusHistory: focus, sections } = plugin.settings;
-    try {
-      await plugin.notes.logFocus(day, entry, { study: sections.study, focus });
-    } catch (error) {
-      console.error('Meridiem: could not write a session down', error);
-      new Notice(`Meridiem couldn't add this line to the note: ${focusLine(entry)}`, 0);
+    if (!item.isPlaced && !plugin.unloaded) {
+      const { logFocusHistory: focus, sections } = plugin.settings;
+      try {
+        const to = { study: sections.study && !item.isMoving, focus };
+        const isKept = await plugin.notes.logFocus(item, to, (lines) => note({ seen: lines }));
+        const log = this.todaysLog();
+        if (!isKept && day === log.day) log.lines.push(`- ${focusLine(entry)}`);
+        note({ isPlaced: true, seen: undefined });
+      } catch (error) {
+        problem = error;
+        if (!plugin.unloaded) note({ seen });
+      }
     }
-    if (!focus && day === today()) this.saveLog([...this.todaysLog().lines, `- ${focusLine(entry)}`]);
-    plugin.refresh();
+    if (plugin.unloaded) return;
+    if (item.hours === 0 && item.isPlaced) {
+      this.log.pending = this.log.pending.filter((other) => other !== item);
+      this.saveLog();
+    }
+    if (!problem) return;
+    console.error('Meridiem: could not write a session down', problem);
+    offerRetry(
+      problem instanceof NotANumber
+        ? `Deep work isn’t a number in the note ${when}, so ${hours} h of focus wasn’t added. Correct it there first.`
+        : `Meridiem couldn't write all of a session down: ${focusLine(entry)}. It isn’t lost, and will be tried again.`,
+      () => void this.flush(),
+    );
   }
 
   private todaysLog(): FocusLog {
-    if (this.log.day !== today()) this.log = { day: today(), lines: [] };
+    if (this.log.day !== today()) this.log = { ...this.log, day: today(), lines: [] };
     return this.log;
   }
 
-  private saveLog(lines: string[]): void {
-    this.log = { day: today(), lines };
-    this.plugin.device.set('focus-log', this.log);
+  private saveLog(): void {
+    if (!this.plugin.unloaded) this.plugin.device.set('focus-log', this.log);
   }
 }
-
-/** The task itself, or one with the same words, which is all that a link can know of it. */
-function findTask(open: readonly UncheckedTask[], text: string): UncheckedTask | null {
-  const words = (task: string): string => taskLabel(task).label.toLowerCase();
-  return (
-    open.find((task) => taskKey(task.text) === taskKey(text)) ??
-    open.find((task) => words(text) !== '' && words(task.text) === words(text)) ??
-    null
-  );
-}
-

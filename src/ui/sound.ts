@@ -101,8 +101,9 @@ export class SoundPlayer {
     this.wanted = kind;
     this.stop();
     if (kind === 'off') return;
+    let context: AudioContext | undefined;
     try {
-      const context = new AudioContext();
+      context = new AudioContext();
       const volume = context.createGain();
       volume.gain.setValueAtTime(0, context.currentTime);
       volume.gain.linearRampToValueAtTime(LEVELS[kind], context.currentTime + FADE_S);
@@ -112,6 +113,9 @@ export class SoundPlayer {
       this.wake();
     } catch (error) {
       console.error('Meridiem: could not play', kind, error);
+      this.playing = null;
+      this.wanted = 'off'; // So that the next try isn't taken for one that already plays.
+      if (context) close(context);
     }
   }
 
@@ -142,8 +146,9 @@ export class SoundPlayer {
 
 /** Rings once, and lets go of the sound when it has faded. */
 export function ringBell(): void {
+  let context: AudioContext | undefined;
   try {
-    const context = new AudioContext();
+    context = new AudioContext();
     const start = context.currentTime + 0.03;
     for (const [frequency, level, seconds] of BELL) {
       const tone = context.createOscillator();
@@ -156,8 +161,9 @@ export function ringBell(): void {
       tone.start(start);
       tone.stop(start + seconds);
     }
-    window.setTimeout(() => close(context), 2800);
+    window.setTimeout(close, 2800, context);
   } catch (error) {
     console.error('Meridiem: could not ring the bell', error);
+    if (context) close(context);
   }
 }

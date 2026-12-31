@@ -199,7 +199,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
 
   private save(change: Partial<MeridiemSettings>): void {
     Object.assign(this.plugin.settings, change);
-    void this.plugin.saveSettings();
+    void this.plugin.saveSettings(change); // Again in its turn, after anything older that still waits.
   }
 
   private noteSettings(parent: HTMLElement): void {

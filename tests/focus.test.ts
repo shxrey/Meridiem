@@ -17,6 +17,10 @@ import {
   readCycle,
   readFocusLine,
   readFocusLog,
+  placeTasks,
+  findTask,
+  countLines,
+  type OpenTask,
   readFocusSettings,
   readSoundscape,
   recentSubjects,
@@ -40,6 +44,7 @@ const settings: FocusSettings = {
 const DAY = '2027-01-05';
 const at = (hour: number, minute: number): number => new Date(2027, 0, 5, hour, minute).getTime();
 const result = (minutes: number, planned = 50): FocusResult => ({
+  id: 'a',
   phase: 'focus',
   seconds: minutes * 60 + 20,
   plannedSeconds: planned * 60,
@@ -119,6 +124,9 @@ describe('the focus cycle', () => {
     expect(readCycle(null, DAY)).toEqual(newCycle(DAY));
     expect(readCycle({ day: DAY, done: -1, next: 'x', last: 'x', task: 4, subject: '!' }, DAY)).toEqual(newCycle(DAY));
     expect(readCycle({ day: DAY, done: 1.5 }, DAY).done).toBe(0);
+    const place = { section: 'todo', nth: 1, twins: 2 };
+    expect(readCycle({ day: DAY, place }, DAY).place).toEqual(place);
+    expect(readCycle({ day: DAY, place: { nth: 'x' } }, DAY).place).toBeNull();
   });
 });
 
@@ -142,6 +150,7 @@ describe('what a session is for', () => {
     ['Pay rent 🔼 🆔 ab12 ⛔ cd34,ef56 ➕ 2027-01-01 ^rent', 'Pay rent', ''],
     ['Call [priority:: high] home (repeat:: every day)', 'Call home', ''],
     ['Draft %% not this %% now <!-- or this', 'Draft now or this', ''],
+    ['Draft %%#secret%% letter #law', 'Draft letter', 'law'],
   ])('reads %s', (text, label, subject) => {
     expect(taskLabel(text)).toEqual({ label, subject });
   });
@@ -150,6 +159,11 @@ describe('what a session is for', () => {
     expect(labelText({ task: 'Graphs #dsa', subject: '', note: ' BFS\nhalf ' })).toBe('Graphs – BFS half');
     expect(labelText({ task: '', subject: '', note: 'Reading' })).toBe('Reading');
     expect(labelText({ task: '', subject: '', note: '' })).toBe('');
+    // What it was meant to take would only be in the way of what it took.
+    for (const task of ['1h #dsa Graphs', 'Graphs (1h30) #dsa', '45 min: Graphs #dsa', 'Graphs #dsa 2h 📅 2027-01-05']) {
+      expect(labelText({ task, subject: 'dsa', note: '' })).toBe('Graphs');
+    }
+    expect(labelText({ task: '1h', subject: '', note: '10m break in it' })).toBe('10m break in it');
   });
 });
 
@@ -168,9 +182,38 @@ describe('lines about sessions', () => {
 
   it('takes what someone wrote by hand, and leaves the rest alone', () => {
     expect(readFocusLine('  * 9:05 50m  #2026 plans ')).toEqual(entry({ subject: '', text: '#2026 plans' }));
-    for (const line of ['- 50m #dsa', '- 25:00 50m', '- 09:61 5m', '- 09:05 0m', '- 09:05 300m', '- 09:05 60/50m', '- 09:05 50min', 'x']) {
+    for (const line of ['- 50m #dsa', '- 25:00 50m', '- 09:61 5m', '- 09:05 0m', '- 09:05 0/25m', '- 09:05 abandoned 0/25m #dsa', '- 09:05 300m', '- 09:05 60/50m', '- 09:05 50min', 'x']) {
       expect(readFocusLine(line)).toBeNull();
     }
+  });
+
+  it('keeps what looks like markup from becoming any, and reads it back as it was', () => {
+    for (const text of [
+      '<img src="https://example.org/pixel.png">',
+      '![x](https://example.org/pixel.png) and ![[private.png]]',
+      '[Click](https://example.org) `$= app.vault` $x$',
+      '\\<img src=x> C:\\dev \\\\',
+    ]) {
+      const line = focusLine(entry({ text }));
+      // Every sign that starts something has an odd number of backslashes in front of it.
+      for (const [, slashes] of line.matchAll(/(\\*)[<[`$]/g)) expect(slashes!.length % 2).toBe(1);
+      expect(studyLine(entry({ text }))).toBe(line.slice(6));
+      expect(readFocusLine(`- ${line}`)).toEqual(entry({ text }));
+    }
+    // A note can still point at another one.
+    const linked = entry({ text: 'Graphs – see [[Notes/BFS|BFS]] and [[<b>]]' });
+    expect(focusLine(linked)).toContain('see [[Notes/BFS|BFS]] and \\[\\[\\<b>]]');
+    expect(readFocusLine(`- ${focusLine(linked)}`)).toEqual(linked);
+  });
+
+  it('adds no line twice that is there since it began', () => {
+    const both = { study: true, focus: true };
+    const note = '## Study\n- 50m #dsa Graphs\n';
+    const before = countLines(note, entry());
+    expect(before).toEqual({ study: 1, focus: 0 });
+    const once = logFocusLines(note, entry(), both, before);
+    expect(countLines(once, entry())).toEqual({ study: 2, focus: 1 });
+    expect(logFocusLines(once, entry(), both, before)).toBe(once);
   });
 
   it('turns a result into an entry', () => {
@@ -214,10 +257,14 @@ describe('lines about sessions', () => {
 
   it('keeps a day’s lines on the device for that day only', () => {
     const log = { day: DAY, lines: ['- 09:05 50m', 4] };
-    expect(readFocusLog(log, DAY)).toEqual({ day: DAY, lines: ['- 09:05 50m'] });
+    expect(readFocusLog(log, DAY)).toEqual({ day: DAY, lines: ['- 09:05 50m'], pending: [] });
     expect(readFocusLog(log, '2027-01-06').lines).toEqual([]);
     expect(readFocusLog({ day: DAY, lines: 'x' }, DAY).lines).toEqual([]);
-    expect(readFocusLog(null, DAY)).toEqual({ day: DAY, lines: [] });
+    expect(readFocusLog(null, DAY)).toEqual({ day: DAY, lines: [], pending: [] });
+    // What still has to be written stays, whatever day it is, if it can be made sense of.
+    const item = { id: 'a', day: DAY, entry: entry({ text: '`<b>`' }), hours: 0.85, from: null };
+    const damaged = [null, 'x', { ...item, id: 1 }, { ...item, day: 'x' }, { ...item, hours: '1' }, { ...item, entry: null }, { ...item, entry: { at: 'x' } }];
+    expect(readFocusLog({ ...log, pending: [...damaged, item] }, '2027-01-09')).toEqual({ day: '2027-01-09', lines: [], pending: [item] });
   });
 
   it('adds up a garden without the time that was given up', () => {
@@ -240,35 +287,84 @@ describe('ticking a task off', () => {
     '## Scratchpad',
     '- [ ] Email',
   ].join('\r\n');
-  const task = (raw: string, text: string) => ({ raw, text });
+  const task = (text: string, more: Partial<OpenTask> = {}): OpenTask => ({
+    text,
+    raw: `- [ ] ${text}`,
+    section: 'todo',
+    day: DAY,
+    nth: 0,
+    twins: 1,
+    ...more,
+  });
+  /** The note afterwards, or what was in the way. */
+  const tick = (...args: Parameters<typeof completeTask>): string => {
+    const done = completeTask(...args);
+    return 'text' in done ? done.text : done.problem;
+  };
 
   it('changes that one box and nothing else', () => {
-    const expectOnly = (done: string | null, from: string, to: string): void => expect(done).toBe(note.replace(from, to));
-    expectOnly(completeTask(note, task('- [ ] **01** Graphs #dsa', 'Graphs #dsa')), '- [ ] **01**', '- [x] **01**');
-    expectOnly(completeTask(note, task('- [ ] Email', 'Email')), '- [ ] Email', '- [x] Email');
+    const graphs = task('Graphs #dsa', { raw: '- [ ] **01** Graphs #dsa', section: 'big3' });
+    expect(tick(note, graphs)).toBe(note.replace('- [ ] **01**', '- [x] **01**'));
+    expect(tick(note, task('Email'))).toBe(note.replace('- [ ] Email', '- [x] Email'));
   });
 
-  it('finds it by its words after it was moved or stamped', () => {
-    expect(completeTask(note, task('- [ ] gym', 'gym'))).toBe(note.replace('\t* [ ] Gym', '\t* [x] Gym'));
+  it('finds it by its words after it was stamped', () => {
+    expect(tick(note, task('gym'))).toBe(note.replace('\t* [ ] Gym', '\t* [x] Gym'));
   });
 
   it('gives up on one that is gone, done, or in another part of the note', () => {
-    expect(completeTask(note, task('- [ ] Nap', 'Nap'))).toBeNull();
-    expect(completeTask('## To-Do\n- [x] Email', task('- [ ] Email', 'Email'))).toBeNull();
-    expect(completeTask('## Scratchpad\n- [ ] Email', task('- [ ] Email', 'Email'))).toBeNull();
+    expect(tick(note, task('Nap'))).toBe('gone');
+    expect(tick('## To-Do\n- [x] Email', task('Email'))).toBe('gone');
+    expect(tick('## Scratchpad\n- [ ] Email', task('Email'))).toBe('gone');
+    expect(tick(note, task('Graphs #dsa'))).toBe('gone'); // It is one of the Big 3, not a to-do.
+  });
+
+  it('knows which one it is among several that say the same', () => {
+    const twins = '## Big 3\n- [ ] **01** Gym\n## To-Do\n- [ ] Gym\n- [ ] gym\n- [ ] Gym\n';
+    const open = placeTasks(extractSectionDetails(twins).unchecked, DAY);
+    expect(open.map(({ section, nth, twins: of }) => [section, nth, of])).toEqual([
+      ['big3', 0, 1],
+      ['todo', 0, 3],
+      ['todo', 1, 3],
+      ['todo', 2, 3],
+    ]);
+    expect(open.map((one) => tick(twins, one).split('\n').findIndex((line) => line.includes('[x]')))).toEqual([1, 3, 4, 5]);
+    for (const one of open) expect(findTask(open, one.text, one)).toBe(one);
+    // One of them went away, or changed places: it could be any of the others now.
+    const fewer = tick(twins, open[1]!);
+    expect(tick(fewer, open[1]!)).toBe('gone');
+    expect(tick(fewer, open[3]!)).toBe('gone');
+    expect(tick(twins.replace('- [ ] Gym\n- [ ] gym', '- [ ] gym\n- [ ] Gym'), open[1]!)).toBe('gone');
+    expect(findTask(placeTasks(extractSectionDetails(fewer).unchecked, DAY), 'Gym', open[1]!)).toBeNull();
+    // A link only has the words.
+    expect(findTask(open, 'gym', null)).toBeNull();
+    expect(findTask(open.slice(0, 1), 'GYM', null)).toBe(open[0]);
+    expect(findTask([task('Graphs #dsa')], 'graphs', null)).toEqual(task('Graphs #dsa'));
+    expect(findTask([task('#dsa')], '#os', null)).toBeNull();
   });
 
   it('lets the Tasks plugin tick it, with the next one of a repeat', () => {
     const repeat = (line: string): string => `${line}\n${line.replace('[ ]', '[x]')} ✅ 2027-01-05`;
-    const gym = task('\t* [ ] Gym ➕ 2027-01-01', 'Gym ➕ 2027-01-01');
-    expect(completeTask(note, gym, repeat)).toBe(
+    const gym = task('Gym ➕ 2027-01-01', { raw: '\t* [ ] Gym ➕ 2027-01-01' });
+    expect(tick(note, gym, repeat)).toBe(
       note.replace(gym.raw, `${gym.raw}\r\n\t* [x] Gym ➕ 2027-01-01 ✅ 2027-01-05`),
     );
-    const last = '## To-Do\n- [ ] Gym';
-    expect(completeTask(last, task('- [ ] Gym', 'Gym'), repeat)).toBe('## To-Do\n- [ ] Gym\n- [x] Gym ✅ 2027-01-05');
+    expect(tick('## To-Do\n- [ ] Gym', task('Gym'), repeat)).toBe('## To-Do\n- [ ] Gym\n- [x] Gym ✅ 2027-01-05');
+  });
+
+  it('keeps whatever the Tasks plugin makes of it', () => {
+    const plain = '## To-Do\n- [ ] Gym\n- [ ] Nap\n';
+    const as = (line: string): string => tick(plain, task('Gym'), () => line);
+    expect(as('- [d] Gym ✅ 2027-01-05')).toBe('## To-Do\n- [d] Gym ✅ 2027-01-05\n- [ ] Nap\n');
+    // Gone once it is done, with or without another one in its place.
+    expect(as('')).toBe('## To-Do\n- [ ] Nap\n');
+    expect(as('- [ ] Gym 🔁 every day 📅 2027-01-06')).toBe('## To-Do\n- [ ] Gym 🔁 every day 📅 2027-01-06\n- [ ] Nap\n');
+    expect(tick('## To-Do\n- [ ] Gym', task('Gym'), () => '')).toBe('## To-Do\n');
+    // Not done after all.
+    for (const status of ['/', '-', '>', '<']) expect(as(`- [${status}] Gym`)).toBe('status');
   });
 
   it('ticks it itself when that plugin did not', () => {
-    expect(completeTask('## To-Do\n- [ ] Gym', task('- [ ] Gym', 'Gym'), (line) => line)).toBe('## To-Do\n- [x] Gym');
+    expect(tick('## To-Do\n- [ ] Gym', task('Gym'), (line) => line)).toBe('## To-Do\n- [x] Gym');
   });
 });

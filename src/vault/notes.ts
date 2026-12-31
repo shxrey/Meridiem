@@ -8,7 +8,16 @@ import {
   throwbackDates,
   type Throwback,
 } from '../core/dates';
-import { completeTask, logFocusLines, type FocusEntry } from '../core/focus';
+import {
+  completeTask,
+  countLines,
+  logFocusLines,
+  placeTasks,
+  type LineCount,
+  type OpenTask,
+  type PendingSession,
+  type TickProblem,
+} from '../core/focus';
 import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
@@ -23,7 +32,6 @@ import {
   insertTodoLines,
   tasksToPull,
   type SectionDetails,
-  type UncheckedTask,
 } from '../core/rollover';
 import {
   computeRollup,
@@ -205,22 +213,22 @@ export class DailyNotes {
   }
 
   /** The Big 3 and To-Do rows that aren't ticked. A day without a note has none, and gets no note. */
-  async openTasks(date: IsoDate): Promise<UncheckedTask[]> {
+  async openTasks(date: IsoDate): Promise<OpenTask[]> {
     const file = this.find(date);
-    return file ? (await this.details(file)).unchecked : [];
+    return file ? placeTasks((await this.details(file)).unchecked, date) : [];
   }
 
-  /** Ticks a task off where it stands. Returns `false` when it isn't open there any more. */
-  async completeTask(date: IsoDate, task: UncheckedTask): Promise<boolean> {
-    const file = this.find(date);
-    if (!file) return false;
-    let worked = false;
+  /** Ticks a task off where it stands, in the note of its own day. Returns what was in the way. */
+  async completeTask(task: OpenTask): Promise<TickProblem | null> {
+    const file = this.find(task.day);
+    if (!file) return 'gone';
+    let problem: TickProblem | null = null;
     await this.app.vault.process(file, (text) => {
       const next = completeTask(text, task, this.tasksPlugin(file));
-      worked = next !== null;
-      return next ?? text;
+      problem = 'problem' in next ? next.problem : null;
+      return 'text' in next ? next.text : text;
     });
-    return worked;
+    return problem;
   }
 
   /** How the Tasks plugin ticks a line, when it is there: with a date, and the next one of a repeat. */
@@ -230,7 +238,8 @@ export class DailyNotes {
     if (!api?.executeToggleTaskDoneCommand) return undefined;
     return (line) => {
       try {
-        return String(api.executeToggleTaskDoneCommand!(line, file.path));
+        const ticked: unknown = api.executeToggleTaskDoneCommand!(line, file.path);
+        return typeof ticked === 'string' ? ticked : line;
       } catch (error) {
         console.error('Meridiem: the Tasks plugin could not tick a task', error);
         return line;
@@ -244,17 +253,26 @@ export class DailyNotes {
     return file ? readSection(await this.app.vault.cachedRead(file), 'focus') : [];
   }
 
-  /** Adds a session to the parts of a note that keep it, if there are any. */
-  async logFocus(date: IsoDate, entry: FocusEntry, to: { study: boolean; focus: boolean }): Promise<void> {
-    if (logFocusLines('', entry, to) === '') return; // Nothing to write, so no note either.
-    await this.app.vault.process(await this.ensure(date), (text) => logFocusLines(text, entry, to));
-  }
-
-  /** Adds lines that were written down elsewhere under Focus, all of them or none. */
-  async appendFocus(date: IsoDate, lines: readonly string[]): Promise<void> {
-    await this.app.vault.process(await this.ensure(date), (text) =>
-      lines.reduce((now, line) => insertBullet(now, 'Focus', line.replace(/^- /, '')), text),
-    );
+  /**
+   * Adds a session to the parts of a note that keep it, if there are any, and says whether it is
+   * under Focus now. `begin` hears which lines the note had right before it changes, and can still
+   * stop it by throwing. Given back as `seen`, they tell what an earlier try got done.
+   */
+  async logFocus(
+    { day, entry, seen }: Pick<PendingSession, 'day' | 'entry' | 'seen'>,
+    to: { study: boolean; focus: boolean },
+    begin: (seen: LineCount) => void,
+  ): Promise<boolean> {
+    if (!seen && logFocusLines('', entry, to) === '') return false; // Nothing to write, so no note either.
+    let isKept = false;
+    await this.app.vault.process(await this.ensure(day), (text) => {
+      const before = seen ?? countLines(text, entry);
+      begin(before);
+      const next = logFocusLines(text, entry, to, before);
+      isKept = countLines(next, entry).focus > before.focus;
+      return next;
+    });
+    return isKept;
   }
 
   /** Writes the sections turned on in settings that a day's note doesn't have, and names them. */

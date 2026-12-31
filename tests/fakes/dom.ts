@@ -3,6 +3,7 @@ interface Options {
   cls?: string;
   text?: string;
   attr?: Record<string, string | boolean>;
+  value?: string;
 }
 export type FakeEvent = Record<string, unknown> & { target: FakeEl };
 
@@ -10,6 +11,9 @@ export class FakeDocument {
   activeElement: FakeEl | null = null;
   readonly listeners: { type: string; run: (event: FakeEvent) => void }[] = [];
   readonly body: FakeEl = new FakeEl('body', this);
+  createElementNS(_namespace: string, tag: string): FakeEl {
+    return new FakeEl(tag, this);
+  }
 }
 
 export class FakeEl {
@@ -19,6 +23,9 @@ export class FakeEl {
   selectionStart = 0;
   selectionEnd = 0;
   isHidden = false;
+  scrollTop = 0;
+  clientWidth = 390;
+  readonly classList = { toggle: (name: string, on: boolean): void => this.toggleClass(name, on) };
   readonly dataset: Record<string, string> = {};
   readonly attrs = new Map<string, string>();
   readonly classes = new Set<string>();
@@ -31,10 +38,11 @@ export class FakeEl {
     readonly doc: FakeDocument,
   ) {}
 
-  createEl(tag: string, { cls, text, attr }: Options = {}): FakeEl {
+  createEl(tag: string, { cls, text, attr, value }: Options = {}): FakeEl {
     const el = new FakeEl(tag, this.doc);
     if (cls) el.addClass(...cls.split(' '));
     el.text = text ?? '';
+    el.value = value ?? '';
     for (const [name, value] of Object.entries(attr ?? {})) el.setAttribute(name, String(value));
     this.append(el);
     return el;
@@ -51,6 +59,19 @@ export class FakeEl {
     el.parentElement = this;
   }
   before(): void {}
+  setCssProps(): void {}
+  findAll(selector: string): FakeEl[] {
+    return this.all(selector);
+  }
+  replaceChildren(): void {
+    this.empty();
+  }
+  contains(el: FakeEl | null): boolean {
+    return el !== null && this.has(el);
+  }
+  get textContent(): string {
+    return this.text;
+  }
   empty(): void {
     for (const child of [...this.children]) child.remove();
   }
@@ -70,6 +91,9 @@ export class FakeEl {
 
   addClass(...names: string[]): void {
     for (const name of names) this.classes.add(name);
+  }
+  removeClass(name: string): void {
+    this.classes.delete(name);
   }
   toggleClass(name: string, on: boolean): void {
     if (on) this.classes.add(name);

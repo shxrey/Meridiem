@@ -3,6 +3,7 @@ import {
   focusedMs,
   pauseSession,
   readSession,
+  resetClock,
   resumeSession,
   sessionResult,
   sessionSnapshot,
@@ -14,6 +15,8 @@ import {
 } from '../core/timer';
 
 const TICK_INTERVAL_MS = 250;
+/** A clock that goes back further than this between two looks at it was set back. */
+const SET_BACK_MS = 1000;
 
 export interface FocusTimerHost {
   /** What would start next, for the time in which nothing is running. */
@@ -21,6 +24,8 @@ export interface FocusTimerHost {
   /** Keeps the session on this device, or clears it with `null`. */
   save: (session: FocusSession | null) => void;
   onTick: (state: TimerSnapshot) => void;
+  /** Saves what a session that ran out comes to. The session itself is only cleared after that. */
+  onDue: (result: FocusResult) => unknown;
   onComplete: (result: FocusResult) => void;
 }
 
@@ -32,6 +37,9 @@ export class FocusTimer {
   private session: FocusSession | null = null;
   private interval: number | null = null;
   private shown = '';
+  /** The last look at the clock, and at the one that only counts up while the device is awake. */
+  private seen = { wall: 0, awake: 0 };
+  private starts = 0;
 
   constructor(private readonly host: FocusTimerHost) {}
 
@@ -47,29 +55,39 @@ export class FocusTimer {
 
   pause(): void {
     if (!this.session?.running || this.completeIfDue()) return;
-    this.set(pauseSession(this.session, Date.now()));
+    this.set(pauseSession(this.session, this.now()));
   }
 
   resume(): void {
     if (this.session && !this.session.running) this.set(resumeSession(this.session, Date.now()));
   }
 
-  /** Ends it early and says how far it got, or `null` when there was nothing left to end. */
-  stop(): FocusResult | null {
+  /**
+   * Ends it early and says how far it got, or `null` when there was nothing left to end. `keep` can
+   * save that before the session is cleared.
+   */
+  stop(keep?: (result: FocusResult) => void): FocusResult | null {
     if (!this.session || this.completeIfDue()) return null;
-    const result = sessionResult(this.session, Date.now());
+    const result = sessionResult(this.session, this.now());
+    keep?.(result);
     this.set(null);
     return result;
   }
 
   getState(): TimerSnapshot {
-    if (this.session) return sessionSnapshot(this.session, Date.now());
+    const now = this.now();
+    if (this.session) return sessionSnapshot(this.session, now);
     const { phase, minutes } = this.host.idle();
     return createTimerState(minutes, phase);
   }
 
   get isActive(): boolean {
     return this.session !== null;
+  }
+
+  /** Another number means that something was started, paused or ended since. */
+  get generation(): number {
+    return this.starts;
   }
 
   get startedAt(): number {
@@ -82,8 +100,26 @@ export class FocusTimer {
     this.session = null;
   }
 
+  /**
+   * The time. When the clock was set back, the session moves along with it and keeps what it had.
+   * A clock that jumps ahead can't be told from a device that slept, which counts.
+   */
+  private now(): number {
+    const wall = Date.now();
+    const awake = performance.now();
+    const expected = this.seen.wall + awake - this.seen.awake;
+    this.seen = { wall, awake };
+    if (this.session?.running && expected - wall > SET_BACK_MS) {
+      this.session = resetClock(this.session, expected, wall);
+      this.host.save(this.session);
+    }
+    return wall;
+  }
+
   private set(session: FocusSession | null): void {
     this.stopTicking();
+    this.starts += 1;
+    this.seen = { wall: Date.now(), awake: performance.now() };
     this.session = session;
     this.host.save(session);
     if (session?.running) {
@@ -104,14 +140,17 @@ export class FocusTimer {
 
   /** Finishes a session whose time ran out since the last tick, and says whether there was one. */
   completeIfDue(): boolean {
+    const now = this.now();
     const { session } = this;
-    const now = Date.now();
     if (!session?.running || focusedMs(session, now) < session.durationMs) return false;
+    const result = sessionResult(session, now);
     this.stopTicking();
+    this.starts += 1;
+    this.host.onDue(result);
     this.session = null;
     this.host.save(null);
     this.shown = '';
-    this.host.onComplete(sessionResult(session, now));
+    this.host.onComplete(result);
     // Unless the next one was started from there.
     if (!this.session) this.tick();
     return true;

@@ -18,7 +18,7 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 - **Focus and breaks in turn.** Pick `25 / 5`, `50 / 10` or `90 / 20`, or set your own lengths from 1 to 240 minutes and how many sessions come before a long break. The timer goes by the clock, so it stays right through sleep, a reload or a restart. Nothing starts by itself unless you turn that on.
 - **Something grows.** Each session grows from a seed into a small pixel tree. If you end one early you can **Keep going**, **Log** the minutes so far, or **Abandon** it, which leaves a withered plant in the garden and logs no time. Click a plant to see its time, length, task and subject.
 - **Today's tasks beside the timer.** Pin an open task from `## Big 3` or `## To-Do`, tick it off, or add a new one, all in your note. With the [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin on, ticking goes through it, so done dates and repeats work.
-- **Logged once.** A finished or logged session adds its hours to `deepWorkHours` on the day it ended. With a `#subject` and the **Study** section on, it also adds a line such as `- 50m #dsa Graphs` there. If you then tick off that same task and it has its own time, such as `1h #dsa Graphs`, the Review counts what was timed and not both.
+- **Logged once.** A finished or logged session adds its hours to `deepWorkHours` on the day it ended. With a `#subject` and the **Study** section on, it also adds a line such as `- 50m #dsa Graphs` there. If you then tick off that same task and it has its own time, such as `1h #dsa Graphs`, the Review counts what was timed and not both. `deepWorkHours` goes in steps of 0.05 h, so 50 minutes is 0.85 h there; the lines and the garden keep the exact minutes. A session that can't be written down, or that Obsidian closes on, waits on your device and is finished later, once.
 - **Quiet sounds, off by default.** Rain, brown noise or a warm drone while the room is open, and a soft bell at the end of a session. They are made on your device, with no audio files and no downloads.
 - **Softer notes.** Cards, spacing and type are calmer in the daily note, the reviews, the sidebar and the dialogs, in dark and in Light Paper.
 
@@ -241,7 +241,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~271 KB, zero runtime dependencies)
+npm run build      # production main.js (~276 KB, zero runtime dependencies)
 ```
 
 ## License

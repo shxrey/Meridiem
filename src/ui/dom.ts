@@ -1,7 +1,10 @@
 import { Notice } from 'obsidian';
+import { putBack, type CaptureQueue } from '../core/capture';
 import { isDecimalField, parseInput } from '../core/daily';
+import { localDay } from '../core/dates';
+import { oneLine } from '../core/markdown';
 import { formatNumber } from '../core/metrics';
-import type { AccentPalette, NumberField } from '../types';
+import type { AccentPalette, IsoDate, NumberField } from '../types';
 
 let names = 0;
 
@@ -85,6 +88,32 @@ export function offerRetry(problem: string, retry: () => void): void {
     button.addEventListener('click', retry); // Any click on a notice also closes it.
   });
   new Notice(message, 0);
+}
+
+/**
+ * Clears a field at once, so the next thought can be typed while this one is saved. If saving fails
+ * the text goes back, or stays in a notice when there is something new in the field. Resolves with
+ * whether it was saved.
+ */
+export function sendField(
+  queue: CaptureQueue,
+  field: HTMLInputElement | HTMLTextAreaElement,
+  add: (text: string, day: IsoDate) => Promise<void>,
+): Promise<boolean> {
+  const text = oneLine(field.value);
+  field.value = '';
+  field.focus();
+  if (text === '') return Promise.resolve(true);
+  return queue.send(
+    localDay(new Date()),
+    (day) => add(text, day),
+    (error, retry) => {
+      console.error('Meridiem: could not add', error);
+      const problem = `Meridiem couldn't add “${text}”.`;
+      if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
+      else offerRetry(problem, retry);
+    },
+  );
 }
 
 interface NumberInputOptions {

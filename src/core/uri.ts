@@ -125,6 +125,16 @@ export function parseMeridiemUri(
   return { error: `Unknown Meridiem action "${action}".` };
 }
 
+/** There is something in the property that adding to it would replace. */
+export class NotANumber extends Error {}
+
+/** The number a property holds, or `null` for a blank one. Throws when it holds something else. */
+export function heldNumber(raw: Readonly<Record<string, unknown>>, field: NumberField): number | null {
+  const current = readDaily(raw)[field];
+  if (current === null && (raw[field] ?? '') !== '') throw new NotANumber(`The ${field} property is not a number`);
+  return current;
+}
+
 /**
  * The property to write for a logged number, or nothing when adding it would pass the limit. Throws
  * when there is something to add to that isn't a number, because writing would replace it.
@@ -134,9 +144,6 @@ export function metricPatch(
   { field, value, mode }: Pick<LogMetric, 'field' | 'value' | 'mode'>,
 ): Record<string, unknown> {
   if (mode === 'set') return { [field]: value };
-  const held = raw[field] ?? '';
-  const current = readDaily(raw)[field];
-  if (current === null && held !== '') throw new Error(`The ${field} property is not a number`);
-  const total = fitField((current ?? 0) + value, field);
+  const total = fitField((heldNumber(raw, field) ?? 0) + value, field);
   return total === null ? {} : { [field]: total };
 }
