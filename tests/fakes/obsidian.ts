@@ -46,10 +46,15 @@ export class Plugin {
   registerEvent(): void {}
   registerDomEvent(): void {}
   registerInterval(): void {}
+  register(): void {}
   addSettingTab(): void {}
   addRibbonIcon(): void {}
 }
 
+export class Scope {
+  register(): void {}
+}
+export class Component {}
 export class ItemView {}
 export class MarkdownRenderChild {}
 export class MarkdownView {}
@@ -57,6 +62,7 @@ export class Modal {}
 export class PluginSettingTab {}
 export class Setting {}
 export const Keymap = {};
+export const MarkdownRenderer = {};
 export const Platform = {};
 export const editorInfoField = {};
 export const editorLivePreviewField = {};

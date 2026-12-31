@@ -12,6 +12,18 @@ Most daily-journal setups glue five or six plugins together and paste a hundred 
 
 Meridiem is one self-contained plugin with zero runtime dependencies. Every view, chart, modal, and timer runs cleanly around your files — uninstall it and you still have crisp, readable Markdown.
 
+## New in `0.3.1`
+
+- **A card for the journal.** The morning and evening prompts under `## Journal` show as one card that matches the Check-in, in Live Preview and in Reading view. Click an answer to write it, fold **Morning** or **Evening** away, and undo as usual. The note keeps plain `- **Prompt:** answer` lines. If a list has anything else in it, such as a nested line, that part stays an ordinary list.
+- **A setup guide** for new vaults: pick a starter profile, dark or Light Paper, and download the wallpapers. It never opens by itself if you already have Meridiem settings or daily notes. **Settings → Re-open setup guide** brings it back.
+- **Themes stay out.** Community themes and global CSS snippets no longer change the headings, links, tags, text or buttons in Meridiem's notes, reviews, sidebar and dialogs, and Meridiem's own styles stay inside them. Callouts, the page margins and the small icon behind web links in Reading view still follow your theme.
+- **Works beside the Tasks plugin.** The Big 3 numbers keep their look in Reading view when [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) is on.
+
+| | |
+| :---: | :---: |
+| ![The journal card, dark and in Light Paper](docs/screenshots/v031-journal-card.png) | ![The setup guide](docs/screenshots/v031-onboarding.png) |
+| ![The same note under a loud theme, before and after](docs/screenshots/v031-themeproof.png) | ![The journal card and the setup guide on a phone](docs/screenshots/v031-phone.png) |
+
 ## What's in `0.3.0`
 
 ### Daily Note & HUD
@@ -125,13 +137,13 @@ Off until you turn on **Pictures** in Settings or pick the **Full** profile.
 1. Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) from Obsidian's community plugins.
 2. Run **BRAT: Add a beta plugin** and enter `shxrey/meridiem`.
 3. Enable **Meridiem** in **Settings → Community plugins**.
-4. In Meridiem's settings, press **Download** next to *Built-in wallpapers*.
+4. Pick a starter profile and a look in the setup guide, and press **Download** there for the wallpapers.
 
 ### By hand
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/shxrey/meridiem/releases) into `<your vault>/.obsidian/plugins/meridiem/`.
 2. Enable **Meridiem** in **Settings → Community plugins**.
-3. Press **Download** in its settings, or copy `assets/wallpapers/` from this repository into the plugin's folder.
+3. Press **Download** in the setup guide or in its settings, or copy `assets/wallpapers/` from this repository into the plugin's folder.
 
 Then click the sunset icon in the ribbon, or run **Meridiem: Open today's note**.
 
@@ -182,7 +194,7 @@ dayRating:
 ## Privacy
 
 No accounts, no telemetry, nothing sent anywhere. Network calls only occur when you explicitly click:
-1. **Settings → Download** (fetches the 7 wallpapers from this GitHub repo), or
+1. **Download**, in the setup guide or in Settings (fetches the 7 wallpapers from this GitHub repo), or
 2. **Meal modal → Analyze or Estimate** (only once you've set up a provider in Settings). The photo and description go to the one provider you chose, and nowhere else:
    - **Google Gemini**, with your own API key. The key stays in Obsidian's secret storage on that device, never in your vault or `data.json`. Needs Obsidian 1.11.4 or newer. Note: on Gemini's free tier, Google's terms permit using submitted photos/prompts to improve its products, so photograph food only (no faces, screens, or papers).
    - **The server address you entered**, such as Ollama on your own computer.
@@ -199,7 +211,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~218 KB, zero runtime dependencies)
+npm run build      # production main.js (~234 KB, zero runtime dependencies)
 ```
 
 ## License

@@ -165,6 +165,14 @@ export class MeridiemSettingTab extends PluginSettingTab {
   override display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    new Setting(containerEl)
+      .setName('Setup guide')
+      .setDesc('Pick a starter profile, dark or light paper, and the built-in wallpapers in one place.')
+      .addButton((button) =>
+        button
+          .setButtonText('Re-open setup guide')
+          .onClick(() => this.plugin.openSetup(false, () => this.display())),
+      );
     this.noteSettings(containerEl);
     this.sectionSettings(containerEl);
     this.appearanceSettings(containerEl);
@@ -399,16 +407,8 @@ export class MeridiemSettingTab extends PluginSettingTab {
       .addButton((button) =>
         button.setButtonText('Download').onClick(async () => {
           button.setDisabled(true).setButtonText('Downloading…');
-          try {
-            await wallpapers.downloadPack();
-            await this.plugin.repaint();
-            pack.settingEl.hide();
-            new Notice('Wallpapers downloaded.');
-          } catch (error) {
-            console.error('Meridiem: wallpaper download failed', error);
-            new Notice("The wallpapers couldn't be downloaded. Check your connection and try again.");
-            button.setDisabled(false).setButtonText('Download');
-          }
+          if (await this.plugin.downloadWallpapers()) pack.settingEl.hide();
+          else button.setDisabled(false).setButtonText('Download');
         }),
       );
     pack.settingEl.hide();

@@ -2,7 +2,7 @@ import { requireApiVersion, type App } from 'obsidian';
 
 const GEMINI_SECRET = 'meridiem-gemini-api-key';
 
-type DeviceKey = 'focus-session' | 'rollover-handled';
+type DeviceKey = 'focus-session' | 'rollover-handled' | 'setup-seen';
 
 /**
  * What belongs to this device and must never reach the vault's own files, where a sync service or a
@@ -10,6 +10,11 @@ type DeviceKey = 'focus-session' | 'rollover-handled';
  */
 export class DeviceStorage {
   constructor(private readonly app: App) {}
+
+  /** Without this, nothing could say that something was shown already. */
+  get canRemember(): boolean {
+    return requireApiVersion('1.8.7');
+  }
 
   get(key: DeviceKey): unknown {
     if (!requireApiVersion('1.8.7')) return null;
