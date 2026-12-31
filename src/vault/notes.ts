@@ -8,9 +8,11 @@ import {
   throwbackDates,
   type Throwback,
 } from '../core/dates';
+import { completeTask, logFocusLines, type FocusEntry } from '../core/focus';
 import { habitValue } from '../core/habits';
 import { addMealRow, readMealRows, type MealRow } from '../core/mealTable';
 import { habitStreak, type HabitStreak } from '../core/metrics';
+import { readSection } from '../core/markdown';
 import type { MealEntry } from '../core/nutrition';
 import type { Picture } from '../core/pictures';
 import { recurringTasksForDate, seedTasks } from '../core/recurring';
@@ -21,6 +23,7 @@ import {
   insertTodoLines,
   tasksToPull,
   type SectionDetails,
+  type UncheckedTask,
 } from '../core/rollover';
 import {
   computeRollup,
@@ -36,6 +39,11 @@ import { studyOn, type StudyEntry } from '../core/study';
 import { dayExcerpt, isDailyText, type DayExcerpt } from '../core/tasks';
 import type { DailyFrontmatter, IsoDate, MeridiemSettings } from '../types';
 import type { FrontmatterStore } from './store';
+
+/** The one thing Meridiem asks of the Tasks plugin. */
+interface TasksPlugin {
+  apiV1?: { executeToggleTaskDoneCommand?: (line: string, path: string) => string };
+}
 
 export interface ThrowbackNote extends Throwback {
   file: TFile;
@@ -194,6 +202,59 @@ export class DailyNotes {
     const file = await this.ensure(date);
     const text = await this.app.vault.process(file, (now) => insertBullet(now, 'Expenses', line));
     return extractSectionDetails(text).spent;
+  }
+
+  /** The Big 3 and To-Do rows that aren't ticked. A day without a note has none, and gets no note. */
+  async openTasks(date: IsoDate): Promise<UncheckedTask[]> {
+    const file = this.find(date);
+    return file ? (await this.details(file)).unchecked : [];
+  }
+
+  /** Ticks a task off where it stands. Returns `false` when it isn't open there any more. */
+  async completeTask(date: IsoDate, task: UncheckedTask): Promise<boolean> {
+    const file = this.find(date);
+    if (!file) return false;
+    let worked = false;
+    await this.app.vault.process(file, (text) => {
+      const next = completeTask(text, task, this.tasksPlugin(file));
+      worked = next !== null;
+      return next ?? text;
+    });
+    return worked;
+  }
+
+  /** How the Tasks plugin ticks a line, when it is there: with a date, and the next one of a repeat. */
+  private tasksPlugin(file: TFile): ((line: string) => string) | undefined {
+    const { plugins } = this.app as { plugins?: { plugins?: Record<string, TasksPlugin | undefined> } };
+    const api = plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;
+    if (!api?.executeToggleTaskDoneCommand) return undefined;
+    return (line) => {
+      try {
+        return String(api.executeToggleTaskDoneCommand!(line, file.path));
+      } catch (error) {
+        console.error('Meridiem: the Tasks plugin could not tick a task', error);
+        return line;
+      }
+    };
+  }
+
+  /** The lines under a note's Focus heading. */
+  async focusLines(date: IsoDate): Promise<string[]> {
+    const file = this.find(date);
+    return file ? readSection(await this.app.vault.cachedRead(file), 'focus') : [];
+  }
+
+  /** Adds a session to the parts of a note that keep it, if there are any. */
+  async logFocus(date: IsoDate, entry: FocusEntry, to: { study: boolean; focus: boolean }): Promise<void> {
+    if (logFocusLines('', entry, to) === '') return; // Nothing to write, so no note either.
+    await this.app.vault.process(await this.ensure(date), (text) => logFocusLines(text, entry, to));
+  }
+
+  /** Adds lines that were written down elsewhere under Focus, all of them or none. */
+  async appendFocus(date: IsoDate, lines: readonly string[]): Promise<void> {
+    await this.app.vault.process(await this.ensure(date), (text) =>
+      lines.reduce((now, line) => insertBullet(now, 'Focus', line.replace(/^- /, '')), text),
+    );
   }
 
   /** Writes the sections turned on in settings that a day's note doesn't have, and names them. */

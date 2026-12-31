@@ -13,6 +13,7 @@ export interface AlmanacHost {
   loadRange(dates: readonly IsoDate[]): Promise<Map<IsoDate, DayRecord>>;
   getStreak(date: IsoDate): HabitStreak;
   openCapture(): void;
+  openFocusRoom(): Promise<void>;
   openReview(period?: ReviewPeriod, anchor?: IsoDate): Promise<void>;
   saveSnapshot(summary: PeriodSummary): Promise<void>;
   exportData(format: 'csv' | 'json', summary: PeriodSummary): Promise<void>;
@@ -61,6 +62,11 @@ export abstract class AlmanacView extends ItemView {
     return Promise.resolve();
   }
 
+  /** Puts the page on screen. One with fields to type in changes only the parts that differ. */
+  protected paint(draw: () => void): void {
+    redraw(this.contentEl, draw);
+  }
+
   /** Skips a hidden page, unless it was just asked to show something else (`always`). */
   async refresh(always = false): Promise<void> {
     if (!always && this.drawn !== '' && !this.contentEl.isShown()) return;
@@ -76,7 +82,7 @@ export abstract class AlmanacView extends ItemView {
       const next = JSON.stringify([content, width]);
       if (next === this.drawn) return;
       this.drawn = next;
-      redraw(this.contentEl, draw);
+      this.paint(draw);
     } catch (error) {
       console.error('Meridiem: could not load', this.getViewType(), error);
     }

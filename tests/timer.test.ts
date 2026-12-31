@@ -16,6 +16,7 @@ import {
 describe('createTimerState', () => {
   it('creates an idle snapshot clamped to 1..240 minutes', () => {
     expect(createTimerState(25)).toEqual({
+      phase: 'focus',
       status: 'idle',
       durationSeconds: 1500,
       remainingSeconds: 1500,
@@ -24,6 +25,7 @@ describe('createTimerState', () => {
     expect(createTimerState(0).durationSeconds).toBe(60);
     expect(createTimerState(500).durationSeconds).toBe(14_400);
     expect(createTimerState(Number.NaN).durationSeconds).toBe(1500);
+    expect(createTimerState(5, 'short')).toMatchObject({ phase: 'short', durationSeconds: 300 });
   });
 });
 
@@ -68,6 +70,7 @@ describe('focus sessions', () => {
     const paused = pauseSession(started, T0 + 10 * MIN);
     expect(focusedMs(paused, T0 + 500 * MIN)).toBe(10 * MIN);
     expect(sessionSnapshot(paused, T0 + 500 * MIN)).toEqual({
+      phase: 'focus',
       status: 'paused',
       durationSeconds: 3000,
       remainingSeconds: 2400,
@@ -82,18 +85,25 @@ describe('focus sessions', () => {
   it('knows when the focus really ended, however late it is noticed', () => {
     const started = startSession(50, T0);
     const nextMorning = T0 + 600 * MIN;
-    expect(sessionResult(started, nextMorning)).toEqual({ seconds: 3000, endedAt: T0 + 50 * MIN });
+    const always = { phase: 'focus', plannedSeconds: 3000, startedAt: T0 };
+    expect(sessionResult(started, nextMorning)).toEqual({ ...always, seconds: 3000, endedAt: T0 + 50 * MIN });
     const paused = pauseSession(started, T0 + 20 * MIN);
-    expect(sessionResult(paused, nextMorning)).toEqual({ seconds: 1200, endedAt: T0 + 20 * MIN });
+    expect(sessionResult(paused, nextMorning)).toEqual({ ...always, seconds: 1200, endedAt: T0 + 20 * MIN });
     const resumed = resumeSession(paused, T0 + 60 * MIN);
-    expect(sessionResult(resumed, nextMorning)).toEqual({ seconds: 3000, endedAt: T0 + 90 * MIN });
-    expect(sessionResult(resumed, T0 + 61 * MIN)).toEqual({ seconds: 1260, endedAt: T0 + 61 * MIN });
+    expect(sessionResult(resumed, nextMorning)).toEqual({ ...always, seconds: 3000, endedAt: T0 + 90 * MIN });
+    expect(sessionResult(resumed, T0 + 61 * MIN)).toEqual({ ...always, seconds: 1260, endedAt: T0 + 61 * MIN });
   });
 
   it('reads back what was saved and rejects anything else', () => {
     const session = pauseSession(startSession(25, T0), T0 + MIN);
     expect(readSession(JSON.parse(JSON.stringify(session)))).toEqual(session);
     expect(readSession({ ...session, running: 'yes' })?.running).toBe(false);
+    const rest = startSession(10, T0, 'long');
+    expect(readSession(rest)).toEqual(rest);
+    expect(readSession({ ...rest, phase: 'short' })?.phase).toBe('short');
+    // From before there were breaks.
+    const { phase: _phase, startedAt: _startedAt, ...old } = session;
+    expect(readSession(old)).toEqual({ ...old, phase: 'focus', startedAt: T0 });
     for (const damaged of [
       null,
       'text',

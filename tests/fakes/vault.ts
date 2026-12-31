@@ -4,7 +4,6 @@ import MeridiemPlugin from '../../src/main';
 import type { MeridiemSettings } from '../../src/types';
 import type { AlmanacHost } from '../../src/ui/almanacView';
 import type { CaptureHost } from '../../src/ui/captureModal';
-import type { FocusTimer } from '../../src/ui/timer';
 import { Notice, TFile, type Plugin } from './obsidian';
 
 type Values = Record<string, unknown>;
@@ -120,7 +119,7 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
     broken,
     paths: () => [...files.keys()],
     notices: Notice.shown,
-    timer: () => (plugin as unknown as { timer: FocusTimer }).timer,
+    timer: () => plugin.focus.timer,
     /** What the Review and the sidebar are given to work with. */
     host: (plugin as unknown as { buildAlmanacHost: () => AlmanacHost }).buildAlmanacHost(),
     /** What Quick capture saves with. */

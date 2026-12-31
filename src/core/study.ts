@@ -16,10 +16,13 @@ export interface StudyEntry extends SubjectTime {
   words: string;
   /** When the block in the schedule is, which is only a plan. `null` for time that was logged. */
   planned: TimeSpan | null;
+  /** Written the way a focus session is: whole minutes, the subject, then the task it was for. */
+  isTimed?: true;
 }
 
 /** Where a tag and a time together say what the time went to. Study comes first: it is the log. */
 const LOGS: readonly LineRole[] = ['study-row', 'big3-row', 'todo-row'];
+const TIMED = /^\s*[-*+] \d+m #/;
 const UNTICKED = /^\s*[-*+] \[[^xX]\]/;
 const TAGS = /(?:^|\s)#([\p{L}\p{N}\p{M}_/-]*[\p{L}\p{M}_/-][\p{L}\p{N}\p{M}_/-]*)/gu;
 /** `1.5h`, `2 hours`, `90m`, `1h30` or `1h 30m`. */
@@ -28,7 +31,7 @@ const DURATION =
 /** A line's bullet, box and Big 3 number. */
 const MARKER = /^\s*[-*+] (?:\[.\] )?(?:\*\*\d+\*\*)?/;
 /** The dates the Tasks plugin keeps in a task. Any other date is part of what someone wrote. */
-const TASK_DATES =
+export const TASK_DATES =
   /[➕✅❌📅📆🗓🛫⏳⌛]\uFE0F?\s*\d{4}-\d{2}-\d{2}|[[(](?:created|completion|cancelled|due|scheduled|start)::\s*\d{4}-\d{2}-\d{2}\s*[\])]/gu;
 
 function readDuration(line: string): number | null {
@@ -40,7 +43,7 @@ function readDuration(line: string): number | null {
 }
 
 /** The first tag. `#task` is how the Tasks plugin marks a task, not something to study. */
-function readSubject(line: string): string | undefined {
+export function readSubject(line: string): string | undefined {
   const tags = [...line.matchAll(TAGS)].map((match) => match[1]!.replace(/\/+$/, '').toLowerCase());
   return tags.find((tag) => tag !== '' && tag !== 'task');
 }
@@ -64,7 +67,8 @@ export function readStudy(line: string, role: LineRole | null): StudyEntry | nul
   const minutes = readDuration(line) ?? (block ? block.end - block.start : 0);
   if (minutes <= 0 || minutes > DAY) return null;
   const planned = isPlan && block ? { start: block.start, end: block.end } : null;
-  return { subject, minutes, role, words: readWords(line), planned };
+  const isTimed = role === 'study-row' && TIMED.test(line);
+  return { subject, minutes, role, words: readWords(line), planned, ...(isTimed && { isTimed }) };
 }
 
 /** Adds up time by subject, the most first. Nothing is rounded here, so the parts make up the total. */
@@ -86,6 +90,14 @@ const isSameSession = (a: StudyEntry, b: StudyEntry): boolean =>
   (a.words.includes(b.words) || b.words.includes(a.words));
 
 /**
+ * A task with a time that focus sessions were timed for. What was measured says more than what the
+ * task was meant to take, so once it is ticked it adds nothing to them.
+ */
+const wasTimed = (task: StudyEntry, entries: readonly StudyEntry[]): boolean =>
+  task.words.trim() !== '' &&
+  entries.some(({ isTimed, subject, words }) => isTimed && subject === task.subject && words.startsWith(task.words));
+
+/**
  * A session written under Study is often a ticked task as well, and counts once. Two equal lines
  * in the same place are two sessions.
  */
@@ -94,6 +106,7 @@ function loggedSessions(entries: readonly StudyEntry[]): StudyEntry[] {
   for (const role of LOGS) {
     const elsewhere = [...sessions];
     for (const entry of entries.filter((item) => item.role === role)) {
+      if (role !== 'study-row' && wasTimed(entry, entries)) continue;
       const twin = elsewhere.findIndex((other) => isSameSession(other, entry));
       if (twin < 0) sessions.push(entry);
       else elsewhere.splice(twin, 1);

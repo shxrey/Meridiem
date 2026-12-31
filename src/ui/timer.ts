@@ -1,6 +1,5 @@
 import {
   createTimerState,
-  elapsedToHours,
   focusedMs,
   pauseSession,
   readSession,
@@ -10,13 +9,15 @@ import {
   startSession,
   type FocusResult,
   type FocusSession,
+  type Phase,
   type TimerSnapshot,
 } from '../core/timer';
 
 const TICK_INTERVAL_MS = 250;
 
 export interface FocusTimerHost {
-  defaultMinutes: () => number;
+  /** What would start next, for the time in which nothing is running. */
+  idle: () => { phase: Phase; minutes: number };
   /** Keeps the session on this device, or clears it with `null`. */
   save: (session: FocusSession | null) => void;
   onTick: (state: TimerSnapshot) => void;
@@ -40,8 +41,8 @@ export class FocusTimer {
     if (session) this.set(session);
   }
 
-  start(minutes = this.host.defaultMinutes()): void {
-    this.set(startSession(minutes, Date.now()));
+  start(minutes = this.host.idle().minutes, phase: Phase = 'focus'): void {
+    this.set(startSession(minutes, Date.now(), phase));
   }
 
   pause(): void {
@@ -53,24 +54,26 @@ export class FocusTimer {
     if (this.session && !this.session.running) this.set(resumeSession(this.session, Date.now()));
   }
 
-  cancel(): void {
-    this.set(null);
-  }
-
-  /** Logs the time so far. Returns `false` when there isn't a full minute to log. */
-  finishEarly(): boolean {
-    if (!this.session) return true;
+  /** Ends it early and says how far it got, or `null` when there was nothing left to end. */
+  stop(): FocusResult | null {
+    if (!this.session || this.completeIfDue()) return null;
     const result = sessionResult(this.session, Date.now());
     this.set(null);
-    if (elapsedToHours(result.seconds) === 0) return false;
-    this.host.onComplete(result);
-    return true;
+    return result;
   }
 
   getState(): TimerSnapshot {
-    return this.session
-      ? sessionSnapshot(this.session, Date.now())
-      : createTimerState(this.host.defaultMinutes());
+    if (this.session) return sessionSnapshot(this.session, Date.now());
+    const { phase, minutes } = this.host.idle();
+    return createTimerState(minutes, phase);
+  }
+
+  get isActive(): boolean {
+    return this.session !== null;
+  }
+
+  get startedAt(): number {
+    return this.session?.startedAt ?? Date.now();
   }
 
   /** Stops ticking. The saved session stays, so turning the plugin back on continues it. */
@@ -104,8 +107,13 @@ export class FocusTimer {
     const { session } = this;
     const now = Date.now();
     if (!session?.running || focusedMs(session, now) < session.durationMs) return false;
-    this.set(null);
+    this.stopTicking();
+    this.session = null;
+    this.host.save(null);
+    this.shown = '';
     this.host.onComplete(sessionResult(session, now));
+    // Unless the next one was started from there.
+    if (!this.session) this.tick();
     return true;
   }
 

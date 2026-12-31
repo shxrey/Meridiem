@@ -3333,7 +3333,7 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) .mr-sb-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -4214,5 +4214,671 @@ input.mr-setting-invalid {
 @media (max-width: 420px) {
   .mr-scope:not(#_) .mr-setup-profiles {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- Focus room ---------- */
+
+.mr-scope:not(#_).mr-room-view {
+  padding: 20px 20px 40px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  font-family: var(--mr-sans);
+  container: mr-room / inline-size;
+}
+
+/* Above the bar that floats over the end of the page there. */
+.is-phone .mr-scope:not(#_).mr-room-view {
+  padding-bottom: 110px;
+}
+
+.mr-scope:not(#_) .mr-room {
+  display: grid;
+  grid-template-areas:
+    'stage work'
+    'stage tasks'
+    'garden garden'
+    'options options';
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 16px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.mr-scope:not(#_) .mr-room > .mr-card {
+  min-width: 0;
+  padding: 18px 20px;
+}
+
+.mr-scope:not(#_) .mr-room .mr-room-stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 20px 24px;
+  overflow: hidden;
+  text-align: center;
+}
+
+.mr-scope:not(#_) .mr-room-work {
+  grid-area: work;
+}
+
+.mr-scope:not(#_) .mr-room-tasks {
+  grid-area: tasks;
+  display: flex;
+  flex-direction: column;
+}
+
+.mr-scope:not(#_) .mr-room-garden {
+  grid-area: garden;
+}
+
+.mr-scope:not(#_) .mr-room-options {
+  grid-area: options;
+}
+
+/* The scene is drawn in squares, so it takes whole colours and no soft edges. */
+.mr-scope:not(#_) .mr-scene {
+  display: block;
+  width: calc(100% + 40px);
+  margin: 0 -20px;
+  background: linear-gradient(transparent 30%, rgba(var(--mr-heat-rgb), 0.13));
+  shape-rendering: crispEdges;
+}
+
+.mr-scope:not(#_) .mr-scene-stars,
+.mr-scope:not(#_) .mr-scene .is-moon {
+  opacity: 0;
+  fill: var(--mr-ink);
+}
+
+.mr-scope:not(#_) .mr-scene .is-sun {
+  fill: var(--mr-accent);
+}
+
+.mr-scope:not(#_) .mr-scene[data-time='night'] {
+  background: linear-gradient(rgba(var(--mr-heat-rgb), 0.05), transparent);
+}
+
+.mr-scope:not(#_) .mr-scene[data-time='night'] .mr-scene-stars {
+  opacity: 0.4;
+}
+
+.mr-scope:not(#_) .mr-scene[data-time='night'] .is-moon {
+  opacity: 0.85;
+}
+
+.mr-scope:not(#_) .mr-scene[data-time='night'] .is-sun {
+  opacity: 0;
+}
+
+.mr-scope:not(#_) .mr-scene[data-status='paused'] .mr-scene-sun {
+  opacity: 0.45;
+}
+
+.mr-scope:not(#_) .mr-scene-far {
+  fill: rgba(var(--mr-heat-rgb), 0.12);
+}
+
+.mr-scope:not(#_) .mr-scene-near {
+  fill: color-mix(in srgb, var(--mr-moss) 20%, var(--mr-elevated));
+}
+
+.mr-scope:not(#_) .mr-scene-ground {
+  fill: color-mix(in srgb, var(--mr-moss) 32%, var(--mr-elevated));
+}
+
+.mr-scope:not(#_) .mr-scene :is(.mr-scene-sun, .mr-scene-stars, .is-sun, .is-moon) {
+  transition: opacity 900ms ease;
+}
+
+.mr-scope:not(#_) .mr-plant {
+  --mr-wood: color-mix(in srgb, var(--mr-accent) 42%, #4a4338);
+  shape-rendering: crispEdges;
+}
+
+.mr-scope:not(#_) .mr-plant-stem {
+  fill: var(--mr-wood);
+}
+
+.mr-scope:not(#_) .mr-plant-leaf {
+  fill: color-mix(in srgb, var(--mr-moss) 78%, #ffffff);
+}
+
+.mr-scope:not(#_) .mr-plant-shade {
+  fill: color-mix(in srgb, var(--mr-moss) 82%, #000000);
+}
+
+.mr-scope:not(#_) .mr-plant-bloom {
+  fill: color-mix(in srgb, var(--mr-accent) 85%, #ffffff);
+}
+
+.mr-scope:not(#_) .mr-plant.is-withered {
+  --mr-wood: color-mix(in srgb, var(--mr-dim) 80%, var(--mr-bg));
+}
+
+.mr-scope:not(#_) .mr-plant.is-withered :is(.mr-plant-leaf, .mr-plant-shade, .mr-plant-fallen) {
+  fill: color-mix(in srgb, var(--mr-dim) 62%, var(--mr-bg));
+}
+
+.mr-scope:not(#_) .mr-room-state {
+  margin-top: 20px;
+  color: var(--mr-accent-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mr-scope:not(#_) .mr-room-clock {
+  color: var(--mr-ink);
+  font-family: var(--mr-mono);
+  font-size: clamp(56px, 11cqw, 92px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+
+.mr-scope:not(#_) .mr-room-hint {
+  min-height: 20px;
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-scope:not(#_) .mr-room-rounds {
+  display: flex;
+  gap: 7px;
+  margin: 14px 0 20px;
+}
+
+.mr-scope:not(#_) .mr-room-round {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--mr-line-strong);
+}
+
+.mr-scope:not(#_) .mr-room-round.is-done {
+  background: var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) .mr-room-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.mr-scope:not(#_) .mr-room-buttons button.mr-btn {
+  min-width: 128px;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.mr-scope:not(#_) .mr-room-lengths {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 8px 24px;
+  margin-top: 14px;
+}
+
+.mr-scope:not(#_) .mr-room-length {
+  display: grid;
+  grid-template-columns: 1fr 52px auto;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+}
+
+.mr-scope:not(#_) .mr-room-length input.mr-room-input {
+  padding: 4px 8px;
+  text-align: end;
+  font-family: var(--mr-mono);
+}
+
+.mr-scope:not(#_) input.mr-room-input {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: max(34px, var(--mr-tap-s));
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--mr-radius-s);
+  background: var(--mr-well);
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  transition: box-shadow var(--mr-quick), background-color var(--mr-quick);
+}
+
+.mr-scope:not(#_) input.mr-room-input:focus {
+  box-shadow: 0 0 0 1.5px var(--mr-lit);
+  outline: none;
+}
+
+.mr-scope:not(#_) input.mr-room-input::placeholder {
+  color: var(--mr-dim);
+  opacity: 1;
+}
+
+.mr-scope:not(#_) .mr-room-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 8px 0 16px;
+}
+
+.mr-scope:not(#_) .mr-room-task-name {
+  color: var(--mr-ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mr-scope:not(#_) .mr-room-pinned-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.mr-scope:not(#_) .mr-room-blank {
+  padding: 6px 0;
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-scope:not(#_) .mr-room-field {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mr-scope:not(#_) .mr-room-box {
+  position: relative;
+  display: block;
+}
+
+.mr-scope:not(#_) .mr-room-box .mr-dim {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  color: var(--mr-dim);
+  font-size: 14px;
+  transform: translateY(-50%);
+}
+
+.mr-scope:not(#_) .mr-room-box .mr-dim + input.mr-room-input {
+  padding-left: 22px;
+}
+
+.mr-scope:not(#_) .mr-room-subjects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0 66px;
+}
+
+.mr-scope:not(#_) .mr-room-subjects:empty {
+  display: none;
+}
+
+.mr-scope:not(#_) button.mr-room-chip {
+  height: auto;
+  min-height: max(28px, var(--mr-tap-s));
+  max-width: 100%;
+  padding: 3px 11px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mr-well);
+  box-shadow: none;
+  color: var(--mr-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-room-chip:hover {
+  color: var(--mr-ink);
+}
+
+.mr-scope:not(#_) button.mr-room-chip[aria-pressed='true'] {
+  background: var(--mr-tint);
+  color: var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) .mr-room-work .mr-modal-hint {
+  margin-top: 14px;
+}
+
+.mr-scope:not(#_) .mr-room-queue {
+  flex: 1 1 auto;
+  max-height: 320px;
+  margin: 8px -8px;
+  padding: 0 8px;
+  overflow-y: auto;
+}
+
+.mr-scope:not(#_) .mr-room-task {
+  display: flex;
+  align-items: stretch;
+}
+
+.mr-scope:not(#_) .mr-room-task + .mr-room-task {
+  border-top: 1px solid var(--mr-line);
+}
+
+.mr-scope:not(#_) button:is(.mr-room-tick, .mr-room-pin) {
+  height: auto;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--mr-radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-room-tick {
+  flex: 0 0 44px;
+  justify-content: flex-start;
+  padding: 0 0 0 2px;
+}
+
+.mr-scope:not(#_) .mr-room-box-mark {
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--mr-dim);
+  border-radius: 5px;
+  transition: background-color var(--mr-quick), border-color var(--mr-quick);
+}
+
+.mr-scope:not(#_) button.mr-room-tick:hover .mr-room-box-mark {
+  border-color: var(--mr-moss);
+  background: color-mix(in srgb, var(--mr-moss) 30%, transparent);
+}
+
+.mr-scope:not(#_) button.mr-room-pin {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 6px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+  --icon-size: 14px;
+}
+
+.mr-scope:not(#_) button.mr-room-pin:hover {
+  background: var(--mr-well);
+}
+
+.mr-scope:not(#_) .mr-room-task-text {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.mr-scope:not(#_) .mr-room-pin .mr-badge {
+  flex: 0 0 auto;
+}
+
+.mr-scope:not(#_) .mr-room-pin .mr-icon {
+  margin-left: auto;
+  color: var(--mr-dim);
+}
+
+.mr-scope:not(#_) .mr-room-add {
+  display: flex;
+  gap: 6px;
+}
+
+.mr-scope:not(#_) .mr-room-garden-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.mr-scope:not(#_) .mr-room-garden-head .mr-muted {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope:not(#_) .mr-room-bed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 4px;
+  margin-top: 10px;
+}
+
+.mr-scope:not(#_) button.mr-room-plot {
+  width: 91px;
+  height: auto;
+  padding: 8px 4px 0;
+  border: 0;
+  border-bottom: 3px solid color-mix(in srgb, var(--mr-moss) 45%, var(--mr-elevated));
+  border-radius: var(--mr-radius-s) var(--mr-radius-s) 0 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-room-plot:hover {
+  background: var(--mr-well);
+}
+
+.mr-scope:not(#_) button.mr-room-plot[aria-pressed='true'] {
+  border-bottom-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+}
+
+.mr-scope:not(#_) .mr-room-plant {
+  display: block;
+  width: 75px;
+  height: 90px;
+}
+
+.mr-scope:not(#_) .mr-room-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 24px;
+  margin-top: 12px;
+  color: var(--mr-muted);
+  font-size: 13px;
+}
+
+.mr-scope:not(#_) .mr-room-detail:empty {
+  display: none;
+}
+
+.mr-scope:not(#_) .mr-room-detail .mr-mono {
+  color: var(--mr-ink);
+}
+
+.mr-scope:not(#_) .mr-room .mr-room-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 32px;
+}
+
+.mr-scope:not(#_) .mr-room-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mr-scope:not(#_) button.mr-room-switch {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-room-switch:active:not(:disabled) {
+  transform: none;
+}
+
+.mr-scope:not(#_) .mr-room-switch-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mr-scope:not(#_) .mr-room-switch-text .mr-muted {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.mr-scope:not(#_) .mr-room-knob {
+  position: relative;
+  width: 36px;
+  height: 21px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--mr-line-strong);
+  transition: background-color var(--mr-quick);
+}
+
+.mr-scope:not(#_) .mr-room-knob::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--mr-ink);
+  transition: transform var(--mr-quick);
+}
+
+.mr-scope:not(#_) button.mr-room-switch[aria-checked='true'] .mr-room-knob {
+  background: var(--mr-moss);
+}
+
+.mr-scope:not(#_) button.mr-room-switch[aria-checked='true'] .mr-room-knob::after {
+  background: #ffffff;
+  transform: translateX(15px);
+}
+
+.mr-scope:not(#_) .mr-end-row {
+  display: grid;
+  grid-template-columns: 75px minmax(0, 1fr);
+  align-items: end;
+  gap: 18px;
+}
+
+.mr-scope:not(#_) .mr-end-plant {
+  width: 75px;
+  height: 90px;
+  border-bottom: 3px solid color-mix(in srgb, var(--mr-moss) 45%, var(--mr-bg));
+}
+
+.mr-scope:not(#_) .mr-end-text {
+  margin: 0;
+  color: var(--mr-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.mr-scope:not(#_).mr-end-focus button.mr-btn {
+  min-height: 44px;
+}
+
+.mr-scope:not(#_).mr-end-focus button.mr-btn.is-danger {
+  margin-right: auto;
+  color: var(--mr-danger-ink);
+}
+
+@container mr-room (max-width: 760px) {
+  .mr-scope:not(#_) .mr-room {
+    grid-template-areas: 'stage' 'work' 'tasks' 'garden' 'options';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 12px;
+    --mr-tap-s: 44px;
+  }
+
+  .mr-scope:not(#_) .mr-room > .mr-card {
+    padding: 16px;
+  }
+
+  .mr-scope:not(#_) .mr-room .mr-room-stage {
+    padding: 0 16px 20px;
+  }
+
+  .mr-scope:not(#_) .mr-room .mr-room-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mr-scope:not(#_) .mr-room-queue {
+    max-height: none;
+  }
+
+  .mr-scope:not(#_) .mr-room-buttons {
+    width: 100%;
+  }
+
+  .mr-scope:not(#_) button.mr-room-plot {
+    width: 58px;
+  }
+
+  .mr-scope:not(#_) .mr-room-plant {
+    width: 50px;
+    height: 60px;
+  }
+
+  .mr-scope:not(#_) .mr-room-buttons button.mr-btn {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .mr-scope:not(#_) input.mr-room-input {
+    font-size: 16px; /* Anything smaller makes an iPhone zoom in on the field. */
+  }
+
+  .mr-scope:not(#_) .mr-room-lengths {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-scope:not(#_) .mr-scene :is(.mr-scene-sun, .mr-scene-stars, .is-sun, .is-moon),
+  .mr-scope:not(#_) input.mr-room-input,
+  .mr-scope:not(#_) .mr-room-box-mark,
+  .mr-scope:not(#_) .mr-room-knob,
+  .mr-scope:not(#_) .mr-room-knob::after {
+    transition: none;
   }
 }

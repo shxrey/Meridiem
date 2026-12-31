@@ -34,6 +34,7 @@ const ORDER = [
   'schedule',
   'todo',
   'study',
+  'focus',
   'scratchpad',
   'expenses',
   'journal',

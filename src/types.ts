@@ -54,6 +54,9 @@ export type NumberField =
 /** The parts of a daily note that can be turned on and off. */
 export type SectionId = 'schedule' | 'study' | 'expenses' | 'journal' | 'pictures';
 
+/** What plays while someone focuses in the focus room. */
+export type Soundscape = 'off' | 'rain' | 'brown' | 'drone';
+
 export type WallpaperMode = 'weekday' | 'daily-rotate';
 export type MeridiemTheme = 'dark' | 'light-paper';
 export type ReviewPeriod = 'week' | 'month' | 'year';
@@ -98,6 +101,16 @@ export interface MeridiemSettings {
   showRolloverPrompt: boolean;
   reviewFolder: string;
   defaultFocusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  /** How many focus sessions come before a long break. */
+  longBreakEvery: number;
+  /** Whether breaks and the focus after them start by themselves. */
+  autoStartPhases: boolean;
+  /** Whether each session also gets a line under the note's `## Focus`. */
+  logFocusHistory: boolean;
+  focusSound: Soundscape;
+  focusChime: boolean;
   mealPresets: MealPreset[];
   /** Whether each meal also gets a row in the note's `## Meals` table. */
   logMealHistory: boolean;

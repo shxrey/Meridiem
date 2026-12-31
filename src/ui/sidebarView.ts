@@ -238,6 +238,11 @@ export class MeridiemSidebarView extends AlmanacView {
       void this.host.openReview();
     });
 
+    const focusBtn = actions.createEl('button', { cls: 'mr-sb-action', attr: { type: 'button' } });
+    setIcon(focusBtn.createSpan({ cls: 'mr-icon' }), 'sprout');
+    focusBtn.createSpan({ text: 'Focus' });
+    focusBtn.addEventListener('click', () => void this.host.openFocusRoom());
+
     const captureBtn = actions.createEl('button', { cls: 'mr-sb-action is-primary', attr: { type: 'button' } });
     setIcon(captureBtn.createSpan({ cls: 'mr-icon' }), 'plus');
     captureBtn.createSpan({ text: 'Capture' });

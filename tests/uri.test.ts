@@ -191,14 +191,53 @@ describe('parseMeridiemUri', () => {
     });
   });
 
+  it('reads what a session is for', () => {
+    expect(parseMeridiemUri({ do: 'start-focus', subject: ' #DSA ', task: 'Graphs\n## Study' })).toEqual({
+      kind: 'start-focus',
+      minutes: null,
+      task: 'Graphs ## Study',
+      subject: 'dsa',
+    });
+    expect(parseMeridiemUri({ do: 'start-focus', subject: '2026' })).toHaveProperty('error');
+    expect(parseMeridiemUri({ subject: 'dsa' })).toHaveProperty('error');
+  });
+
+  it('parses log-focus, which needs its minutes', () => {
+    const log = (more: Record<string, string>) => parseMeridiemUri({ do: 'log-focus', ...more });
+    expect(log({ minutes: '45' })).toEqual({
+      kind: 'log-focus',
+      minutes: 45,
+      status: 'completed',
+      task: '',
+      subject: '',
+    });
+    expect(log({ minutes: '12.4', status: 'Abandoned', subject: 'os', task: 'Paging' })).toEqual({
+      kind: 'log-focus',
+      minutes: 12,
+      status: 'abandoned',
+      task: 'Paging',
+      subject: 'os',
+    });
+    const bad = [{}, { minutes: 'x' }, { minutes: '0' }, { minutes: '241' }];
+    for (const more of bad) expect(log(more as Record<string, string>)).toEqual({ error: 'Focus minutes must be between 1 and 240.' });
+    expect(log({ minutes: '5', status: 'done' })).toEqual({
+      error: 'Unknown status "done". Use completed or abandoned.',
+    });
+    expect(log({ minutes: '5', subject: '!!' })).toHaveProperty('error');
+  });
+
   it('parses start-focus with optional duration bounds', () => {
     expect(parseMeridiemUri({ do: 'start-focus' })).toEqual({
       kind: 'start-focus',
       minutes: null,
+      task: '',
+      subject: '',
     });
     expect(parseMeridiemUri({ do: 'start-focus', minutes: '45.4' })).toEqual({
       kind: 'start-focus',
       minutes: 45,
+      task: '',
+      subject: '',
     });
     expect(parseMeridiemUri({ do: 'start-focus', minutes: '0' })).toEqual({
       error: 'Focus minutes must be between 1 and 240.',

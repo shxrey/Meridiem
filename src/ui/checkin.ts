@@ -13,8 +13,9 @@ export interface TimerControls {
   start: () => void;
   pause: () => void;
   resume: () => void;
-  finishEarly: () => void;
-  cancel: () => void;
+  /** Asks what to do with a session that isn't over, or skips a break. */
+  end: () => void;
+  openRoom: () => void;
 }
 
 /** The evening controls under the note's `## Check-in` heading. */
@@ -35,8 +36,7 @@ export class CheckinPanel {
   private readonly timerRow: HTMLElement;
   private readonly timerReadout: HTMLElement;
   private readonly timerPrimary: HTMLButtonElement;
-  private readonly timerFinish: HTMLButtonElement;
-  private readonly timerCancel: HTMLButtonElement;
+  private readonly timerEnd: HTMLButtonElement;
 
   constructor(
     parent: HTMLElement | DocumentFragment,
@@ -74,34 +74,26 @@ export class CheckinPanel {
       cls: 'mr-timer-btn is-primary',
       attr: { type: 'button' },
     });
-    this.timerFinish = this.timerRow.createEl('button', {
+    this.timerEnd = this.timerRow.createEl('button', { cls: 'mr-timer-btn', attr: { type: 'button' } });
+    const room = this.timerRow.createEl('button', {
       cls: 'mr-timer-btn',
-      text: 'Log',
+      text: 'Open focus room',
       attr: { type: 'button' },
     });
-    this.timerCancel = this.timerRow.createEl('button', {
-      cls: 'mr-timer-btn',
-      text: 'Reset',
-      attr: { type: 'button' },
-    });
-    this.timerPrimary.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const state = timer.getState();
-      if (state.status === 'idle') timer.start();
-      else if (state.status === 'running') timer.pause();
+    const onPress = (button: HTMLElement, run: () => void): void =>
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        run();
+      });
+    onPress(this.timerPrimary, () => {
+      const { status } = timer.getState();
+      if (status === 'idle') timer.start();
+      else if (status === 'running') timer.pause();
       else timer.resume();
     });
-    this.timerFinish.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      timer.finishEarly();
-    });
-    this.timerCancel.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      timer.cancel();
-    });
+    onPress(this.timerEnd, timer.end);
+    onPress(room, timer.openRoom);
     this.updateTimer(timer.getState());
 
     const workout = this.group('Workout', 'mr-workout');
@@ -178,14 +170,14 @@ export class CheckinPanel {
   }
 
   updateTimer(state: TimerSnapshot): void {
-    const active = state.status !== 'idle';
+    const isBreak = state.phase !== 'focus';
     this.timerRow.dataset.status = state.status;
-    this.timerReadout.setText(formatCountdown(state.remainingSeconds));
+    this.timerReadout.setText(`${isBreak ? 'Break ' : ''}${formatCountdown(state.remainingSeconds)}`);
     this.timerPrimary.setText(
       state.status === 'idle' ? 'Start focus' : state.status === 'running' ? 'Pause' : 'Resume',
     );
-    this.timerFinish.toggle(active);
-    this.timerCancel.toggle(active);
+    this.timerEnd.setText(isBreak ? 'Skip' : 'End');
+    this.timerEnd.toggle(state.status !== 'idle');
   }
 
   private goal(el: HTMLElement, value: number | null, goal: number | null, unit: string): void {

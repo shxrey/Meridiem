@@ -2,7 +2,7 @@ import { requireApiVersion, type App } from 'obsidian';
 
 const GEMINI_SECRET = 'meridiem-gemini-api-key';
 
-type DeviceKey = 'focus-session' | 'rollover-handled' | 'setup-seen';
+type DeviceKey = 'focus-session' | 'focus-room' | 'focus-log' | 'rollover-handled' | 'setup-seen';
 
 /**
  * What belongs to this device and must never reach the vault's own files, where a sync service or a

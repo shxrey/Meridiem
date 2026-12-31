@@ -59,7 +59,7 @@ function readTimes(hour: string, minute?: string, half?: string, other?: string)
 }
 
 /** A link's name, and words without the marks that make them bold, struck out or code. */
-const plainText = (text: string): string =>
+export const plainText = (text: string): string =>
   text
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

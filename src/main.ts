@@ -7,13 +7,7 @@ import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
-import {
-  addDeepWork,
-  elapsedToHours,
-  formatCountdown,
-  type FocusResult,
-  type TimerSnapshot,
-} from './core/timer';
+import { addDeepWork, createTimerState, formatCountdown, type TimerSnapshot } from './core/timer';
 import { metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, foldParts, nudgeEditor, sectionDecorations } from './editor/sections';
@@ -26,6 +20,8 @@ import { QuickCaptureModal, type CaptureHost, type CaptureTab } from './ui/captu
 import { CheckinPanel, type TimerControls } from './ui/checkin';
 import { applyPalette } from './ui/dom';
 import { keepShortcutsOut } from './ui/fieldKeys';
+import { FocusDesk } from './ui/focusDesk';
+import { FOCUS_VIEW_TYPE, MeridiemFocusView } from './ui/focusView';
 import { NoteHeader } from './ui/header';
 import { Journals } from './ui/journals';
 import type { FieldActions } from './ui/hud';
@@ -34,7 +30,6 @@ import { Photos } from './ui/photos';
 import { MeridiemReviewView, REVIEW_VIEW_TYPE, type ReviewState } from './ui/reviewView';
 import { SetupModal, type SetupHost } from './ui/setupModal';
 import { MeridiemSidebarView, SIDEBAR_VIEW_TYPE } from './ui/sidebarView';
-import { FocusTimer } from './ui/timer';
 import { DeviceStorage } from './vault/device';
 import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
@@ -48,14 +43,14 @@ export default class MeridiemPlugin extends Plugin {
   device!: DeviceStorage;
   photos!: Photos;
   journals!: Journals;
+  focus!: FocusDesk;
   private store!: FrontmatterStore<TFile>;
-  private timer!: FocusTimer;
   private statusEl: HTMLElement | null = null;
   private readonly headers = new Map<MarkdownView, NoteHeader>();
   private readonly checkins = new Map<HTMLElement, { panel: CheckinPanel; file: TFile }>();
   private syncFrame = 0;
   /** Saves and settings reloads can still finish after the plugin is turned off. */
-  private unloaded = false;
+  unloaded = false;
   private today: IsoDate = localDay(new Date());
   /** What `checkPlans` last saw. */
   private study = '';
@@ -67,7 +62,7 @@ export default class MeridiemPlugin extends Plugin {
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
-      for (const type of [REVIEW_VIEW_TYPE, SIDEBAR_VIEW_TYPE]) {
+      for (const type of [REVIEW_VIEW_TYPE, SIDEBAR_VIEW_TYPE, FOCUS_VIEW_TYPE]) {
         for (const { view } of this.app.workspace.getLeavesOfType(type)) {
           if (view instanceof AlmanacView) void view.refresh();
         }
@@ -92,18 +87,15 @@ export default class MeridiemPlugin extends Plugin {
     this.journals = new Journals(this);
     this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, this.pluginDir);
 
-    this.timer = new FocusTimer({
-      defaultMinutes: () => this.settings.defaultFocusMinutes,
-      save: (session) => this.device.set('focus-session', session),
-      onTick: (state) => this.onTimerTick(state),
-      onComplete: (result) => void this.logFocus(result),
-    });
+    this.focus = new FocusDesk(this);
+    this.focus.watch((state) => this.onTimerTick(state));
     // Before anything else can start a session, which would overwrite the saved one.
-    this.timer.restore(this.device.get('focus-session'));
+    this.focus.restore();
 
     const almanacHost = this.buildAlmanacHost();
     this.registerView(REVIEW_VIEW_TYPE, (leaf) => new MeridiemReviewView(leaf, almanacHost));
     this.registerView(SIDEBAR_VIEW_TYPE, (leaf) => new MeridiemSidebarView(leaf, almanacHost));
+    this.registerView(FOCUS_VIEW_TYPE, (leaf) => new MeridiemFocusView(leaf, almanacHost, this));
 
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass('mr-status-item');
@@ -135,7 +127,7 @@ export default class MeridiemPlugin extends Plugin {
     this.unloaded = true;
     window.cancelAnimationFrame(this.syncFrame);
     this.refreshViews.cancel();
-    this.timer.destroy();
+    this.focus.destroy();
     this.closeModal();
     void this.store.flushAll();
     for (const view of [...this.headers.keys()]) this.removeHeader(view);
@@ -225,6 +217,15 @@ export default class MeridiemPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
     // Revealing alone leaves the keyboard, and the next day opened, in the tab behind it.
     this.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }
+
+  async openFocusRoom(): Promise<void> {
+    const { workspace } = this.app;
+    const existing = workspace.getLeavesOfType(FOCUS_VIEW_TYPE)[0];
+    const leaf = existing ?? workspace.getLeaf('tab');
+    if (!existing) await leaf.setViewState({ type: FOCUS_VIEW_TYPE, active: true });
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   async openSidebar(): Promise<void> {
@@ -460,19 +461,24 @@ export default class MeridiemPlugin extends Plugin {
           return;
         }
         case 'start-focus': {
-          this.timer.completeIfDue();
-          // Starting over would throw away focus that hasn't been logged yet.
-          const { status, remainingSeconds } = this.timer.getState();
-          if (status === 'idle') {
-            this.timer.start(action.minutes ?? undefined);
-            new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
+          const { timer } = this.focus;
+          timer.completeIfDue();
+          // Starting over would throw away focus that hasn't been logged yet. A break can go.
+          const { status, remainingSeconds } = timer.getState();
+          if (!this.focus.isFocusing) {
+            await this.focus.label(action);
+            this.focus.startFocus(action.minutes ?? undefined);
+            new Notice(`Focus timer started (${timer.getState().durationSeconds / 60} min).`);
             return;
           }
-          this.timer.resume();
+          timer.resume();
           const verb = status === 'paused' ? 'resumed' : 'is already running';
           new Notice(`Focus timer ${verb} (${formatCountdown(remainingSeconds)} left).`);
           return;
         }
+        case 'log-focus':
+          await this.focus.logElsewhere(action);
+          return;
       }
     } catch (error) {
       console.error('Meridiem: URI action failed', action, error);
@@ -492,15 +498,14 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   mountCheckin(file: TFile): HTMLElement {
+    const { focus } = this;
     const controls: TimerControls = {
-      getState: () => this.timer.getState(),
-      start: () => this.timer.start(),
-      pause: () => this.timer.pause(),
-      resume: () => this.timer.resume(),
-      finishEarly: () => {
-        if (!this.timer.finishEarly()) new Notice('Less than a minute, so nothing was logged.');
-      },
-      cancel: () => this.timer.cancel(),
+      getState: () => this.checkinTimer(),
+      start: () => focus.startFocus(),
+      pause: () => focus.timer.pause(),
+      resume: () => focus.timer.resume(),
+      end: () => (focus.isFocusing ? focus.confirmEnd() : focus.skipBreak()),
+      openRoom: () => void this.openFocusRoom(),
     };
     const panel = new CheckinPanel(createFragment(), this.actionsFor(file), controls);
     panel.update(this.notes.read(file), this.settings);
@@ -512,7 +517,13 @@ export default class MeridiemPlugin extends Plugin {
     this.checkins.delete(el);
   }
 
-  private whenReady(): Promise<void> {
+  /** The check-in and the command only ever start focus. A break that is due waits in the focus room. */
+  private checkinTimer(state = this.focus.timer.getState()): TimerSnapshot {
+    return state.status === 'idle' ? createTimerState(this.settings.defaultFocusMinutes) : state;
+  }
+
+  /** Resolves once the vault knows its files. */
+  whenReady(): Promise<void> {
     return new Promise((resolve) => this.app.workspace.onLayoutReady(resolve));
   }
 
@@ -538,6 +549,7 @@ export default class MeridiemPlugin extends Plugin {
       loadRange: (dates) => this.notes.loadRange(dates),
       getStreak: (date) => this.notes.streak(date),
       openCapture: () => this.openCapture('todo'),
+      openFocusRoom: () => this.openFocusRoom(),
       openReview: (period, anchor) => this.openReview(period, anchor),
       saveSnapshot: async (summary) => {
         try {
@@ -630,31 +642,20 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private onTimerTick(state: TimerSnapshot): void {
-    for (const { panel } of this.checkins.values()) panel.updateTimer(state);
+    for (const { panel } of this.checkins.values()) panel.updateTimer(this.checkinTimer(state));
     this.updateStatusBar(state);
   }
 
-  /** Adds focused time to the day it ended on, which after a night's sleep isn't today. */
-  private async logFocus({ seconds, endedAt }: FocusResult): Promise<void> {
-    const hours = elapsedToHours(seconds);
-    const day = localDay(new Date(endedAt));
-    try {
-      // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
-      await this.whenReady();
-      const file = await this.notes.ensure(day);
-      const { deepWorkHours } = await this.store.amend(file, (now) => ({
-        deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
-      }));
-      this.refresh();
-      const when = day === localDay(new Date()) ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
-      new Notice(`Focus complete: +${hours} h logged (${deepWorkHours} h ${when}).`);
-    } catch (error) {
-      console.error('Meridiem: could not log focus time', error);
-      new Notice(`Meridiem couldn't log ${hours} h of focus. Add it to Deep work by hand.`, 0);
-    }
+  /** Adds focused time to the day it ended on, and says what that day comes to. */
+  async addFocusHours(day: IsoDate, hours: number): Promise<number> {
+    const file = await this.notes.ensure(day);
+    const { deepWorkHours } = await this.store.amend(file, (now) => ({
+      deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
+    }));
+    return deepWorkHours;
   }
 
-  private updateStatusBar(timerState: TimerSnapshot = this.timer.getState()): void {
+  private updateStatusBar(timerState: TimerSnapshot = this.focus.timer.getState()): void {
     if (!this.statusEl) return;
     if (!this.settings.showStatusBar) {
       this.statusEl.hide();
@@ -662,7 +663,8 @@ export default class MeridiemPlugin extends Plugin {
     }
     this.statusEl.show();
     if (timerState.status !== 'idle') {
-      const prefix = timerState.status === 'paused' ? 'Paused ' : 'Focus ';
+      const what = timerState.phase === 'focus' ? 'Focus ' : 'Break ';
+      const prefix = timerState.status === 'paused' ? 'Paused ' : what;
       this.statusEl.setText(`${prefix}${formatCountdown(timerState.remainingSeconds)}`);
       this.statusEl.toggleClass('is-timer', true);
       return;
@@ -686,6 +688,12 @@ export default class MeridiemPlugin extends Plugin {
     const today = (): IsoDate => localDay(new Date());
     this.addRibbonIcon('sunset', "Open today's note", (event) => {
       void this.openDay(today(), event.ctrlKey || event.metaKey);
+    });
+    this.addRibbonIcon('sprout', 'Open focus room', () => void this.openFocusRoom());
+    this.addCommand({
+      id: 'open-focus-room',
+      name: 'Open focus room',
+      callback: () => void this.openFocusRoom(),
     });
     this.addCommand({
       id: 'open-today',
@@ -767,16 +775,16 @@ export default class MeridiemPlugin extends Plugin {
       id: 'toggle-focus-timer',
       name: 'Start or pause focus timer',
       callback: () => {
-        this.timer.completeIfDue();
-        const state = this.timer.getState();
-        if (state.status === 'idle') {
-          this.timer.start();
-          new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
-        } else if (state.status === 'running') {
-          this.timer.pause();
+        const { timer } = this.focus;
+        timer.completeIfDue();
+        if (!this.focus.isFocusing) {
+          this.focus.startFocus();
+          new Notice(`Focus timer started (${timer.getState().durationSeconds / 60} min).`);
+        } else if (timer.getState().status === 'running') {
+          timer.pause();
           new Notice('Focus timer paused.');
         } else {
-          this.timer.resume();
+          timer.resume();
           new Notice('Focus timer resumed.');
         }
       },
@@ -906,7 +914,8 @@ export default class MeridiemPlugin extends Plugin {
     this.refresh();
   }
 
-  private refresh(): void {
+  /** Brings everything on screen in line with the notes. */
+  refresh(): void {
     if (this.unloaded) return;
     for (const header of this.headers.values()) header.update();
     for (const { panel, file } of this.checkins.values()) {

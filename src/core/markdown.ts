@@ -36,6 +36,13 @@ export function findSection({ lines, end }: Prose, key: string): number {
   return found < end ? found : -1;
 }
 
+/** The lines of a `## Heading`'s section that can be seen, or none when there is no such heading. */
+export function readSection(text: string, key: string): string[] {
+  const prose = readProse(text.split(/\r?\n/));
+  const heading = findSection(prose, key);
+  return heading < 0 ? [] : prose.lines.slice(heading + 1, findSectionEnd(prose, heading));
+}
+
 /** Puts whole lines in front of line `at`. Every other line keeps the ending it had. */
 export function insertLines(text: string, at: number, added: readonly string[]): string {
   const eol = lineEnding(text);

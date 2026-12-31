@@ -128,6 +128,17 @@ describe('totals', () => {
     expect(day('', '- [x] 1h #dsa\n- [x] 1h #dsa', '- 1h #dsa')).toEqual([['dsa', 120]]);
   });
 
+  it('goes by what was timed for a task, and not by the time in the task as well', () => {
+    const day = (todo: string, ...study: string[]) =>
+      total(`## To-Do\n- [x] ${todo}\n\n## Study\n${study.map((row) => `- ${row}\n`).join('')}`);
+    expect(day('1h #dsa Graphs', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
+    expect(day('2h #dsa Graphs', '50m #dsa Graphs – BFS', '20m #dsa Graphs')).toEqual([['dsa', 70]]);
+    // Another task, another subject, or no words to know it by.
+    expect(day('1h #dsa Trees', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
+    expect(day('1h #os Graphs', '50m #dsa Graphs')).toEqual([['os', 60], ['dsa', 50]]);
+    expect(day('1h #dsa', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
+  });
+
   it('tells sessions apart by the order of their words, and by dates that are part of them', () => {
     const both = (todo: string, study: string) => total(`## To-Do\n- [x] ${todo}\n\n## Study\n- ${study}\n`);
     expect(both('1h #lang English to French', '1h #lang French to English')).toEqual([['lang', 120]]);
