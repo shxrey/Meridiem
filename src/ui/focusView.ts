@@ -9,6 +9,7 @@ import {
   focusTotals,
   formatMinutes,
   readFocusSettings,
+  readable,
   recentSubjects,
   taskLabel,
   type FocusEntry,
@@ -122,6 +123,7 @@ export class MeridiemFocusView extends AlmanacView {
     };
     this.registerDomEvent(this.contentEl, 'pointerdown', wake);
     this.registerDomEvent(this.contentEl, 'keydown', wake);
+    this.desk.remind();
     await super.onOpen();
   }
 
@@ -491,7 +493,7 @@ export class MeridiemFocusView extends AlmanacView {
     el.createSpan({ cls: 'mr-mono', text: `${at} · ${time}` });
     if (status !== 'completed') el.createSpan({ cls: 'mr-badge', text: STATUS_NAMES[status] });
     if (subject) el.createSpan({ cls: 'mr-badge is-rating', text: `#${subject}` });
-    el.createSpan({ text: text || 'No task' }).toggleClass('mr-muted', !text);
+    el.createSpan({ text: readable(text) || 'No task' }).toggleClass('mr-muted', !text);
   }
 
   private drawOptions(el: HTMLElement, settings: MeridiemSettings): void {

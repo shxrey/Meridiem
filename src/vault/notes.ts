@@ -9,11 +9,14 @@ import {
   type Throwback,
 } from '../core/dates';
 import {
+  clearReceipts,
   completeTask,
-  countLines,
+  lineReceipt,
   logFocusLines,
+  noteState,
   placeTasks,
-  type LineCount,
+  readFocusLine,
+  Unsure,
   type OpenTask,
   type PendingSession,
   type TickProblem,
@@ -48,10 +51,14 @@ import { dayExcerpt, isDailyText, type DayExcerpt } from '../core/tasks';
 import type { DailyFrontmatter, IsoDate, MeridiemSettings } from '../types';
 import type { FrontmatterStore } from './store';
 
-/** The one thing Meridiem asks of the Tasks plugin. */
+/** What Meridiem asks of the Tasks plugin: to tick a task, and which of its statuses mean done. */
 interface TasksPlugin {
+  loadData?: () => Promise<{ statusSettings?: { customStatuses?: { symbol?: unknown; type?: unknown }[] } } | null>;
   apiV1?: { executeToggleTaskDoneCommand?: (line: string, path: string) => string };
 }
+
+/** Long enough for all the notes of a year to be read with the same statuses. */
+const DONE_FOR_MS = 5000;
 
 export interface ThrowbackNote extends Throwback {
   file: TFile;
@@ -65,7 +72,10 @@ export class DailyNotes {
   /** The newest read of each note. Obsidian keeps the texts, so asking again costs next to nothing. */
   private readonly reads = new WeakMap<TFile, Promise<string>>();
   /** What each note's text says, kept until it is another text: a year view goes through 365 of them. */
-  private readonly sections = new WeakMap<TFile, { text: string; details: SectionDetails }>();
+  private readonly sections = new WeakMap<TFile, { text: string; done: string; details: SectionDetails }>();
+  /** The box marks that mean done besides `x`, as far as they are known. See `readDoneMarks`. */
+  doneMarks = '';
+  private marksAreRead: { until: number; marks: Promise<string> } | null = null;
 
   constructor(
     private readonly app: App,
@@ -231,10 +241,28 @@ export class DailyNotes {
     return problem;
   }
 
+  private tasks(): TasksPlugin | undefined {
+    const { plugins } = this.app as { plugins?: { plugins?: Record<string, TasksPlugin | undefined> } };
+    return plugins?.plugins?.['obsidian-tasks-plugin'];
+  }
+
+  /** The statuses someone made for done in the Tasks plugin, looked up again after a while. */
+  private readDoneMarks(): Promise<string> {
+    if (!this.marksAreRead || Date.now() >= this.marksAreRead.until) {
+      const read = async (): Promise<string> => {
+        const saved = await this.tasks()?.loadData?.();
+        const statuses = saved?.statusSettings?.customStatuses ?? [];
+        const isDone = statuses.filter(({ type }) => type === 'DONE').map(({ symbol }) => symbol);
+        return (this.doneMarks = isDone.filter((symbol) => typeof symbol === 'string').join(''));
+      };
+      this.marksAreRead = { until: Date.now() + DONE_FOR_MS, marks: read().catch(() => this.doneMarks) };
+    }
+    return this.marksAreRead.marks;
+  }
+
   /** How the Tasks plugin ticks a line, when it is there: with a date, and the next one of a repeat. */
   private tasksPlugin(file: TFile): ((line: string) => string) | undefined {
-    const { plugins } = this.app as { plugins?: { plugins?: Record<string, TasksPlugin | undefined> } };
-    const api = plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;
+    const api = this.tasks()?.apiV1;
     if (!api?.executeToggleTaskDoneCommand) return undefined;
     return (line) => {
       try {
@@ -255,24 +283,40 @@ export class DailyNotes {
 
   /**
    * Adds a session to the parts of a note that keep it, if there are any, and says whether it is
-   * under Focus now. `begin` hears which lines the note had right before it changes, and can still
-   * stop it by throwing. Given back as `seen`, they tell what an earlier try got done.
+   * under Focus now. `parts` is asked right before the note changes. `begin` hears the note's state
+   * at that moment, and can still stop it by throwing. Throws `Unsure` when an earlier try, which
+   * left that state as `seen`, may have got through.
    */
   async logFocus(
-    { day, entry, seen }: Pick<PendingSession, 'day' | 'entry' | 'seen'>,
-    to: { study: boolean; focus: boolean },
-    begin: (seen: LineCount) => void,
+    { id, day, entry, seen }: PendingSession,
+    parts: () => { study: boolean; focus: boolean },
+    begin: (seen: string) => void,
   ): Promise<boolean> {
-    if (!seen && logFocusLines('', entry, to) === '') return false; // Nothing to write, so no note either.
+    if (seen === undefined && logFocusLines('', entry, parts()) === '') return false; // So no note either.
+    const receipt = lineReceipt(id);
     let isKept = false;
     await this.app.vault.process(await this.ensure(day), (text) => {
-      const before = seen ?? countLines(text, entry);
-      begin(before);
-      const next = logFocusLines(text, entry, to, before);
-      isKept = countLines(next, entry).focus > before.focus;
-      return next;
+      if (text.includes(receipt)) {
+        isKept = text.split(/\r?\n/).some((line) => line.includes(receipt) && readFocusLine(line));
+        return text;
+      }
+      const to = parts();
+      isKept = to.focus;
+      const state = noteState(text);
+      if (seen !== undefined && seen !== state) throw new Unsure();
+      begin(state);
+      return logFocusLines(text, entry, to, receipt);
     });
     return isKept;
+  }
+
+  /** Takes a session's receipts out of its note, for the steps this device knows are done. */
+  async clearReceipts({ id, day }: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
+    const file = this.find(day);
+    if (!file) return;
+    const clear = (text: string): string => clearReceipts(text, id, done);
+    const text = await this.app.vault.read(file);
+    if (clear(text) !== text) await this.app.vault.process(file, clear);
   }
 
   /** Writes the sections turned on in settings that a day's note doesn't have, and names them. */
@@ -440,17 +484,17 @@ export class DailyNotes {
       });
       // A slow read can come in after a newer one, which says more.
       const latest = this.reads.get(file)!;
-      if (text !== null && latest === read) return this.detailsOf(file, text);
+      if (text !== null && latest === read) return this.detailsOf(file, text, await this.readDoneMarks());
       read = latest;
     }
   }
 
   /** Goes by the text and not by its time, which can be the same after a backup or a sync. */
-  private detailsOf(file: TFile, text: string): SectionDetails {
+  private detailsOf(file: TFile, text: string, done: string): SectionDetails {
     const known = this.sections.get(file);
-    if (known?.text === text) return known.details;
-    const details = extractSectionDetails(text);
-    this.sections.set(file, { text, details });
+    if (known?.text === text && known.done === done) return known.details;
+    const details = extractSectionDetails(text, done);
+    this.sections.set(file, { text, done, details });
     return details;
   }
 

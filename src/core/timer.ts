@@ -132,8 +132,9 @@ export function formatCountdown(seconds: number): string {
 }
 
 /**
- * Deep work is kept in steps of 0.05 h, like the numbers people type there, so a session can be up
- * to a minute and a half off in it. The lines under Study and Focus keep the exact minutes, and
+ * Deep work is kept in steps of 0.05 h, like the numbers people type there. No session counts less
+ * than one step, so one minute is logged as three, which is two too many. From three minutes on it
+ * is at most a minute and a half off. The lines under Study and Focus keep the exact minutes, and
  * the totals of the garden and of the hours by subject are made from those.
  */
 export function elapsedToHours(elapsedSeconds: number): number {

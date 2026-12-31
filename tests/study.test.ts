@@ -138,6 +138,8 @@ describe('totals', () => {
     expect(day('2h #dsa Graphs', '50m #dsa Graphs – BFS', '20m #dsa Graphs')).toEqual([['dsa', 70]]);
     // A task that only starts with the same words is another one.
     expect(day('1h #dsa Set 3', '25m #dsa Set 3 extensions')).toEqual([['dsa', 85]]);
+    expect(day('25m #dsa Set 3', '25m #dsa Set 3 extensions')).toEqual([['dsa', 50]]);
+    expect(day('25m #dsa Set 3', '25m #dsa Set 3 – extensions')).toEqual([['dsa', 25]]);
     for (const note of [' – extensions', ' — extensions', ' - extensions', ': extensions']) {
       expect(day('1h #dsa Set 3', `25m #dsa Set 3${note}`)).toEqual([['dsa', 25]]);
     }
@@ -150,6 +152,37 @@ describe('totals', () => {
     expect(day('1h #dsa Trees', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
     expect(day('1h #os Graphs', '50m #dsa Graphs')).toEqual([['os', 60], ['dsa', 50]]);
     expect(day('1h #dsa', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
+  });
+
+  it('takes a status of someone’s own for done when the Tasks plugin does', () => {
+    const entry = { subject: 'dsa', minutes: 60 };
+    expect(readStudy('- [d] 1h #dsa ✅ 2027-01-04', 'todo-row')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa [completion:: 2027-01-04]', 'todo-row')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa', 'todo-row', '✓d')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa', 'todo-row')).toBeNull();
+    for (const status of [' ', '/', '-', '<', '>']) {
+      expect(readStudy(`- [${status}] 1h #dsa ✅ 2027-01-04`, 'todo-row', status)).toBeNull();
+    }
+  });
+
+  it('never counts what a comment hides, however many lines it has', () => {
+    for (const [open, close] of [['<!--', '-->'], ['%%', '%%']] as const) {
+      expect(total(`## Study\n- 1h Draft ${open} #secret\n  2h #secret ${close}\n`)).toEqual([]);
+      expect(total(`## Study\n- Draft ${open} #secret\n2h #secret ${close}\n- 30m #os\n`)).toEqual([['os', 30]]);
+      expect(total(`## Study\n- 1h #law\n\n${open}\n- 2h #secret\n${close}\n\n- 30m #os\n`)).toEqual([['law', 60], ['os', 30]]);
+      expect(total(`## To-Do\n- [x] 1h #law Draft ${open} 5h #secret\n`)).toEqual([['law', 60]]);
+    }
+  });
+
+  it('reads a line with a thousand dashes without keeping every part of it', () => {
+    const line = (count: number): string => `- 25m #dsa Set${' – a'.repeat(count)}`;
+    const ends = [...readStudy(line(1000), 'study-row')!.taskEnds!];
+    expect(ends).toHaveLength(1001);
+    expect(ends.slice(0, 3)).toEqual([5, 7, 9]); // Just how long each one is.
+    const start = performance.now();
+    expect(readStudy(line(50_000), 'study-row')!.taskEnds!.size).toBe(50_001); // Gigabytes, as text.
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(total(`## To-Do\n- [x] 1h #dsa Set${' – a'.repeat(999)}\n\n## Study\n${line(1000)}\n`)).toEqual([['dsa', 25]]);
   });
 
   it('tells sessions apart by the order of their words, and by dates that are part of them', () => {

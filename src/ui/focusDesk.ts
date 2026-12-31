@@ -4,7 +4,8 @@ import {
   afterBreak,
   afterFocus,
   cleanSubject,
-  findTask,
+  findByWords,
+  findPinned,
   focusLine,
   isLive,
   loggedElsewhere,
@@ -15,6 +16,7 @@ import {
   readFocusLog,
   taskLabel,
   toEntry,
+  Unsure,
   type FocusCycle,
   type FocusEntry,
   type FocusLabel,
@@ -25,11 +27,11 @@ import {
   type TaskPlace,
   type TickProblem,
 } from '../core/focus';
-import { elapsedToHours, newId, type FocusResult, type TimerSnapshot } from '../core/timer';
+import { elapsedToHours, newId, readSession, sessionResult, type FocusResult, type TimerSnapshot } from '../core/timer';
 import { NotANumber, type MeridiemUriAction } from '../core/uri';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
-import { offerRetry } from './dom';
+import { offer, offerRetry } from './dom';
 import { EndFocusModal } from './endFocus';
 import { ringBell } from './sound';
 import { FocusTimer } from './timer';
@@ -39,8 +41,9 @@ const today = (): IsoDate => localDay(new Date());
 /** What a link asks for, which can leave out what the session is for. */
 type FocusLink = Extract<MeridiemUriAction, { kind: 'start-focus' | 'log-focus' }>;
 
-const placeOf = ({ section, nth, twins }: TaskPlace): TaskPlace => ({ section, nth, twins });
+const placeOf = ({ day, section, nth, twins }: TaskPlace): TaskPlace => ({ day, section, nth, twins });
 const NEW_DAY = 'It’s a new day, so that task is in yesterday’s note now.';
+const CANT_SAVE = 'This device can’t save anything';
 const TICK_PROBLEMS: Record<TickProblem, string> = {
   gone: 'That task has changed in today’s note, or there are more like it. Look at the list again.',
   status: 'The Tasks plugin has another status in between, so the task isn’t done yet. Change it in the note.',
@@ -57,6 +60,14 @@ export class FocusDesk {
   /** One thing at a time is written down, in the order it happened. */
   private queue: Promise<void> = Promise.resolve();
   private isRestoring = false;
+  /** Everything that still has something to write, for when Obsidian closes. */
+  private readonly busy = new Set<Promise<void>>();
+  /** The garden is being taken out of the note's care, which counts before it is saved. */
+  private isLeavingNote = false;
+  /** Whether it was said that this device can't save anything. */
+  private isFull = false;
+  /** What was already asked about sessions that may be in the note, and where. */
+  private readonly asked = new Map<string, Notice>();
   /** Tasks that are being ticked off right now. */
   private readonly ticking = new Set<string>();
   private readonly watchers = new Set<(state: TimerSnapshot) => void>();
@@ -64,27 +75,73 @@ export class FocusDesk {
   constructor(private readonly plugin: MeridiemPlugin) {
     this.timer = new FocusTimer({
       idle: () => ({ phase: this.state.next, minutes: this.minutes() }),
-      save: (session) => plugin.device.set('focus-session', session),
+      save: (session) => void this.store('focus-session', session),
       onTick: (state) => this.tell(state),
-      onDue: (result) => result.phase === 'focus' && this.keep(result, 'completed', this.cycle),
+      onDue: (result) => result.phase !== 'focus' || this.keep(result, 'completed', this.cycle),
       onComplete: (result) => this.finished(result),
     });
   }
 
   /** Picks up where this device left off. One that ran out meanwhile is logged. */
   restore(): void {
-    const { device } = this.plugin;
+    const { device, settings } = this.plugin;
+    const { logFocusHistory: isInNote } = settings;
     this.cycle = readCycle(device.get('focus-room'), today());
-    this.log = readFocusLog(device.get('focus-log'), today());
-    this.isRestoring = true;
-    this.timer.restore(device.get('focus-session'));
-    this.isRestoring = false;
+    // Sessions that were on their way into the note when Obsidian closed still go to their own day.
+    this.log = readFocusLog(device.get('focus-log'), today(), isInNote ? null : today());
+    if (isInNote) this.moveLines(this.log);
+    const session = readSession(device.get('focus-session'));
+    const ended = session && this.log.pending.find(({ id }) => id === session.id);
+    if (ended) {
+      // It was over, and only the countdown wasn't cleared any more.
+      this.store('focus-session', null);
+      const { cycle } = this;
+      const late = Date.now() - sessionResult(session, Date.now()).endedAt;
+      if (cycle.day !== today()) this.set(newCycle(today()));
+      else if (cycle.last === null) this.set({ ...afterFocus(cycle, ended.entry.status, settings, late), note: '' });
+    } else {
+      this.isRestoring = true;
+      this.timer.restore(session);
+      this.isRestoring = false;
+    }
     if (this.log.pending.length > 0) void this.flush();
   }
 
-  /** Resolves when what is being written now is written. Whatever can't start yet waits on the device. */
+  /** Resolves when nothing is left to write. Whatever can't start yet waits on the device. */
   async settled(): Promise<void> {
-    if (this.plugin.app.workspace.layoutReady) await this.queue;
+    if (!this.plugin.app.workspace.layoutReady) return;
+    while (this.busy.size > 0) await Promise.allSettled([...this.busy]);
+  }
+
+  private track(work: Promise<void>): Promise<void> {
+    this.busy.add(work);
+    const done = (): void => void this.busy.delete(work);
+    work.then(done, done);
+    return work;
+  }
+
+  /** Keeps something on this device, and says whether that worked. */
+  private store(...[key, value]: Parameters<MeridiemPlugin['device']['set']>): boolean {
+    if (this.plugin.unloaded) return false; // Another copy of the plugin can be at it by now.
+    try {
+      this.plugin.device.set(key, value);
+      this.isFull = false;
+      return true;
+    } catch (error) {
+      if (!this.isFull) {
+        console.error('Meridiem: could not save on this device', error);
+        new Notice('Meridiem can’t save on this device, so its focus sessions aren’t safe. Free up some space. It keeps trying.');
+      }
+      this.isFull = true;
+      return false;
+    }
+  }
+
+  /** Nothing about the log changes in memory that isn't saved. */
+  private commit(log: FocusLog): boolean {
+    if (!this.store('focus-log', log)) return false;
+    this.log = log;
+    return true;
   }
 
   /** Calls back whenever the countdown or the cycle changes. Returns how to stop that. */
@@ -140,10 +197,10 @@ export class FocusDesk {
 
   end(status: 'partial' | 'abandoned'): void {
     const label = this.cycle;
-    const result = this.timer.stop((ended) => {
-      if (ended.seconds >= 60) this.keep(ended, status, label);
-    });
-    if (!result) return; // It ran out while the question was on screen, and is logged in full.
+    this.isFull = false; // Someone pressed a button, so they hear of it again.
+    const result = this.timer.stop((ended) => ended.seconds < 60 || this.keep(ended, status, label));
+    // It ran out while the question was on screen, and is logged in full, or it couldn't be saved.
+    if (!result) return;
     if (result.seconds < 60) {
       this.set({ ...label, last: null });
       new Notice('Less than a minute in, so nothing was logged or planted.');
@@ -154,10 +211,15 @@ export class FocusDesk {
 
   /** Today's garden: what the note keeps, then what only this device does, or still has to write. */
   async garden(): Promise<FocusEntry[]> {
-    const kept = await this.plugin.notes.focusLines(today());
+    const read = (lines: readonly string[]): FocusEntry[] => lines.flatMap((line) => readFocusLine(line) ?? []);
+    const kept = read(await this.plugin.notes.focusLines(today()));
     const { day, lines, pending } = this.todaysLog();
-    const waiting = pending.filter((item) => item.day === day && !item.isPlaced).map(({ entry }) => entry);
-    return [...[...kept, ...lines].flatMap((line) => readFocusLine(line) ?? []), ...waiting];
+    const waiting = pending.filter(({ entry, seen, ...item }) => {
+      // One that was begun can be in the note already, whatever became of its words since.
+      const isThere = ({ at, minutes }: FocusEntry): boolean => at === entry.at && minutes === entry.minutes;
+      return item.day === day && !item.isPlaced && !(seen !== undefined && kept.some(isThere));
+    });
+    return [...kept, ...read(lines), ...waiting.map(({ entry }) => entry)];
   }
 
   /** Today's open tasks, and the one that is pinned. A pin on a task that is gone comes off. */
@@ -165,7 +227,8 @@ export class FocusDesk {
     await this.plugin.whenReady(); // Before that no note can be found, and every pin would come off.
     const open = await this.plugin.notes.openTasks(today());
     const { task, place } = this.state;
-    const pinned = task ? findTask(open, task, place) : null;
+    // One that only a link named is just words: looking for it again could find another.
+    const pinned = place ? findPinned(open, task, place) : null;
     if (task && !pinned && !this.isFocusing) this.pin(null);
     return { open, pinned };
   }
@@ -207,9 +270,28 @@ export class FocusDesk {
   }
 
   /** Turns the lines under Focus on or off. Today's sessions so far move into the note. */
-  async keepInNote(on: boolean): Promise<void> {
-    await this.plugin.saveSettings({ logFocusHistory: on });
-    if (on) await this.flush();
+  keepInNote(on: boolean): Promise<void> {
+    const change = async (): Promise<void> => {
+      this.isLeavingNote = !on;
+      try {
+        await this.plugin.saveSettings({ logFocusHistory: on });
+      } finally {
+        this.isLeavingNote = false;
+      }
+      if (on) await this.flush();
+    };
+    return this.track(change());
+  }
+
+  private get isInNote(): boolean {
+    return this.plugin.settings.logFocusHistory && !this.isLeavingNote;
+  }
+
+  /** Asks again about sessions that may be in the note, now that someone is looking. */
+  remind(): void {
+    for (const notice of this.asked.values()) notice.hide();
+    this.asked.clear();
+    if (this.log.pending.length > 0) void this.flush();
   }
 
   /**
@@ -219,7 +301,7 @@ export class FocusDesk {
    */
   async startFrom({ task, subject, minutes }: Extract<FocusLink, { kind: 'start-focus' }>): Promise<boolean> {
     const { generation } = this.timer;
-    const found = task ? findTask(await this.plugin.notes.openTasks(today()), task, null) : null;
+    const found = task ? findByWords(await this.plugin.notes.openTasks(today()), task) : null;
     if (this.plugin.unloaded || this.isFocusing || generation !== this.timer.generation) return false;
     const text = found?.text ?? task;
     // Saying nothing keeps what is pinned.
@@ -232,10 +314,11 @@ export class FocusDesk {
   }
 
   /** Logs time that was focused somewhere else and ended just now. */
-  logElsewhere({ task, subject, minutes, status }: Extract<FocusLink, { kind: 'log-focus' }>): Promise<void> {
+  async logElsewhere({ task, subject, minutes, status }: Extract<FocusLink, { kind: 'log-focus' }>): Promise<void> {
     const label = { task, subject: subject || taskLabel(task).subject, note: '' };
     const { entry, day } = loggedElsewhere(minutes, status, label, this.plugin.settings, Date.now());
-    return this.add(newId(), day, entry, minutes * 60);
+    if (!this.add(newId(), day, entry, minutes * 60)) throw new Error(CANT_SAVE);
+    await this.settled();
   }
 
   destroy(): void {
@@ -253,9 +336,9 @@ export class FocusDesk {
   }
 
   private set(cycle: FocusCycle): void {
-    if (this.plugin.unloaded) return; // Another copy of the plugin can have it by now.
+    if (this.plugin.unloaded) return;
     this.cycle = cycle;
-    this.plugin.device.set('focus-room', cycle);
+    this.store('focus-room', cycle);
     this.tell(this.timer.getState());
   }
 
@@ -284,22 +367,23 @@ export class FocusDesk {
     if (live && settings.autoStartPhases) this.begin(this.cycle.next);
   }
 
-  private keep(result: FocusResult, status: FocusStatus, label: FocusLabel): void {
+  private keep(result: FocusResult, status: FocusStatus, label: FocusLabel): boolean {
     // The subject can still be in its field, the way someone is typing it.
     const entry = toEntry(result, status, { ...label, subject: cleanSubject(label.subject) });
-    void this.add(result.id, localDay(new Date(result.endedAt)), entry, result.seconds);
+    return this.add(result.id, localDay(new Date(result.endedAt)), entry, result.seconds);
   }
 
-  /** Saves on this device that a session is over, and then writes it down. */
-  private add(id: string, day: IsoDate, entry: FocusEntry, seconds: number): Promise<void> {
-    const { pending } = this.todaysLog();
-    if (!pending.some((item) => item.id === id)) {
+  /** Saves on this device that a session is over, and then writes it down. Says whether it is safe. */
+  private add(id: string, day: IsoDate, entry: FocusEntry, seconds: number): boolean {
+    const log = this.todaysLog();
+    if (!log.pending.some((item) => item.id === id)) {
       const isAbandoned = entry.status === 'abandoned';
-      pending.push({ id, day, entry, hours: isAbandoned ? 0 : elapsedToHours(seconds) });
-      this.saveLog();
+      const item = { id, day, entry, hours: isAbandoned ? 0 : elapsedToHours(seconds) };
+      if (!this.commit({ ...log, pending: [...log.pending, item] })) return false;
       if (isAbandoned) new Notice(`Session abandoned after ${entry.minutes} min. It stands withered in the garden.`);
     }
-    return this.flush();
+    void this.flush();
+    return true;
   }
 
   /** Writes down everything that waits, with what is only on this device if the note is to have it. */
@@ -309,77 +393,93 @@ export class FocusDesk {
       // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
       await plugin.whenReady();
       if (plugin.unloaded) return;
-      if (plugin.settings.logFocusHistory) this.moveLines();
-      for (const item of [...this.log.pending]) await this.write(item);
+      if (this.isInNote) this.moveLines(this.todaysLog());
+      for (const { id } of this.log.pending) await this.write(id);
       plugin.refresh();
       await this.tasks();
     };
     this.queue = this.queue.then(run).catch((error) => console.error('Meridiem: could not log focus', error));
-    return this.queue;
+    return this.track(this.queue);
   }
 
-  /** Puts today's lines among what waits for the note, where they stay until it has them. */
-  private moveLines(): void {
-    const { day, lines, pending } = this.todaysLog();
+  /** Puts lines among what waits for the note, where they stay until it has them. */
+  private moveLines({ day, lines, pending }: FocusLog): void {
     const moving = lines.flatMap((line) => {
       const entry = readFocusLine(line);
       return entry ? [{ id: newId(), day, entry, hours: 0, isMoving: true }] : [];
     });
-    if (moving.length === 0) return;
-    this.log = { day, lines: [], pending: [...moving, ...pending] };
-    this.saveLog();
+    if (moving.length > 0) this.commit({ day, lines: [], pending: [...moving, ...pending] });
+  }
+
+  private pending(id: string): PendingSession | undefined {
+    return this.log.pending.find((item) => item.id === id);
+  }
+
+  private change(id: string, change: Partial<PendingSession>, lines: readonly string[] = []): boolean {
+    const log = this.todaysLog();
+    const pending = log.pending.map((item) => (item.id === id ? { ...item, ...change } : item));
+    return this.commit({ ...log, lines: [...log.lines, ...lines], pending });
+  }
+
+  /** Notes how far a session has got. Throws when that can't be saved, which stops the next step. */
+  private note(...change: Parameters<FocusDesk['change']>): void {
+    if (!this.change(...change)) throw new Error(CANT_SAVE);
+  }
+
+  /** Its lines are done. A plant that the note doesn't keep stays here for the day. */
+  private place(id: string, { day, entry }: PendingSession, isKept: boolean): boolean {
+    const isHere = !isKept && day === this.todaysLog().day;
+    return this.change(id, { isPlaced: true, seen: undefined }, isHere ? [`- ${focusLine(entry)}`] : []);
   }
 
   /**
    * Writes a session down: its hours, a line for its subject, and its plant. Each step is noted on
-   * this device before and after, so one that was cut off is neither lost nor done twice.
+   * this device before and after, and leaves a receipt in the note until then. So one that was cut
+   * off is neither lost nor done twice, and where that can't be told, someone is asked.
    */
-  private async write(item: PendingSession): Promise<void> {
+  private async write(id: string): Promise<void> {
     const { plugin } = this;
-    const { day, entry, hours, from, seen } = item;
-    const note = (change: Partial<PendingSession>): void => {
-      // By now another copy of the plugin can be at it.
-      if (plugin.unloaded) throw new Error('Meridiem was turned off');
-      Object.assign(item, change);
-      this.saveLog();
-    };
+    const item = this.pending(id);
+    if (!item) return;
+    const { day, entry, hours } = item;
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
     let problem: unknown = null;
+    /** Nothing was written now. What an earlier try got done is still to be found out. */
+    const failed = (error: unknown, before: Pick<PendingSession, 'from'> | Pick<PendingSession, 'seen'>): void => {
+      if (plugin.unloaded) return;
+      if (error instanceof Unsure) return this.ask(item, 'from' in before, error.held, when);
+      problem = error;
+      this.change(id, before); // If this can't be saved either, the next try finds out.
+    };
     if (hours > 0) {
       try {
-        const { total, isSure } = await plugin.addFocusHours(item, (held) => note({ from: held }));
-        note({ hours: 0, from: undefined });
+        const total = await plugin.addFocusHours(item, (from) => this.note(id, { from }));
+        this.note(id, { hours: 0, from: undefined });
         const what = entry.status === 'completed' ? 'Focus complete' : 'Focus logged';
-        new Notice(
-          isSure
-            ? `${what}: +${hours} h logged (${total} h ${when}).`
-            : `Deep work changed while a session of ${hours} h was being logged. Check that it is in the ${total} h ${when}.`,
-        );
+        new Notice(`${what}: +${hours} h logged (${total} h ${when}).`);
       } catch (error) {
-        problem = error;
-        // Nothing was written now. What an earlier try got done is still to be found out.
-        if (!plugin.unloaded) note({ from });
+        failed(error, { from: item.from });
       }
     }
     if (!item.isPlaced && !plugin.unloaded) {
-      const { logFocusHistory: focus, sections } = plugin.settings;
+      const parts = (): { study: boolean; focus: boolean } => ({
+        study: plugin.settings.sections.study && !item.isMoving,
+        focus: this.isInNote,
+      });
       try {
-        const to = { study: sections.study && !item.isMoving, focus };
-        const isKept = await plugin.notes.logFocus(item, to, (lines) => note({ seen: lines }));
-        const log = this.todaysLog();
-        if (!isKept && day === log.day) log.lines.push(`- ${focusLine(entry)}`);
-        note({ isPlaced: true, seen: undefined });
+        const isKept = await plugin.notes.logFocus(item, parts, (seen) => this.note(id, { seen }));
+        if (!this.place(id, item, isKept)) throw new Error(CANT_SAVE);
       } catch (error) {
-        problem = error;
-        if (!plugin.unloaded) note({ seen });
+        failed(error, { seen: item.seen });
       }
     }
     if (plugin.unloaded) return;
-    if (item.hours === 0 && item.isPlaced) {
-      this.log.pending = this.log.pending.filter((other) => other !== item);
-      this.saveLog();
+    try {
+      await this.finish(id);
+    } catch (error) {
+      problem ??= error;
     }
-    if (!problem) return;
+    if (!problem || plugin.unloaded) return;
     console.error('Meridiem: could not write a session down', problem);
     offerRetry(
       problem instanceof NotANumber
@@ -389,12 +489,46 @@ export class FocusDesk {
     );
   }
 
+  /** Takes the receipts of what is done out of the note, and lets go of a session that is all done. */
+  private async finish(id: string): Promise<void> {
+    const item = this.pending(id)!;
+    const done = { hours: item.hours === 0, lines: item.isPlaced === true };
+    await this.plugin.notes.clearReceipts(item, done);
+    if (!done.hours || !done.lines) return;
+    // A countdown that couldn't be cleared would start over once nobody knows that it ended.
+    const isLeft = readSession(this.plugin.device.get('focus-session'))?.id === id;
+    if (isLeft && !this.store('focus-session', null)) return;
+    const log = this.todaysLog();
+    this.commit({ ...log, pending: log.pending.filter((other) => other.id !== id) });
+  }
+
+  /** The note changed since a step was begun, so only someone who knows it can say if it was done. */
+  private ask({ id, entry, hours }: PendingSession, isHours: boolean, held: number | null, when: string): void {
+    const key = `${id} ${isHours ? 'hours' : 'lines'}`;
+    if (this.asked.has(key)) return;
+    const answer = (isThere: boolean) => (): void => {
+      const now = this.pending(id);
+      if (!now || (isHours ? now.from === undefined : now.seen === undefined)) return; // Answered before.
+      this.asked.delete(key);
+      if (isHours) this.change(id, isThere ? { hours: 0, from: undefined } : { from: undefined });
+      else if (isThere) this.place(id, now, this.isInNote);
+      else this.change(id, { seen: undefined });
+      void this.flush();
+    };
+    const question = offer(
+      isHours
+        ? `Obsidian closed while ${hours} h of focus was being added to deep work, and the note ${when} has changed since. Is it part of the ${held ?? 0} h there?`
+        : `Obsidian closed while a session was being added to the note ${when}, which has changed since. Is it there? ${focusLine(entry)}`,
+      [
+        ['No, add it', answer(false)],
+        ['Yes, it’s there', answer(true)],
+      ],
+    );
+    this.asked.set(key, question);
+  }
+
   private todaysLog(): FocusLog {
     if (this.log.day !== today()) this.log = { ...this.log, day: today(), lines: [] };
     return this.log;
-  }
-
-  private saveLog(): void {
-    if (!this.plugin.unloaded) this.plugin.device.set('focus-log', this.log);
   }
 }

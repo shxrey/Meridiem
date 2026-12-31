@@ -76,19 +76,20 @@ export function acceptDrops(
   });
 }
 
-/** A notice that stays until it is dealt with, with a way to try again. */
-export function offerRetry(problem: string, retry: () => void): void {
+/** A notice that stays until it is dealt with, with ways to do that. */
+export function offer(problem: string, choices: readonly [name: string, run: () => void][]): Notice {
   const message = createFragment((el) => {
     el.createDiv({ text: problem });
-    const button = el.createEl('button', {
-      cls: 'mr-notice-retry',
-      text: 'Try again',
-      attr: { type: 'button' },
-    });
-    button.addEventListener('click', retry); // Any click on a notice also closes it.
+    for (const [text, run] of choices) {
+      const button = el.createEl('button', { cls: 'mr-notice-retry', text, attr: { type: 'button' } });
+      button.addEventListener('click', run); // Any click on a notice also closes it.
+    }
   });
-  new Notice(message, 0);
+  return new Notice(message, 0);
 }
+
+export const offerRetry = (problem: string, retry: () => void): Notice =>
+  offer(problem, [['Try again', retry]]);
 
 /**
  * Clears a field at once, so the next thought can be typed while this one is saved. If saving fails

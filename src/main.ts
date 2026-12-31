@@ -4,7 +4,7 @@ import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
-import type { PendingSession } from './core/focus';
+import { RECEIPT_KEY, Unsure, readReceipts, type PendingSession } from './core/focus';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
@@ -62,6 +62,8 @@ export default class MeridiemPlugin extends Plugin {
   private hasNoSettings = false;
   /** Settings are saved one after another, each on top of the one before. */
   private saveChain: Promise<void> = Promise.resolve();
+  /** Changes to the settings that aren't saved yet, or are on their way. */
+  private readonly unsaved = new Set<Partial<MeridiemSettings>>();
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -78,7 +80,7 @@ export default class MeridiemPlugin extends Plugin {
   override async onload(): Promise<void> {
     this.device = new DeviceStorage(this.app);
     this.pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
-    await this.loadSettings();
+    await this.takeSettings(await this.loadData());
     const settings = (): MeridiemSettings => this.settings;
 
     this.store = new FrontmatterStore<TFile>({
@@ -142,7 +144,16 @@ export default class MeridiemPlugin extends Plugin {
 
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
-    await this.inTurn(() => this.loadSettings());
+    // Read at once: a save that is on its way has the old settings in it, and can land on these.
+    const external = this.loadData() as Promise<unknown>;
+    const mine = [...this.unsaved];
+    await this.inTurn(async () => {
+      const saved = await external;
+      await this.takeSettings(saved);
+      if (!saved || mine.length === 0) return;
+      this.settings = Object.assign({ ...this.settings }, ...mine) as MeridiemSettings;
+      await this.saveData(this.settings);
+    });
     if (this.modal instanceof SetupModal) {
       // Settings from another device came in: this isn't a new vault after all.
       if (this.modal.isFirstRun) this.closeModal();
@@ -183,12 +194,28 @@ export default class MeridiemPlugin extends Plugin {
     }
   }
 
-  /** Changes given here only count once they are saved, so none of them can be left half done. */
-  async saveSettings(changes: Partial<MeridiemSettings> = {}): Promise<void> {
-    await this.inTurn(async () => {
-      await this.saveData({ ...this.settings, ...changes });
-      Object.assign(this.settings, changes);
-    });
+  /**
+   * Changes given here only count once they are saved, so none of them can be left half done. They go
+   * on top of what the file has by then, which can be more than this device knows of.
+   */
+  async saveSettings(changes: Partial<MeridiemSettings>): Promise<void> {
+    const mine = { ...changes };
+    this.unsaved.add(mine);
+    try {
+      await this.inTurn(async () => {
+        const saved: unknown = await this.loadData();
+        const next = { ...(saved ? readSettings(saved) : this.settings), ...mine };
+        await this.saveData(next);
+        // The settings tab shows what is changed there at once. That has its turn after this.
+        const later = [...this.unsaved].filter((other) => other !== mine).flatMap(Object.keys);
+        Object.assign(this.settings, Object.fromEntries(Object.entries(next).filter(([key]) => !later.includes(key))));
+      });
+    } catch (error) {
+      for (const key of Object.keys(mine)) delete mine[key as keyof MeridiemSettings];
+      throw error;
+    } finally {
+      this.unsaved.delete(mine);
+    }
     this.hasNoSettings = false;
     this.redrawSections();
     this.sync();
@@ -470,14 +497,12 @@ export default class MeridiemPlugin extends Plugin {
           if (!focus.isFocusing) {
             const hasStarted = await focus.startFrom(action);
             if (this.unloaded) return;
-            if (hasStarted || !focus.isFocusing) {
-              new Notice(
-                hasStarted
-                  ? `Focus timer started (${timer.getState().durationSeconds / 60} min).`
-                  : 'The timer changed while that link was opening. Try it again.',
-              );
-              return;
-            }
+            new Notice(
+              hasStarted
+                ? `Focus timer started (${timer.getState().durationSeconds / 60} min).`
+                : 'The timer changed while that link was opening, so it was left as it is.',
+            );
+            return;
           }
           const { status, remainingSeconds } = timer.getState();
           timer.resume();
@@ -536,8 +561,7 @@ export default class MeridiemPlugin extends Plugin {
     return new Promise((resolve) => this.app.workspace.onLayoutReady(resolve));
   }
 
-  private async loadSettings(): Promise<void> {
-    const saved: unknown = await this.loadData();
+  private async takeSettings(saved: unknown): Promise<void> {
     // A file that can't be read, or not yet, also comes back as nothing.
     this.hasNoSettings = !saved && !(await this.app.vault.adapter.exists(`${this.pluginDir}/data.json`));
     this.settings = readSettings(saved);
@@ -656,26 +680,29 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   /**
-   * Adds focused time to the day it ended on, and says what that day comes to. `begin` hears what it
-   * was right before it changes, and can still stop it by throwing. A `from` of an earlier try that
-   * was cut off tells whether that one got through: then the note has something else by now.
+   * Adds focused time to the day it ended on, with a receipt, and says what that day comes to.
+   * `begin` hears what it was right before it changes, and can still stop it by throwing. Throws
+   * `Unsure` when an earlier try, which found `from`, may have got through.
    */
   async addFocusHours(
-    { day, hours, from }: PendingSession,
+    { id, day, hours, from }: PendingSession,
     begin: (from: number | null) => void,
-  ): Promise<{ total: number; isSure: boolean }> {
+  ): Promise<number> {
     const file = await this.notes.ensure(day);
-    let isSure = true;
-    const { deepWorkHours } = await this.store.amend(file, (now) => {
-      const held = heldNumber(now, 'deepWorkHours');
-      if (from !== undefined && held !== from) {
-        isSure = held === addDeepWork(from, hours);
-        return { deepWorkHours: held };
+    let total = 0;
+    await this.store.amend(file, (now) => {
+      const receipts = readReceipts(now[RECEIPT_KEY]);
+      if (receipts.includes(id)) {
+        total = readDaily(now).deepWorkHours ?? 0;
+        return {};
       }
+      const held = heldNumber(now, 'deepWorkHours');
+      if (from !== undefined && held !== from) throw new Unsure(held);
       begin(held);
-      return { deepWorkHours: addDeepWork(held, hours) };
+      total = addDeepWork(held, hours);
+      return { deepWorkHours: total, [RECEIPT_KEY]: [...receipts, id].join(' ') };
     });
-    return { total: deepWorkHours ?? 0, isSure };
+    return total;
   }
 
   private updateStatusBar(timerState: TimerSnapshot = this.focus.timer.getState()): void {

@@ -1303,6 +1303,7 @@
 /* Obsidian's notices are outside every view. */
 .mr-notice-retry {
   margin-top: 8px;
+  margin-inline-end: 8px;
 }
 
 /* ---------- Schedule, study and expenses ---------- */

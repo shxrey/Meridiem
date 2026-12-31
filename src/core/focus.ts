@@ -1,8 +1,8 @@
 import { clockTime, localDay } from './dates';
-import { lineEnding, oneLine, readSection } from './markdown';
+import { lineEnding, oneLine } from './markdown';
 import { insertBullet, taskKey, type UncheckedTask } from './rollover';
 import { plainText } from './schedule';
-import { NOTE_DASH, bareTask, readSubject, withoutComments, withoutDuration } from './study';
+import { NOTE_DASH, bareTask, readSubject, withoutComments, withoutDuration, withoutTags } from './study';
 import { classifyLines } from './tasks';
 import { readMinutes, type FocusResult, type Phase } from './timer';
 import type { IsoDate, MeridiemSettings, Soundscape } from '../types';
@@ -66,17 +66,18 @@ export interface FocusLabel {
 
 export type FocusStatus = 'completed' | 'partial' | 'abandoned';
 
-/** Which one a task is among those that say the same in its section: the `nth` of so many `twins`. */
+/**
+ * Which one a task is among those that say the same in its section: the `nth` of so many `twins`, in
+ * the note of its `day`.
+ */
 export interface TaskPlace {
+  day: IsoDate;
   section: UncheckedTask['section'];
   nth: number;
   twins: number;
 }
 
-/** An open task, and the day whose note it is in. */
-export interface OpenTask extends UncheckedTask, TaskPlace {
-  day: IsoDate;
-}
+export interface OpenTask extends UncheckedTask, TaskPlace {}
 
 /** Where someone is between focus and breaks. Kept on this device, for a day. */
 export interface FocusCycle extends FocusLabel {
@@ -101,6 +102,7 @@ export const newCycle = (day: IsoDate): FocusCycle => ({
   note: '',
 });
 
+const isDay = (value: unknown): value is IsoDate => /^\d{4}-\d\d-\d\d$/.test(String(value));
 const STATUSES: readonly FocusStatus[] = ['completed', 'partial', 'abandoned'];
 
 /** Reads a saved cycle back. Whatever can't be read starts over. */
@@ -114,7 +116,7 @@ export function readCycle(saved: unknown, today: IsoDate): FocusCycle {
     next: next === 'short' || next === 'long' ? next : 'focus',
     last: STATUSES.find((status) => status === last) ?? null,
     task: text(task),
-    place: place && [place.nth, place.twins].every(Number.isInteger) ? place : null,
+    place: place && isDay(place.day) && [place.nth, place.twins].every(Number.isInteger) ? place : null,
     subject: cleanSubject(text(subject)),
     note: text(note),
   };
@@ -157,6 +159,7 @@ export interface FocusEntry {
   planned: number;
   status: FocusStatus;
   subject: string;
+  /** The task and the note, written so that they are only text in Markdown. See `readable`. */
   text: string;
 }
 
@@ -185,17 +188,40 @@ export function taskLabel(text: string): { label: string; subject: string } {
   return { label, subject };
 }
 
+/** What starts HTML, a link, a picture, code or a formula. A backslash doesn't stop `%%`. */
+const escapeMarks = (text: string): string => text.replace(/%%+/g, '%').replace(/[\\<[`$]/g, '\\$&');
+
+/**
+ * A task can come from a link, and taking marks out of it can put others together, so this comes
+ * last. No tag is left either, because the one of the session is its subject, nor a web address.
+ */
+const escapeTask = (task: string): string =>
+  escapeMarks(withoutTags(` ${task}`).replace(/\s+/g, ' ').replace(/^[\s,.;:–-]+/, '').trim())
+    .replace(/:(?=\/\/)/g, '\\:')
+    .replace(/(www)\./gi, '$1\\.');
+
+/** Only someone in the room writes a note, so a link to another note stays one there. */
+const escapeNote = (note: string): string =>
+  note
+    .split(/(!?\[\[[^[\]\\<`$%]+\]\])/)
+    .map((part) => (/^\[\[.+\]\]$/.test(part) ? part : escapeMarks(part)))
+    .join('');
+
+/** The text of a session as someone would read it. */
+export const readable = (text: string): string => text.replace(/\\([\\<[`$#:.])/g, '$1');
+
 /**
  * What a session's line says it was for: the task first, then the note. How long the task was meant
  * to take stays out of it, next to how long the session took.
  */
 export const labelText = ({ task, note }: FocusLabel): string =>
   [
-    taskLabel(withoutDuration(bareTask(oneLine(task)))).label.replace(/^[\s,.;:–-]+/, ''),
-    withoutComments(oneLine(note)).trim(),
+    escapeTask(taskLabel(withoutDuration(bareTask(oneLine(task)))).label),
+    escapeNote(withoutComments(oneLine(note)).trim()),
   ]
     .filter(Boolean)
-    .join(NOTE_DASH);
+    .join(NOTE_DASH)
+    .replace(/^#/, '\\#');
 
 export function toEntry(result: Omit<FocusResult, 'id'>, status: FocusStatus, label: FocusLabel): FocusEntry {
   const planned = Math.round(result.plannedSeconds / 60);
@@ -209,18 +235,8 @@ export function toEntry(result: Omit<FocusResult, 'id'>, status: FocusStatus, la
   };
 }
 
-/**
- * Text from a link or a field, which can't turn into HTML, a web link, a picture, code or a formula.
- * A link to a note stays one: only the note field can have it, since a task is down to its words.
- */
-const escapeText = (text: string): string =>
-  text.replace(/(!?)\[\[[^[\]\\<`$]+\]\]|[\\<[`$]/g, (match, bang) =>
-    match.length > 1 && !bang ? match : match.replace(/[\\<[`$]/g, '\\$&'),
-  );
-const unescapeText = (text: string): string => text.replace(/\\([\\<[`$])/g, '$1');
-
 const withSubject = (time: string, { subject, text }: FocusEntry): string =>
-  [time, subject && `#${subject}`, escapeText(text)].filter(Boolean).join(' ');
+  [time, subject && `#${subject}`, text].filter(Boolean).join(' ');
 
 /** `14:05 50m #dsa Graphs`, `16:00 20/50m #dsa Trees` or `15:10 abandoned 12/50m #os Paging`. */
 export function focusLine(entry: FocusEntry): string {
@@ -242,7 +258,7 @@ export function readFocusLine(line: string): FocusEntry | null {
   const planned = Number(whole);
   const minutes = Number(part ?? whole);
   if (Number(hour) > 23 || planned !== readMinutes(planned) || minutes < 1 || minutes > planned) return null;
-  const text = rest!.trim();
+  const text = rest!.replace(RECEIPTS, '').trim();
   const tag = /^#(\S+)\s*/.exec(text);
   const subject = tag ? cleanSubject(tag[1]!) : '';
   return {
@@ -251,38 +267,68 @@ export function readFocusLine(line: string): FocusEntry | null {
     planned,
     status: left ? 'abandoned' : minutes < planned ? 'partial' : 'completed',
     subject,
-    text: unescapeText(subject ? text.slice(tag![0].length) : text),
+    text: subject ? text.slice(tag![0].length) : text,
   };
 }
 
-/** How many lines a note has that say the same as a session's. */
-export interface LineCount {
-  study: number;
-  focus: number;
-}
-
-export function countLines(text: string, entry: FocusEntry): LineCount {
-  const count = (key: string, line: string): number =>
-    readSection(text, key).filter((row) => row.trim() === `- ${line}`).length;
-  return { study: count('study', studyLine(entry)), focus: count('focus', focusLine(entry)) };
-}
-
 /**
- * What a finished session leaves in the note. Study only takes time that has a subject. A line that
- * was added since the note was like `before` is there already, and isn't added again.
+ * What a finished session leaves in the note. Study only takes time that has a subject. A `receipt`
+ * goes behind each line.
  */
 export function logFocusLines(
   text: string,
   entry: FocusEntry,
   { study, focus }: { study: boolean; focus: boolean },
-  before = countLines(text, entry),
+  receipt = '',
 ): string {
-  const now = countLines(text, entry);
-  let next = text;
-  if (study && entry.subject && entry.status !== 'abandoned' && now.study <= before.study) {
-    next = insertBullet(next, 'Study', studyLine(entry));
+  const isStudy = study && entry.subject && entry.status !== 'abandoned';
+  const next = isStudy ? insertBullet(text, 'Study', studyLine(entry) + receipt) : text;
+  return focus ? insertBullet(next, 'Focus', focusLine(entry) + receipt) : next;
+}
+
+/*
+ * A session is written in steps, and Obsidian can stop between any two of them. So each step leaves
+ * a receipt in the note, in the same write as what it stands for: the session's id. It is taken out
+ * as soon as this device has noted that the step is done, so a note only has one after a crash.
+ */
+
+/** Next to the hours, in the properties. Several devices can each have a receipt there. */
+export const RECEIPT_KEY = 'focusReceipt';
+/** Behind a line it is a comment, which isn't shown. */
+export const lineReceipt = (id: string): string => ` %%focus:${id}%%`;
+const RECEIPTS = / %%focus:[\w-]+%%/g;
+export const readReceipts = (held: unknown): string[] =>
+  typeof held === 'string' || typeof held === 'number' ? String(held).split(' ').filter(Boolean) : [];
+
+/** Takes out the receipts of steps that are done. */
+export function clearReceipts(text: string, id: string, { hours, lines }: { hours: boolean; lines: boolean }): string {
+  const next = lines ? text.replaceAll(lineReceipt(id), '') : text;
+  if (!hours) return next;
+  return next.replace(
+    /^(---\r?\n(?:(?!---|focusReceipt:).*\r?\n)*)focusReceipt:(.*)(\r?\n)/,
+    (_all, before: string, held: string, end: string) => {
+      const left = (held.match(/[\w-]+/g) ?? []).filter((other) => other !== id);
+      return left.length > 0 ? `${before}${RECEIPT_KEY}: ${left.join(' ')}${end}` : before;
+    },
+  );
+}
+
+/** Tells one state of a note's text from another, without its properties and anyone's receipts. */
+export function noteState(text: string): string {
+  const body = text.replace(/^---\r?\n(?:(?!---).*\r?\n)*---/, '').replace(RECEIPTS, '');
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < body.length; index += 1) hash = Math.imul(hash ^ body.charCodeAt(index), 0x01000193);
+  return `${body.length}-${hash >>> 0}`;
+}
+
+/**
+ * A step was begun, there is no receipt, and the note isn't what it was either. Someone may have
+ * changed it, here or on another device, before or after the step: only they can tell.
+ */
+export class Unsure extends Error {
+  constructor(readonly held: number | null = null) {
+    super('The note changed while a session was being written down');
   }
-  return focus && now.focus <= before.focus ? insertBullet(next, 'Focus', focusLine(entry)) : next;
 }
 
 /**
@@ -298,20 +344,49 @@ export interface PendingSession {
   hours: number;
   /** What deep work was when adding to it began. */
   from?: number | null;
-  /** The lines the note had when adding to them began. */
-  seen?: LineCount;
+  /** The state the note was in when adding lines to it began. */
+  seen?: string;
   /** Its lines are written, or it is among the lines on this device. */
   isPlaced?: boolean;
   /** Logged earlier. Only its line under Focus is on its way, from this device to the note. */
   isMoving?: boolean;
 }
 
-function readPending(saved: unknown): PendingSession[] {
-  const { id, day, entry, hours } = (saved ?? {}) as Partial<PendingSession>;
-  const isWhole =
-    typeof id === 'string' && typeof hours === 'number' && /^\d{4}-\d\d-\d\d$/.test(String(day)) &&
-    typeof entry?.text === 'string';
-  return isWhole && readFocusLine(`- ${focusLine(entry)}`) ? [saved as PendingSession] : [];
+const isAmount = (value: unknown): boolean => typeof value === 'number' && value >= 0 && value <= 24;
+const isFlag = (value: unknown): boolean => value === undefined || typeof value === 'boolean';
+
+function isEntry(saved: unknown): saved is FocusEntry {
+  const { at, minutes, planned, status, subject, text } = (saved ?? {}) as Partial<FocusEntry>;
+  return (
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(String(at)) &&
+    planned === readMinutes(planned) &&
+    Number.isInteger(minutes) &&
+    minutes! >= 1 &&
+    minutes! <= planned &&
+    STATUSES.includes(status!) &&
+    (status !== 'completed' || minutes === planned) &&
+    typeof subject === 'string' &&
+    subject === cleanSubject(subject) &&
+    typeof text === 'string' &&
+    text === oneLine(text)
+  );
+}
+
+/** Every part has to be what it should be, or writing it down could go wrong in ways of its own. */
+function isPending(saved: unknown): saved is PendingSession {
+  const { id, day, entry, hours, from, seen, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
+  return (
+    typeof id === 'string' &&
+    /^[\w-]+$/.test(id) &&
+    isDay(day) &&
+    isEntry(entry) &&
+    isAmount(hours) &&
+    (hours === 0 || (entry.status !== 'abandoned' && isMoving !== true)) &&
+    (from === undefined || from === null || Number.isFinite(from)) &&
+    (seen === undefined || typeof seen === 'string') &&
+    isFlag(isPlaced) &&
+    isFlag(isMoving)
+  );
 }
 
 /** Today's sessions while the note doesn't keep them. Yesterday's are gone, unless still `pending`. */
@@ -321,13 +396,17 @@ export interface FocusLog {
   pending: PendingSession[];
 }
 
-export function readFocusLog(saved: unknown, day: IsoDate): FocusLog {
+/** Without a `day`, the lines are taken for whatever day they are from. */
+export function readFocusLog(saved: unknown, today: IsoDate, day: IsoDate | null = today): FocusLog {
   const { day: from, lines, pending } = (saved ?? {}) as Partial<FocusLog>;
-  const kept = from === day && Array.isArray(lines) ? lines : [];
+  const isKept = isDay(from) && from === (day ?? from) && Array.isArray(lines);
+  const known = new Set<string>();
   return {
-    day,
-    lines: kept.filter((line) => typeof line === 'string'),
-    pending: Array.isArray(pending) ? pending.flatMap(readPending) : [],
+    day: isKept ? from : today,
+    lines: isKept ? lines.filter((line) => typeof line === 'string') : [],
+    pending: (Array.isArray(pending) ? pending : [])
+      .filter(isPending)
+      .filter(({ id }) => !known.has(id) && known.add(id)),
   };
 }
 
@@ -355,26 +434,33 @@ export function formatMinutes(minutes: number): string {
 
 /** Says of each open task which one it is, for the case that others say the same. */
 export function placeTasks(tasks: readonly UncheckedTask[], day: IsoDate): OpenTask[] {
-  return tasks.map((task, index) => {
-    const isTwin = ({ section, text }: UncheckedTask): boolean =>
-      section === task.section && taskKey(text) === taskKey(task.text);
-    const nth = tasks.slice(0, index).filter(isTwin).length;
-    return { ...task, day, nth, twins: tasks.filter(isTwin).length };
+  const counts = new Map<string, number>();
+  const counted = tasks.map((task) => {
+    const key = `${task.section} ${taskKey(task.text)}`;
+    const nth = counts.get(key) ?? 0;
+    counts.set(key, nth + 1);
+    return { task, key, nth };
   });
+  return counted.map(({ task, key, nth }) => ({ ...task, day, nth, twins: counts.get(key)! }));
 }
 
-/**
- * The task itself, or one with the same words, which is all that a link can know of it. `null` when
- * it is gone, and when it could be more than one.
- */
-export function findTask(open: readonly OpenTask[], text: string, place: TaskPlace | null): OpenTask | null {
+/** The very task that was pinned, or `null` when it isn't where it was, among as many like it. */
+export const findPinned = (open: readonly OpenTask[], text: string, place: TaskPlace): OpenTask | null =>
+  open.find(
+    ({ section, nth, twins, day, text: other }) =>
+      day === place.day &&
+      section === place.section &&
+      nth === place.nth &&
+      twins === place.twins &&
+      taskKey(other) === taskKey(text),
+  ) ?? null;
+
+/** The task a link means, which only has words to go by. `null` when it could be more than one. */
+export function findByWords(open: readonly OpenTask[], text: string): OpenTask | null {
   const words = (task: string): string => taskLabel(task).label.toLowerCase();
   const exact = open.filter((task) => taskKey(task.text) === taskKey(text));
   const alike = exact.length > 0 ? exact : open.filter((task) => words(text) && words(task.text) === words(text));
-  if (!place) return alike.length === 1 ? alike[0]! : null;
-  const isIt = ({ section, nth, twins }: TaskPlace): boolean =>
-    section === place.section && nth === place.nth && twins === place.twins;
-  return alike.find(isIt) ?? null;
+  return alike.length === 1 ? alike[0]! : null;
 }
 
 /** `gone` when a task isn't open where it was, and `status` when the Tasks plugin didn't finish it. */
@@ -396,8 +482,10 @@ export function completeTask(
   const pieces = text.split(/(\r?\n)/); // line, ending, line, ending, …, line
   const lines = pieces.filter((_, index) => index % 2 === 0);
   const roles = classifyLines(lines);
+  // Only the Big 3 have a number of their own. In a to-do it is part of what someone wrote.
+  const row = section === 'big3' ? /^(\s*[-*+] )\[ \] \*\*0?[1-3]\*\*(.*)$/s : /^(\s*[-*+] )\[ \] (.*)$/s;
   const alike = lines.flatMap((line, index) => {
-    const match = /^(\s*[-*+] )\[ \] (?:\*\*0?[1-3]\*\*)?(.*)$/s.exec(line);
+    const match = row.exec(line);
     const isAlike = match && roles[index] === `${section}-row` && taskKey(match[2]!) === taskKey(body);
     return isAlike ? [{ index, line, bullet: match[1]! }] : [];
   });

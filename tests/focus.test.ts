@@ -18,8 +18,13 @@ import {
   readFocusLine,
   readFocusLog,
   placeTasks,
-  findTask,
-  countLines,
+  findByWords,
+  findPinned,
+  clearReceipts,
+  lineReceipt,
+  noteState,
+  readable,
+  readReceipts,
   type OpenTask,
   readFocusSettings,
   readSoundscape,
@@ -124,9 +129,11 @@ describe('the focus cycle', () => {
     expect(readCycle(null, DAY)).toEqual(newCycle(DAY));
     expect(readCycle({ day: DAY, done: -1, next: 'x', last: 'x', task: 4, subject: '!' }, DAY)).toEqual(newCycle(DAY));
     expect(readCycle({ day: DAY, done: 1.5 }, DAY).done).toBe(0);
-    const place = { section: 'todo', nth: 1, twins: 2 };
+    const place = { day: DAY, section: 'todo', nth: 1, twins: 2 };
     expect(readCycle({ day: DAY, place }, DAY).place).toEqual(place);
-    expect(readCycle({ day: DAY, place: { nth: 'x' } }, DAY).place).toBeNull();
+    for (const damaged of [{ nth: 'x' }, { ...place, day: undefined }, { ...place, twins: 1.5 }]) {
+      expect(readCycle({ day: DAY, place: damaged }, DAY).place).toBeNull();
+    }
   });
 });
 
@@ -149,7 +156,9 @@ describe('what a session is for', () => {
     ['Gym 🔁 every week 📅 2027-01-05 ⏫', 'Gym', ''],
     ['Pay rent 🔼 🆔 ab12 ⛔ cd34,ef56 ➕ 2027-01-01 ^rent', 'Pay rent', ''],
     ['Call [priority:: high] home (repeat:: every day)', 'Call home', ''],
-    ['Draft %% not this %% now <!-- or this', 'Draft now or this', ''],
+    ['Draft %% not this %% now <!-- or this', 'Draft now', ''],
+    ['Draft <!-- #secret', 'Draft', ''],
+    ['Draft %% #secret', 'Draft', ''],
     ['Draft %%#secret%% letter #law', 'Draft letter', 'law'],
   ])('reads %s', (text, label, subject) => {
     expect(taskLabel(text)).toEqual({ label, subject });
@@ -187,33 +196,69 @@ describe('lines about sessions', () => {
     }
   });
 
-  it('keeps what looks like markup from becoming any, and reads it back as it was', () => {
-    for (const text of [
-      '<img src="https://example.org/pixel.png">',
-      '![x](https://example.org/pixel.png) and ![[private.png]]',
-      '[Click](https://example.org) `$= app.vault` $x$',
-      '\\<img src=x> C:\\dev \\\\',
-    ]) {
-      const line = focusLine(entry({ text }));
-      // Every sign that starts something has an odd number of backslashes in front of it.
-      for (const [, slashes] of line.matchAll(/(\\*)[<[`$]/g)) expect(slashes!.length % 2).toBe(1);
-      expect(studyLine(entry({ text }))).toBe(line.slice(6));
-      expect(readFocusLine(`- ${line}`)).toEqual(entry({ text }));
-    }
-    // A note can still point at another one.
-    const linked = entry({ text: 'Graphs – see [[Notes/BFS|BFS]] and [[<b>]]' });
-    expect(focusLine(linked)).toContain('see [[Notes/BFS|BFS]] and \\[\\[\\<b>]]');
-    expect(readFocusLine(`- ${focusLine(linked)}`)).toEqual(linked);
+  it.each([
+    '<img src="https://example.org/pixel.png">',
+    '![x](https://example.org/pixel.png) and ![[private.png]]',
+    '[Click](https://example.org) `$= app.vault` $x$',
+    '\\<img src=x> C:\\dev \\\\',
+    // Taking the marks out of these puts a link, a comment, a tag or an address together.
+    '[**[Other note]**] and !_[_[x.png]]',
+    'a %**% b %%% c',
+    'a #**b** #x#y #c#d #e',
+    '**#**x and *#y*',
+    'https:**//**example.org www**.**example.org HTTPS://example.org',
+  ])('keeps a task from becoming anything but text: %s', (task) => {
+    const text = labelText({ task, subject: 'dsa', note: '' });
+    // Every sign that starts something has an odd number of backslashes in front of it.
+    for (const [, slashes] of text.matchAll(/(\\*)[<[`$]/g)) expect(slashes!.length % 2).toBe(1);
+    expect(text).not.toMatch(/%%|(^|\s)#[a-z]|[^\\]:\/\/|www\./i);
+    // Read back and written again, it is still the same.
+    const line = focusLine(entry({ text }));
+    expect(studyLine(entry({ text }))).toBe(line.slice(6));
+    expect(focusLine(readFocusLine(`- ${line}`)!)).toBe(line);
   });
 
-  it('adds no line twice that is there since it began', () => {
+  it('shows a task as it reads', () => {
+    const text = labelText({ task: 'Set [3] of `C:\\dev` at https://example.org', subject: '', note: '' });
+    expect(readable(text)).toBe('Set [3] of C:\\dev at https://example.org');
+    expect(labelText({ task: '[**[Other note]**]', subject: '', note: '' })).toBe('\\[\\[Other note]]');
+  });
+
+  it('lets a note point at another one, and nothing else', () => {
+    const text = labelText({ task: 'Graphs', subject: '', note: 'see [[Notes/BFS|BFS]], ![[x.png]] and [[<b>]]' });
+    expect(text).toBe('Graphs – see [[Notes/BFS|BFS]], !\\[\\[x.png]] and \\[\\[\\<b>]]');
+    expect(readFocusLine(`- ${focusLine(entry({ text }))}`)).toEqual(entry({ text }));
+    expect(labelText({ task: '', subject: '', note: '#dsa' })).toBe('\\#dsa'); // It would be the subject.
+  });
+
+  it('puts receipts behind its lines, reads past them, and takes only its own out', () => {
     const both = { study: true, focus: true };
-    const note = '## Study\n- 50m #dsa Graphs\n';
-    const before = countLines(note, entry());
-    expect(before).toEqual({ study: 1, focus: 0 });
-    const once = logFocusLines(note, entry(), both, before);
-    expect(countLines(once, entry())).toEqual({ study: 2, focus: 1 });
-    expect(logFocusLines(once, entry(), both, before)).toBe(once);
+    const [mine, other] = [lineReceipt('a-1'), lineReceipt('b')];
+    const note = logFocusLines('---\nmood: 3\n---\n', entry(), both, mine);
+    expect(note).toContain('- 50m #dsa Graphs %%focus:a-1%%\n');
+    expect(readFocusLine(`- ${focusLine(entry())}${mine}`)).toEqual(entry());
+    expect(extractSectionDetails(note).study).toEqual(extractSectionDetails(note.replaceAll(mine, '')).study);
+    const two = note.replace('mood: 3', 'mood: 3\nfocusReceipt: a-1 b\nweight: 60').replace(`Graphs${mine}`, `Graphs${mine}${other}`);
+    expect(clearReceipts(two, 'a-1', { hours: false, lines: false })).toBe(two);
+    const cleared = clearReceipts(two, 'a-1', { hours: true, lines: true });
+    expect(cleared).toContain('mood: 3\nfocusReceipt: b\nweight: 60\n');
+    expect(cleared).toContain(`- 50m #dsa Graphs${other}\n`);
+    expect(cleared).not.toContain('a-1');
+    expect(clearReceipts(cleared, 'b', { hours: true, lines: true })).toBe(
+      logFocusLines('---\nmood: 3\nweight: 60\n---\n', entry(), both),
+    );
+    expect(clearReceipts('---\nfocusReceipt:\n---\n', 'a', { hours: true, lines: true })).toBe('---\n---\n');
+    // Only a property counts, not what someone wrote in the note.
+    const text = '---\r\nmood: 3\r\n---\r\nfocusReceipt: a\r\n';
+    expect(clearReceipts(text, 'a', { hours: true, lines: true })).toBe(text);
+    expect([readReceipts('a b'), readReceipts(12), readReceipts(null)]).toEqual([['a', 'b'], ['12'], []]);
+  });
+
+  it('knows the text of a note again, whatever its properties and receipts are', () => {
+    const note = '---\nmood: 3\n---\n## Study\n- 50m #dsa\n';
+    expect(noteState(note.replace('mood: 3', 'deepWorkHours: 4'))).toBe(noteState(note));
+    expect(noteState(note.replace('#dsa', `#dsa${lineReceipt('b')}`))).toBe(noteState(note));
+    expect(noteState(note.replace('50m', '51m'))).not.toBe(noteState(note));
   });
 
   it('turns a result into an entry', () => {
@@ -262,9 +307,38 @@ describe('lines about sessions', () => {
     expect(readFocusLog({ day: DAY, lines: 'x' }, DAY).lines).toEqual([]);
     expect(readFocusLog(null, DAY)).toEqual({ day: DAY, lines: [], pending: [] });
     // What still has to be written stays, whatever day it is, if it can be made sense of.
-    const item = { id: 'a', day: DAY, entry: entry({ text: '`<b>`' }), hours: 0.85, from: null };
-    const damaged = [null, 'x', { ...item, id: 1 }, { ...item, day: 'x' }, { ...item, hours: '1' }, { ...item, entry: null }, { ...item, entry: { at: 'x' } }];
-    expect(readFocusLog({ ...log, pending: [...damaged, item] }, '2027-01-09')).toEqual({ day: '2027-01-09', lines: [], pending: [item] });
+    const item = { id: 'a', day: DAY, entry: entry({ text: 'x' }), hours: 0.85, from: null, seen: '4-12', isPlaced: false };
+    expect(readFocusLog({ ...log, pending: [item] }, '2027-01-09')).toEqual({ day: '2027-01-09', lines: [], pending: [item] });
+    // One that is there twice would be written twice.
+    expect(readFocusLog({ ...log, pending: [item, { ...item, hours: 0 }] }, DAY).pending).toEqual([item]);
+  });
+
+  it.each<[string, object]>([
+    ['an id', { id: 1 }],
+    ['an id that is one word', { id: 'a b' }],
+    ['a day', { day: 'x' }],
+    ['hours', { hours: '1' }],
+    ['hours within a day', { hours: 25 }],
+    ['a finite number of hours', { hours: NaN }],
+    ['an entry', { entry: null }],
+    ['a time', { entry: entry({ at: '9:5' }) }],
+    ['whole minutes', { entry: entry({ minutes: 4.5, status: 'partial' }) }],
+    ['no more minutes than planned', { entry: entry({ minutes: 60 }) }],
+    ['all its minutes, if it was completed', { entry: entry({ minutes: 20 }) }],
+    ['a status', { entry: entry({ status: 'x' as never }) }],
+    ['no hours for what was given up', { entry: entry({ status: 'abandoned' }) }],
+    ['no hours for what only moves', { isMoving: true }],
+    ['a clean subject', { entry: entry({ subject: '#dsa os' }) }],
+    ['text', { entry: entry({ text: 4 as never }) }],
+    ['one line of text', { entry: entry({ text: 'a\n## Focus' }) }],
+    ['what deep work was', { from: '1' }],
+    ['the state of the note', { seen: {} }],
+    ['a yes or no', { isPlaced: {} }],
+    ['a yes or no here, too', { isMoving: 1 }],
+  ])('drops a session on the device that has not %s', (_what, damage) => {
+    const item = { id: 'a', day: DAY, entry: entry(), hours: 0.85 };
+    expect(readFocusLog({ pending: [item] }, DAY).pending).toHaveLength(1);
+    expect(readFocusLog({ pending: [null, 'x', { ...item, ...damage }] }, DAY).pending).toEqual([]);
   });
 
   it('adds up a garden without the time that was given up', () => {
@@ -329,18 +403,46 @@ describe('ticking a task off', () => {
       ['todo', 2, 3],
     ]);
     expect(open.map((one) => tick(twins, one).split('\n').findIndex((line) => line.includes('[x]')))).toEqual([1, 3, 4, 5]);
-    for (const one of open) expect(findTask(open, one.text, one)).toBe(one);
+    for (const one of open) expect(findPinned(open, one.text, one)).toBe(one);
     // One of them went away, or changed places: it could be any of the others now.
     const fewer = tick(twins, open[1]!);
     expect(tick(fewer, open[1]!)).toBe('gone');
     expect(tick(fewer, open[3]!)).toBe('gone');
     expect(tick(twins.replace('- [ ] Gym\n- [ ] gym', '- [ ] gym\n- [ ] Gym'), open[1]!)).toBe('gone');
-    expect(findTask(placeTasks(extractSectionDetails(fewer).unchecked, DAY), 'Gym', open[1]!)).toBeNull();
+    expect(findPinned(placeTasks(extractSectionDetails(fewer).unchecked, DAY), 'Gym', open[1]!)).toBeNull();
+    // The same place in another day's note is another task.
+    expect(findPinned(placeTasks(extractSectionDetails(twins).unchecked, '2027-01-06'), 'Gym', open[0]!)).toBeNull();
     // A link only has the words.
-    expect(findTask(open, 'gym', null)).toBeNull();
-    expect(findTask(open.slice(0, 1), 'GYM', null)).toBe(open[0]);
-    expect(findTask([task('Graphs #dsa')], 'graphs', null)).toEqual(task('Graphs #dsa'));
-    expect(findTask([task('#dsa')], '#os', null)).toBeNull();
+    expect(findByWords(open, 'gym')).toBeNull();
+    expect(findByWords(open.slice(0, 1), 'GYM')).toBe(open[0]);
+    expect(findByWords([task('Graphs #dsa')], 'graphs')).toEqual(task('Graphs #dsa'));
+    expect(findByWords([task('#dsa')], '#os')).toBeNull();
+  });
+
+  it('does not take another task for a pinned one because its words are the same without tags', () => {
+    expect(findPinned([task('Email #home')], 'Email #work', task('Email #work'))).toBeNull();
+    expect(findByWords([task('Email #home')], 'Email')).toEqual(task('Email #home'));
+  });
+
+  it('takes a number for part of a to-do, and only for a place among the Big 3', () => {
+    const numbered = '## Big 3\n- [ ] **01** Read\n\n## To-Do\n- [ ] **01** Read\n- [ ] Read\n';
+    const open = placeTasks(extractSectionDetails(numbered).unchecked, DAY);
+    expect(open.map(({ text, twins }) => [text, twins])).toEqual([['Read', 1], ['**01** Read', 1], ['Read', 1]]);
+    expect(open.map((one) => tick(numbered, one).split('\n').findIndex((line) => line.includes('[x]')))).toEqual([1, 4, 5]);
+  });
+
+  it('looks at each of a thousand tasks a few times, not a thousand', () => {
+    let reads = 0;
+    const many = Array.from({ length: 1000 }, (_, index) => ({
+      section: 'todo' as const,
+      raw: '',
+      get text() {
+        reads += 1;
+        return `Gym ${index % 10}`;
+      },
+    }));
+    expect(placeTasks(many, DAY).at(-1)).toMatchObject({ text: 'Gym 9', nth: 99, twins: 100 });
+    expect(reads).toBeLessThanOrEqual(3000);
   });
 
   it('lets the Tasks plugin tick it, with the next one of a repeat', () => {

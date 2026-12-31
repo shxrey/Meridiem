@@ -24,8 +24,11 @@ export interface FocusTimerHost {
   /** Keeps the session on this device, or clears it with `null`. */
   save: (session: FocusSession | null) => void;
   onTick: (state: TimerSnapshot) => void;
-  /** Saves what a session that ran out comes to. The session itself is only cleared after that. */
-  onDue: (result: FocusResult) => unknown;
+  /**
+   * Saves what a session that ran out comes to, and says whether that worked. The session itself is
+   * only cleared after that, and until then every tick tries again.
+   */
+  onDue: (result: FocusResult) => boolean;
   onComplete: (result: FocusResult) => void;
 }
 
@@ -50,6 +53,7 @@ export class FocusTimer {
   }
 
   start(minutes = this.host.idle().minutes, phase: Phase = 'focus'): void {
+    if (this.isDue) return; // It still has to be saved.
     this.set(startSession(minutes, Date.now(), phase));
   }
 
@@ -64,12 +68,12 @@ export class FocusTimer {
 
   /**
    * Ends it early and says how far it got, or `null` when there was nothing left to end. `keep` can
-   * save that before the session is cleared.
+   * save that before the session is cleared. If it couldn't, the session goes on.
    */
-  stop(keep?: (result: FocusResult) => void): FocusResult | null {
+  stop(keep?: (result: FocusResult) => boolean): FocusResult | null {
     if (!this.session || this.completeIfDue()) return null;
     const result = sessionResult(this.session, this.now());
-    keep?.(result);
+    if (keep?.(result) === false) return null;
     this.set(null);
     return result;
   }
@@ -130,7 +134,10 @@ export class FocusTimer {
   }
 
   private tick(): void {
-    if (this.completeIfDue()) return;
+    if (!this.completeIfDue()) this.show();
+  }
+
+  private show(): void {
     const state = this.getState();
     const shown = `${state.status} ${state.remainingSeconds}`;
     if (shown === this.shown) return;
@@ -138,15 +145,21 @@ export class FocusTimer {
     this.host.onTick(state);
   }
 
+  private get isDue(): boolean {
+    const now = this.now();
+    return this.session?.running === true && focusedMs(this.session, now) >= this.session.durationMs;
+  }
+
   /** Finishes a session whose time ran out since the last tick, and says whether there was one. */
   completeIfDue(): boolean {
-    const now = this.now();
-    const { session } = this;
-    if (!session?.running || focusedMs(session, now) < session.durationMs) return false;
-    const result = sessionResult(session, now);
+    if (!this.isDue) return false;
+    const result = sessionResult(this.session!, Date.now());
+    if (!this.host.onDue(result)) {
+      this.show();
+      return true;
+    }
     this.stopTicking();
     this.starts += 1;
-    this.host.onDue(result);
     this.session = null;
     this.host.save(null);
     this.shown = '';
