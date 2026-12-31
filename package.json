@@ -1,6 +1,6 @@
 {
   "name": "meridiem",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A quiet daily journal for Obsidian: rotating wallpapers, one inline-edit HUD, pure Markdown notes.",
   "author": "Shrey",
   "license": "MIT",
