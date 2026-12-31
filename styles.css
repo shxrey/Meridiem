@@ -12,8 +12,8 @@
   --mr-elevated: #131511;
   --mr-card: #181a15;
   --mr-hover: #20231c;
-  --mr-line: rgba(255, 255, 255, 0.07);
-  --mr-line-strong: rgba(255, 255, 255, 0.15);
+  --mr-line: rgba(255, 255, 255, 0.055);
+  --mr-line-strong: rgba(255, 255, 255, 0.13);
   --mr-ink: #f4f5f0;
   --mr-muted: #969c8c;
   --mr-dim: #858c7e;
@@ -34,6 +34,14 @@
   --mr-banner: clamp(190px, 36cqw, 320px);
   --mr-tap: 32px;
   --mr-tap-s: 28px;
+  /* A card stands out by its surface and this edge, not by a line around it. */
+  --mr-raise: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 0 0 1px rgba(255, 255, 255, 0.022);
+  --mr-well: rgba(255, 255, 255, 0.045);
+  --mr-lit: rgba(var(--mr-accent-rgb), 0.38);
+  --mr-air: rgba(var(--mr-accent-rgb), 0.07);
+  --mr-radius: 14px;
+  --mr-radius-s: 8px;
+  --mr-quick: 150ms cubic-bezier(0.2, 0.6, 0.3, 1);
 
   background-color: var(--mr-bg);
   color: var(--mr-ink);
@@ -494,11 +502,101 @@
   display: none;
 }
 
+/* ---------- Shared surfaces: cards, tabs and how they respond ---------- */
+
+.mr-scope:not(#_) :is(
+  .mr-card,
+  .mr-hud,
+  .mr-checkin-grid,
+  .mr-journal-grid,
+  .mr-rollover,
+  .mr-kpi-card,
+  .mr-chart-card,
+  .mr-sb-cal,
+  .mr-meal-summary,
+  .mr-metric-field,
+  .mr-metric-toggle,
+  .mr-metric-rating,
+  .mr-preset-form,
+  .mr-meal-setup,
+  .mr-import-chip
+) {
+  border-radius: var(--mr-radius);
+  background: var(--mr-elevated);
+  box-shadow: var(--mr-raise);
+}
+
+.mr-scope:not(#_) :is(
+  .mr-metric-field,
+  .mr-metric-toggle,
+  .mr-metric-rating,
+  .mr-preset-form,
+  .mr-meal-setup,
+  .mr-import-chip
+) {
+  border-radius: 10px;
+}
+
+/* One choice out of a few: a sunken track with the chosen one lifted out of it. */
+.mr-scope:not(#_) :is(.mr-segmented, .mr-modal-tabs) {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--mr-well);
+}
+
+.mr-scope:not(#_) button:is(.mr-segment, .mr-tab) {
+  height: auto;
+  min-width: var(--mr-tap-s);
+  min-height: max(30px, var(--mr-tap-s));
+  flex: 0 1 auto;
+  padding: 4px clamp(6px, 3vw, 13px); /* Four tabs still fit the narrowest phones. */
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button:is(.mr-segment, .mr-tab):hover {
+  color: var(--mr-ink);
+}
+
+.mr-scope:not(#_) button:is(.mr-segment[aria-pressed='true'], .mr-segment.is-active, .mr-tab.is-active) {
+  background: linear-gradient(var(--mr-tint), var(--mr-tint)), var(--mr-elevated);
+  box-shadow: inset 0 0 0 1px var(--mr-line);
+  color: var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) button[class*='mr-'] {
+  transition:
+    background-color var(--mr-quick),
+    border-color var(--mr-quick),
+    box-shadow var(--mr-quick),
+    color var(--mr-quick),
+    transform var(--mr-quick);
+}
+
+.mr-scope:not(#_) button[class*='mr-']:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.mr-scope:not(#_) :is(.mr-cell, .mr-capture-input, .mr-capture-textarea, .mr-answer-input) {
+  transition:
+    background-color var(--mr-quick),
+    border-color var(--mr-quick),
+    box-shadow var(--mr-quick);
+}
+
 /* ---------- Header ---------- */
 
 .mr-scope:not(#_) .mr-header {
   padding-top: max(0px, calc(var(--mr-banner) - var(--mr-inset, 32px) - 60px));
-  padding-bottom: 20px;
+  padding-bottom: 30px;
   font-family: var(--mr-sans);
   font-size: 14px;
   line-height: 1.4;
@@ -528,18 +626,36 @@
     linear-gradient(to bottom, #20231c, #0a0b08);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 38%,
-    rgba(0, 0, 0, 0.72) 58%,
-    rgba(0, 0, 0, 0.28) 80%,
+    #000 30%,
+    rgba(0, 0, 0, 0.93) 42%,
+    rgba(0, 0, 0, 0.76) 54%,
+    rgba(0, 0, 0, 0.52) 66%,
+    rgba(0, 0, 0, 0.28) 77%,
+    rgba(0, 0, 0, 0.11) 87%,
+    rgba(0, 0, 0, 0.03) 94%,
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    #000 38%,
-    rgba(0, 0, 0, 0.72) 58%,
-    rgba(0, 0, 0, 0.28) 80%,
+    #000 30%,
+    rgba(0, 0, 0, 0.93) 42%,
+    rgba(0, 0, 0, 0.76) 54%,
+    rgba(0, 0, 0, 0.52) 66%,
+    rgba(0, 0, 0, 0.28) 77%,
+    rgba(0, 0, 0, 0.11) 87%,
+    rgba(0, 0, 0, 0.03) 94%,
     transparent 100%
   );
+}
+
+/* The light of the picture goes on a little below it, behind the numbers and never on the text. */
+.mr-scope:not(#_) .mr-header::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--mr-banner) * 1.9);
+  background: radial-gradient(75% 50% at 50% 48%, var(--mr-air), transparent);
+  content: '';
+  pointer-events: none;
 }
 
 .mr-scope:not(#_) .mr-banner img {
@@ -564,6 +680,7 @@
 .mr-scope:not(#_) .mr-hud,
 .mr-scope:not(#_) .mr-throwback {
   position: relative;
+  margin-top: 12px;
 }
 
 .mr-scope:not(#_) .mr-nav {
@@ -670,7 +787,7 @@
   width: 100%;
   height: auto;
   min-height: 44px;
-  margin: 2px 0 10px;
+  margin: 6px 0 14px;
   padding: 4px 0;
   border: 0;
   border-radius: 0;
@@ -678,9 +795,9 @@
   box-shadow: none;
   color: var(--mr-ink);
   font-family: inherit;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.018em;
   text-overflow: ellipsis;
 }
 
@@ -705,11 +822,7 @@
 .mr-scope:not(#_) .mr-hud {
   display: grid;
   grid-template-columns: 1fr 1fr 1.4fr 1.2fr;
-  gap: 1px;
   overflow: hidden;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
-  background: var(--mr-line);
 }
 
 .mr-scope:not(#_) .mr-cell {
@@ -717,9 +830,19 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: 12px 14px;
-  background: var(--mr-elevated);
+  padding: 16px 18px;
+  background: transparent;
   cursor: text;
+}
+
+.mr-scope:not(#_) .mr-cell + .mr-cell::before {
+  position: absolute;
+  top: 18px;
+  bottom: 18px;
+  left: 0;
+  width: 1px;
+  background: var(--mr-line);
+  content: '';
 }
 
 .mr-scope:not(#_) .mr-cell:last-child {
@@ -733,8 +856,9 @@
 
 .mr-scope:not(#_) .mr-label {
   color: var(--mr-muted);
-  font-size: 13px;
+  font-size: 12px;
   overflow-wrap: anywhere;
+  line-height: 18px;
 }
 
 .mr-scope:not(#_) .mr-value {
@@ -753,10 +877,11 @@
 .mr-scope:not(#_) .mr-figure {
   color: var(--mr-ink);
   font-family: var(--mr-mono);
-  font-size: 22px;
+  font-size: 25px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: var(--mr-tap);
+  letter-spacing: -0.03em;
 }
 
 .mr-scope:not(#_) .mr-figure.is-blank {
@@ -767,12 +892,12 @@
 .mr-scope:not(#_) .mr-note,
 .mr-scope:not(#_) .mr-muted {
   color: var(--mr-muted);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .mr-scope:not(#_) .mr-note {
   min-height: 18px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .mr-scope:not(#_) .mr-cell[data-tone='good'] :is(.mr-note, .mr-figure) {
@@ -822,7 +947,8 @@
 
 .mr-scope:not(#_) input.mr-input.mr-figure {
   min-width: 2ch;
-  font-size: 22px;
+  font-size: 25px;
+  letter-spacing: -0.03em;
 }
 
 .mr-scope:not(#_) .mr-cell[data-tone='good'] input.mr-input.mr-figure {
@@ -855,12 +981,12 @@
 }
 
 .mr-scope:not(#_) .mr-progress {
-  height: 3px;
+  height: 4px;
   margin-top: auto;
   margin-bottom: 14px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--mr-line-strong);
+  background: var(--mr-well);
 }
 
 .mr-scope:not(#_) .mr-progress::after {
@@ -870,7 +996,8 @@
   content: '';
   transform: scaleX(var(--mr-fill, 0));
   transform-origin: left;
-  transition: transform 240ms ease-out;
+  transition: transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  border-radius: inherit;
 }
 
 .mr-scope:not(#_) .mr-cell[data-tone='good'] .mr-progress::after {
@@ -892,32 +1019,32 @@
   flex: 1 1 0;
   min-width: 0;
   padding: 4px 6px;
-  background: var(--mr-hover);
+  background: var(--mr-well);
   color: var(--mr-muted);
   white-space: nowrap;
 }
 
 .mr-scope:not(#_) button.mr-choice:hover {
   background: var(--mr-hover);
-  box-shadow: inset 0 0 0 1px var(--mr-line-strong);
+  box-shadow: none;
   color: var(--mr-ink);
 }
 
 .mr-scope:not(#_) button.mr-choice.is-lit {
   background: var(--mr-tint);
-  box-shadow: inset 0 0 0 1px var(--mr-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--mr-lit);
   color: var(--mr-accent-ink);
 }
 
 .mr-scope:not(#_) button.mr-choice.is-lit[data-tone='good'] {
   background: rgba(54, 153, 115, 0.18);
-  box-shadow: inset 0 0 0 1px var(--mr-moss);
+  box-shadow: inset 0 0 0 1px rgba(54, 153, 115, 0.5);
   color: var(--mr-moss-ink);
 }
 
 .mr-scope:not(#_) button.mr-choice.is-lit[data-tone='reset'] {
   background: rgba(228, 82, 40, 0.16);
-  box-shadow: inset 0 0 0 1px var(--mr-danger);
+  box-shadow: inset 0 0 0 1px rgba(228, 82, 40, 0.5);
   color: var(--mr-danger-ink);
 }
 
@@ -946,6 +1073,7 @@
   color: var(--mr-muted);
   cursor: default;
   opacity: 1;
+  font-weight: 400;
 }
 
 .mr-scope:not(#_) .mr-throwback-toggle:disabled .mr-chevron {
@@ -1023,34 +1151,18 @@
 .mr-scope:not(#_) .mr-checkin-grid {
   display: grid;
   grid-template-columns: 1.4fr 1fr;
-  gap: 1px;
 }
 
 .mr-scope:not(#_) .mr-group {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: 10px 14px 14px;
-  background: var(--mr-elevated);
-  box-shadow: 0 0 0 1px var(--mr-line);
+  padding: 12px 18px 18px;
 }
 
-.mr-scope:not(#_) .mr-work {
-  border-radius: 10px 0 0;
-}
-
-.mr-scope:not(#_) .mr-workout {
-  border-radius: 0 10px 0 0;
-}
-
-.mr-scope:not(#_) .mr-rating {
+.mr-scope:not(#_) :is(.mr-rating, .mr-mood) {
   grid-column: 1 / -1;
-  border-radius: 0;
-}
-
-.mr-scope:not(#_) .mr-mood {
-  grid-column: 1 / -1;
-  border-radius: 0 0 10px 10px;
+  border-top: 1px solid var(--mr-line);
 }
 
 .mr-scope:not(#_) .mr-mood-choices {
@@ -1137,9 +1249,10 @@
 }
 
 .mr-scope:not(#_) .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-big3-line.mr-big3-line {
-  padding-top: 9px;
-  padding-bottom: 9px;
-  border-left: 2px solid var(--mr-accent-ink);
+  padding-top: 10px;
+  padding-right: 12px;
+  padding-bottom: 10px;
+  border-left: 8px solid transparent; /* Room on the card: Obsidian sets the padding there itself. */
   background: var(--mr-elevated);
 }
 
@@ -1148,11 +1261,11 @@
 }
 
 .mr-scope:not(#_) .cm-line.mr-big3-line.is-first {
-  border-top-right-radius: 10px;
+  border-radius: var(--mr-radius) var(--mr-radius) 0 0;
 }
 
 .mr-scope:not(#_) .cm-line.mr-big3-line.is-last {
-  border-bottom-right-radius: 10px;
+  border-radius: 0 0 var(--mr-radius) var(--mr-radius);
 }
 
 .mr-scope:not(#_) .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-todo-line.mr-todo-line {
@@ -1168,14 +1281,13 @@
 
 .mr-scope:not(#_) ul.mr-big3-list {
   overflow: hidden;
-  border-left: 2px solid var(--mr-accent-ink);
-  border-radius: 0 10px 10px 0;
+  border-radius: var(--mr-radius);
   background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) ul.mr-big3-list > li {
   margin-inline-start: 0;
-  padding: 9px 14px 9px 40px;
+  padding: 10px 14px 10px 40px;
 }
 
 .mr-scope:not(#_) ul.mr-todo-list > li {
@@ -1212,9 +1324,9 @@
   position: relative;
   height: calc(var(--mr-lanes) * 32px + 4px);
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--mr-elevated);
-  box-shadow: inset 0 0 0 1px var(--mr-line);
+  box-shadow: var(--mr-raise);
 }
 
 .mr-scope:not(#_) .mr-timeline-line {
@@ -1234,7 +1346,7 @@
   height: 28px;
   overflow: hidden;
   border-left: 3px solid var(--mr-accent-ink);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--mr-tint);
   color: var(--mr-ink);
 }
@@ -1388,7 +1500,20 @@
   }
 
   .mr-scope:not(#_) .mr-cell {
-    padding: 12px;
+    padding: 14px 12px;
+  }
+
+  .mr-scope:not(#_) input.mr-input.mr-figure,
+  .mr-scope:not(#_) .mr-figure {
+    font-size: 22px;
+  }
+
+  .mr-scope:not(#_) .mr-cell:nth-child(odd)::before {
+    display: none;
+  }
+
+  .mr-scope:not(#_) .mr-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--mr-line);
   }
 
   /* Into the note's side margins, so all seven days keep a full-size target even at 320px. */
@@ -1413,21 +1538,12 @@
     margin-right: -6px;
   }
 
-
   .mr-scope:not(#_) .mr-checkin-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .mr-scope:not(#_) .mr-group {
-    padding: 8px 12px 12px;
-  }
-
-  .mr-scope:not(#_) .mr-work {
-    border-radius: 10px 10px 0 0;
-  }
-
-  .mr-scope:not(#_) .mr-workout {
-    border-radius: 0;
+    padding: 10px 14px 14px;
   }
 
   .mr-scope:not(#_) .mr-scale {
@@ -1462,8 +1578,14 @@
 @media (prefers-reduced-motion: reduce) {
   .mr-scope:not(#_) .mr-banner img,
   .mr-scope:not(#_) .mr-progress::after,
-  .mr-scope:not(#_) .mr-chevron {
+  .mr-scope:not(#_) .mr-chevron,
+  .mr-scope:not(#_) button[class*='mr-'],
+  .mr-scope:not(#_) :is(.mr-cell, .mr-capture-input, .mr-capture-textarea, .mr-answer-input) {
     transition: none;
+  }
+
+  .mr-scope:not(#_) button[class*='mr-']:active:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -1481,11 +1603,11 @@ input.mr-setting-invalid {
 /* Optional Light Paper theme (Museum / editorial warm alabaster) */
 .mr-scope:not(#_).mr-theme-light {
   --mr-bg: #ecebe5;
-  --mr-elevated: #f5f4f0;
+  --mr-elevated: #f8f7f4;
   --mr-card: #ffffff;
   --mr-hover: #e3e1d9;
-  --mr-line: rgba(17, 18, 16, 0.09);
-  --mr-line-strong: rgba(17, 18, 16, 0.18);
+  --mr-line: rgba(17, 18, 16, 0.075);
+  --mr-line-strong: rgba(17, 18, 16, 0.16);
   --mr-ink: #141512;
   --mr-muted: #52564d;
   --mr-dim: #5d6257;
@@ -1498,6 +1620,10 @@ input.mr-setting-invalid {
   --mr-heat-rgb: var(--mr-paper-rgb);
   --mr-on-strong: #ffffff;
   --mr-mark: rgba(224, 172, 0, 0.3);
+  --mr-raise: 0 0 0 1px rgba(60, 54, 38, 0.05), 0 1px 2px rgba(60, 54, 38, 0.07), 0 8px 20px -10px rgba(60, 54, 38, 0.18);
+  --mr-well: rgba(17, 18, 16, 0.05);
+  --mr-lit: rgba(var(--mr-paper-rgb), 0.42);
+  --mr-air: rgba(var(--mr-accent-rgb), 0.16);
   color-scheme: light;
 }
 
@@ -1562,21 +1688,20 @@ input.mr-setting-invalid {
 .mr-scope:not(#_) button.mr-meal-trigger {
   height: auto;
   min-height: var(--mr-tap-s);
-  padding: 2px 7px;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 5px;
-  background: transparent;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-muted);
-  font-family: var(--mr-mono);
-  font-size: 11px;
+  font-family: var(--mr-sans);
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .mr-scope:not(#_) button.mr-meal-trigger:hover {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -1589,12 +1714,8 @@ input.mr-setting-invalid {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--mr-line-strong);
-  border-left: 2px solid var(--mr-accent-ink);
-  border-radius: 8px;
-  background: var(--mr-elevated);
+  margin-top: 12px;
+  padding: 10px 10px 10px 16px;
 }
 
 .mr-scope:not(#_) .mr-rollover-text {
@@ -1611,9 +1732,9 @@ input.mr-setting-invalid {
   height: auto;
   min-height: var(--mr-tap-s);
   padding: 4px 10px;
-  border: 1px solid var(--mr-line-strong);
+  border: 0;
   border-radius: 6px;
-  background: var(--mr-hover);
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-muted);
   font-size: 12px;
@@ -1622,7 +1743,6 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-rollover-btn.is-primary {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -1642,7 +1762,7 @@ input.mr-setting-invalid {
   margin-right: auto;
   color: var(--mr-muted);
   font-family: var(--mr-mono);
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1655,19 +1775,19 @@ input.mr-setting-invalid {
   min-width: var(--mr-tap-s);
   height: auto;
   min-height: var(--mr-tap-s);
-  padding: 3px 10px;
-  border: 1px solid var(--mr-line-strong);
+  padding: 3px 12px;
+  border: 0;
   border-radius: 6px;
-  background: var(--mr-hover);
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-muted);
-  font-family: var(--mr-mono);
-  font-size: 11px;
+  font-family: var(--mr-sans);
+  font-size: 12px;
   cursor: pointer;
+  font-weight: 500;
 }
 
 .mr-scope:not(#_) button.mr-timer-btn.is-primary {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -1679,12 +1799,8 @@ input.mr-setting-invalid {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 24px;
-  padding: 8px 14px;
-  border-radius: 0 0 10px 10px;
-}
-
-.mr-scope:not(#_) .mr-checkin:not(.is-body-hidden) .mr-mood {
-  border-radius: 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--mr-line);
 }
 
 .mr-scope:not(#_) .mr-mini-field {
@@ -1711,9 +1827,9 @@ input.mr-setting-invalid {
   height: auto;
   min-height: max(32px, var(--mr-tap-s));
   padding: 5px 12px;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 7px;
-  background: var(--mr-elevated);
+  border: 1px solid transparent;
+  border-radius: var(--mr-radius-s);
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-ink);
   font-family: var(--mr-sans);
@@ -1724,7 +1840,7 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) button.mr-btn:hover:not(:disabled) {
   background: var(--mr-hover);
-  border-color: var(--mr-accent-ink);
+  border-color: transparent;
 }
 
 .mr-scope:not(#_) button.mr-btn:disabled {
@@ -1733,7 +1849,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-btn-primary {
-  border-color: var(--mr-accent-ink);
+  border-color: transparent;
   background: var(--mr-accent);
   color: var(--mr-on-accent);
 }
@@ -1756,12 +1872,13 @@ input.mr-setting-invalid {
 .mr-scope:not(#_).mr-modal {
   width: min(560px, 94vw);
   padding: 0;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 14px;
+  border: 1px solid var(--mr-line);
+  border-radius: 18px;
   background: var(--mr-bg);
   color: var(--mr-ink);
   overflow: hidden;
   --raised-background: var(--mr-hover); /* The close button's on a phone, whose icon is our ink. */
+  box-shadow: 0 24px 70px -20px rgba(0, 0, 0, 0.55);
 }
 
 .mr-scope:not(#_).mr-modal .modal-close-button {
@@ -1771,7 +1888,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_).mr-modal .modal-header {
-  padding: 16px 20px 0;
+  padding: 20px 22px 0;
   border-bottom: 0;
   margin-bottom: 0;
 }
@@ -1781,16 +1898,17 @@ input.mr-setting-invalid {
   padding: 0;
   color: var(--mr-ink);
   font-family: var(--mr-sans);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 650;
   text-align: start;
+  letter-spacing: -0.012em;
 }
 
 .mr-scope:not(#_).mr-modal .modal-content {
-  padding: 14px 20px 18px;
+  padding: 16px 22px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   background: none;
   font-family: var(--mr-sans);
   /* The frame clips its corners, so on a short screen the content has to scroll itself. */
@@ -1804,37 +1922,6 @@ input.mr-setting-invalid {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-}
-
-.mr-scope:not(#_) .mr-modal-tabs {
-  display: inline-flex;
-  max-width: 100%;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
-}
-
-.mr-scope:not(#_) button.mr-tab {
-  height: auto;
-  min-width: var(--mr-tap-s);
-  min-height: var(--mr-tap-s);
-  flex: 0 1 auto;
-  padding: 4px clamp(6px, 3vw, 12px); /* Four tabs still fit the narrowest phones. */
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--mr-muted);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.mr-scope:not(#_) button.mr-tab.is-active {
-  background: var(--mr-tint);
-  color: var(--mr-accent-ink);
 }
 
 .mr-scope:not(#_) .mr-modal-body {
@@ -1869,8 +1956,8 @@ input.mr-setting-invalid {
   height: auto;
   min-height: max(38px, var(--mr-tap-s));
   padding: 10px 12px;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 8px;
+  border: 1px solid var(--mr-line);
+  border-radius: 10px;
   background: var(--mr-elevated);
   color: var(--mr-ink);
   font-family: var(--mr-sans);
@@ -1940,9 +2027,6 @@ input.mr-setting-invalid {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) .mr-metric-input-row {
@@ -1966,9 +2050,6 @@ input.mr-setting-invalid {
 .mr-scope:not(#_) .mr-metric-toggle,
 .mr-scope:not(#_) .mr-metric-rating {
   padding: 8px 10px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) .mr-metric-rating {
@@ -1984,9 +2065,6 @@ input.mr-setting-invalid {
 /* Meal Logger Modal */
 .mr-scope:not(#_) .mr-meal-summary {
   padding: 12px 14px;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
-  background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) .mr-meal-totals {
@@ -2003,10 +2081,11 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) .mr-meal-value {
   font-family: var(--mr-mono);
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--mr-ink);
+  letter-spacing: -0.03em;
 }
 
 .mr-scope:not(#_) .mr-meal-added {
@@ -2096,9 +2175,6 @@ input.mr-setting-invalid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 10px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) .mr-preset-actions {
@@ -2126,9 +2202,9 @@ input.mr-setting-invalid {
   max-width: 100%;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 7px;
-  background: var(--mr-elevated);
+  border: 0;
+  border-radius: var(--mr-radius-s);
+  background: var(--mr-well);
 }
 
 .mr-scope:not(#_) button.mr-preset-apply {
@@ -2207,9 +2283,6 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) .mr-meal-setup {
   padding: 14px;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
-  background: var(--mr-elevated);
   color: var(--mr-muted);
   font-size: 13px;
   line-height: 1.5;
@@ -2421,9 +2494,6 @@ input.mr-setting-invalid {
   gap: 2px;
   margin: 0;
   padding: 8px 10px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
 }
 
 .mr-scope:not(#_) .mr-import-value {
@@ -2494,37 +2564,6 @@ input.mr-setting-invalid {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 20px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--mr-line);
-}
-
-.mr-scope:not(#_) .mr-segmented {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--mr-line);
-  border-radius: 8px;
-  background: var(--mr-elevated);
-}
-
-.mr-scope:not(#_) button.mr-segment {
-  height: auto;
-  min-height: max(30px, var(--mr-tap-s));
-  padding: 4px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--mr-muted);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.mr-scope:not(#_) button.mr-segment[aria-pressed='true'],
-.mr-scope:not(#_) button.mr-segment.is-active {
-  background: var(--mr-tint);
-  color: var(--mr-accent-ink);
 }
 
 .mr-scope:not(#_) .mr-review-nav {
@@ -2581,14 +2620,7 @@ input.mr-setting-invalid {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 16px;
-  border: 1px solid var(--mr-line);
-  border-radius: 12px;
-  background: var(--mr-elevated);
-}
-
-.mr-scope:not(#_) .mr-kpi-card[data-tone='good'] {
-  border-color: rgba(54, 153, 115, 0.35);
+  padding: 16px 18px;
 }
 
 .mr-scope:not(#_) .mr-kpi-head {
@@ -2602,15 +2634,16 @@ input.mr-setting-invalid {
 .mr-scope:not(#_) .mr-kpi-value {
   color: var(--mr-ink);
   font-family: var(--mr-mono);
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 26px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  letter-spacing: -0.035em;
 }
 
 .mr-scope:not(#_) .mr-kpi-sub {
   color: var(--mr-muted);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .mr-scope:not(#_) .mr-kpi-meta {
@@ -2643,10 +2676,7 @@ input.mr-setting-invalid {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--mr-line);
-  border-radius: 12px;
-  background: var(--mr-elevated);
+  padding: 18px;
   min-width: 0;
 }
 
@@ -2719,9 +2749,9 @@ input.mr-setting-invalid {
   height: auto;
   min-height: var(--mr-tap-s);
   padding: 3px 9px;
-  border: 1px solid var(--mr-line);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: transparent;
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-muted);
   font-size: 12px;
@@ -2730,12 +2760,12 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) button.mr-pill-btn:hover {
   color: var(--mr-ink);
-  border-color: var(--mr-line-strong);
+  border-color: transparent;
 }
 
 .mr-scope:not(#_) button.mr-pill-btn[aria-pressed='true'],
 .mr-scope:not(#_) button.mr-pill-btn.is-active {
-  border-color: var(--mr-accent-ink);
+  border-color: var(--mr-lit);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -2934,18 +2964,17 @@ input.mr-setting-invalid {
   height: auto; /* Obsidian gives every button one line's height; these hold several. */
   min-height: 44px;
   white-space: normal;
-  padding: 12px 14px;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--mr-radius);
   background: var(--mr-elevated);
-  box-shadow: none;
+  box-shadow: var(--mr-raise);
   color: var(--mr-ink);
   text-align: left;
   cursor: pointer;
 }
 
 .mr-scope:not(#_) button.mr-feed-item:hover {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
@@ -3099,9 +3128,9 @@ input.mr-setting-invalid {
   width: max(26px, var(--mr-tap-s));
   height: max(26px, var(--mr-tap-s));
   padding: 0;
-  border: 1px solid var(--mr-line);
-  border-radius: 6px;
-  background: var(--mr-elevated);
+  border: 0;
+  border-radius: var(--mr-radius-s);
+  background: transparent;
   box-shadow: none;
   color: var(--mr-muted);
   cursor: pointer;
@@ -3109,15 +3138,16 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-sb-icon-btn:hover {
-  border-color: var(--mr-accent-ink);
+  background: var(--mr-hover);
   color: var(--mr-ink);
 }
 
 .mr-scope:not(#_) .mr-sb-month-label {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--mr-ink);
   padding-inline: 4px;
+  letter-spacing: -0.01em;
 }
 
 .mr-scope:not(#_) .mr-sb-streak {
@@ -3152,10 +3182,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) .mr-sb-cal {
-  padding: 10px 8px;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
-  background: var(--mr-elevated);
+  padding: 12px 10px;
 }
 
 .mr-scope:not(#_) .mr-sb-weekdays {
@@ -3190,12 +3217,12 @@ input.mr-setting-invalid {
   height: max(34px, var(--mr-tap-s));
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   box-shadow: none;
   color: var(--mr-dim);
   font-family: var(--mr-mono);
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -3242,11 +3269,11 @@ input.mr-setting-invalid {
   justify-content: flex-start;
   width: 100%;
   height: auto;
-  padding: 12px;
-  border: 1px solid var(--mr-line);
-  border-radius: 10px;
+  padding: 14px;
+  border: 0;
+  border-radius: var(--mr-radius);
   background: var(--mr-elevated);
-  box-shadow: none;
+  box-shadow: var(--mr-raise);
   color: var(--mr-ink);
   text-align: left;
   white-space: normal;
@@ -3254,7 +3281,6 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-sb-today:hover {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
@@ -3274,17 +3300,15 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) .mr-sb-today-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--mr-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  color: var(--mr-ink);
 }
 
 .mr-scope:not(#_) .mr-sb-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 12px 8px;
 }
 
 .mr-scope:not(#_) .mr-sb-stat {
@@ -3300,10 +3324,11 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) .mr-sb-stat-value {
   font-family: var(--mr-mono);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--mr-ink);
+  letter-spacing: -0.02em;
 }
 
 .mr-scope:not(#_) .mr-sb-actions {
@@ -3320,9 +3345,9 @@ input.mr-setting-invalid {
   height: auto;
   min-height: max(34px, var(--mr-tap-s));
   padding: 4px 6px;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 7px;
-  background: var(--mr-elevated);
+  border: 0;
+  border-radius: var(--mr-radius-s);
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-ink);
   font-size: 12px;
@@ -3333,7 +3358,6 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-sb-action.is-primary {
-  border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -3342,16 +3366,14 @@ input.mr-setting-invalid {
   background: var(--mr-hover);
 }
 
-/* ==========================================================================
-   Meridiem v0.3.0 PR 2 — Extra Habits, Mood Badge & Settings Lists
-   ========================================================================== */
+/* ---------- Extra habits, mood badge and settings lists ---------- */
 
 .mr-scope:not(#_) .mr-habits-bar {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 12px;
 }
 
 .mr-scope:not(#_) button.mr-habit-pill {
@@ -3362,9 +3384,9 @@ input.mr-setting-invalid {
   height: auto;
   min-height: max(30px, var(--mr-tap-s));
   padding: 5px 10px;
-  border: 1px solid var(--mr-line-strong);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--mr-elevated);
+  background: var(--mr-well);
   box-shadow: none;
   color: var(--mr-muted);
   font-family: var(--mr-sans);
@@ -3401,7 +3423,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-habit-pill[data-state='clean'] {
-  border-color: var(--mr-moss);
+  border-color: transparent;
   background: rgba(54, 153, 115, 0.16);
   color: var(--mr-moss-ink);
 }
@@ -3415,7 +3437,7 @@ input.mr-setting-invalid {
 }
 
 .mr-scope:not(#_) button.mr-habit-pill[data-state='reset'] {
-  border-color: var(--mr-danger);
+  border-color: transparent;
   background: rgba(228, 82, 40, 0.14);
   color: var(--mr-danger-ink);
 }
@@ -3909,23 +3931,14 @@ input.mr-setting-invalid {
 
 .mr-scope:not(#_) .mr-journal-grid {
   display: grid;
-  gap: 1px;
 }
 
 .mr-scope:not(#_) .mr-journal-part {
-  padding: 4px 14px;
+  padding: 6px 18px;
 }
 
-.mr-scope:not(#_) .mr-journal-part:first-child {
-  border-radius: 10px 10px 0 0;
-}
-
-.mr-scope:not(#_) .mr-journal-part:last-child {
-  border-radius: 0 0 10px 10px;
-}
-
-.mr-scope:not(#_) .mr-journal-part:only-child {
-  border-radius: 10px;
+.mr-scope:not(#_) .mr-journal-part + .mr-journal-part {
+  border-top: 1px solid var(--mr-line);
 }
 
 .mr-scope:not(#_) button.mr-journal-head {
@@ -4096,7 +4109,7 @@ input.mr-setting-invalid {
   }
 
   .mr-scope:not(#_) .mr-journal-part {
-    padding-inline: 12px;
+    padding-inline: 14px;
   }
 
   .mr-scope:not(#_) .mr-journal-field {
@@ -4142,8 +4155,8 @@ input.mr-setting-invalid {
   justify-content: flex-start;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--mr-line-strong);
-  border-radius: 10px;
+  border: 1px solid var(--mr-line);
+  border-radius: 12px;
   background: var(--mr-elevated);
   box-shadow: none;
   color: var(--mr-ink);
