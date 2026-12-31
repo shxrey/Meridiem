@@ -2,8 +2,11 @@ import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFile } from 'obsidian';
 import { noteContent } from '../src/core/daily';
+import { toCsv, toJson } from '../src/core/export';
+import { readJournal, setAnswer } from '../src/core/journal';
 import { computeRollup } from '../src/core/rollups';
 import { readSections } from '../src/core/sections';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import type { MeridiemSettings } from '../src/types';
 import { fakeVault } from './fakes/vault';
 
@@ -480,5 +483,82 @@ describe('optional sections', () => {
     expect(drawn()).toBe(1);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(drawn()).toBe(1);
+  });
+});
+
+describe('the setup guide', () => {
+  /** Starts the plugin, and says whether the guide came up by itself. */
+  const start = async (vault: ReturnType<typeof fakeVault>): Promise<boolean> => {
+    const open = vi.spyOn(vault.plugin, 'openSetup').mockImplementation(() => undefined);
+    await vault.plugin.onload();
+    vault.getReady();
+    await vi.advanceTimersByTimeAsync(10);
+    if (open.mock.calls.length > 0) expect(open).toHaveBeenCalledExactlyOnceWith(true);
+    return open.mock.calls.length > 0;
+  };
+
+  it('comes up once in a vault that never had Meridiem, whatever else is in it', async () => {
+    const vault = fakeVault(null);
+    await vault.add('Ideas.md', '# Ideas');
+    await vault.add('2026-12-30.md', '# A note with a date, but not one of ours');
+    expect(await start(vault)).toBe(true);
+    const later = fakeVault(null, vault.saved);
+    expect(await start(later)).toBe(false);
+  });
+
+  it('stays away from someone who has settings', async () => {
+    expect(await start(fakeVault(settings))).toBe(false);
+    expect(await start(fakeVault({}))).toBe(false);
+  });
+
+  it('stays away when there are settings that can’t be read', async () => {
+    const vault = fakeVault(null);
+    await vault.add('.obsidian/plugins/m/data.json', '{');
+    expect(await start(vault)).toBe(false);
+  });
+
+  it('stays away when there are daily notes, though nobody ever changed a setting', async () => {
+    const vault = fakeVault(null);
+    await vault.add('Old/2026-05-01.md', '---\ndate: 2026-05-01\ntype: meridiem-daily\n---\n# A');
+    expect(await start(vault)).toBe(false);
+    expect(vault.saved).not.toHaveProperty('meridiem-setup-seen');
+  });
+
+  it('knows a daily note that Obsidian hasn’t read yet, and lets one it can’t read count as one', async () => {
+    const text = '---\ndate: 2026-05-01\ntype: meridiem-daily\n---\n# A';
+    for (const read of [() => Promise.resolve(text), () => Promise.reject(new Error('Busy.'))]) {
+      const vault = fakeVault(null);
+      await vault.add('2026-05-01.md', text);
+      const { metadataCache, vault: files } = vault.plugin.app;
+      vi.spyOn(metadataCache, 'getFileCache').mockReturnValue(null);
+      vi.spyOn(files, 'cachedRead').mockImplementation(read);
+      expect(await start(vault)).toBe(false);
+    }
+  });
+});
+
+describe('what is written in a journal card', () => {
+  it('reaches the review, the export and the next day like an answer typed in the note', async () => {
+    const vault = fakeVault({ ...settings, sections: { ...DEFAULT_SETTINGS.sections, journal: true } });
+    await vault.plugin.onload();
+    vault.getReady();
+    await vault.plugin.notes.ensure(TODAY);
+    const text = vault.text(NOTE)!;
+    const fields = readJournal(text.split('\n')).flatMap(({ parts }) => parts.flatMap((part) => part.fields));
+    expect(fields.map(({ prompt }) => prompt)).toEqual(['Intention', 'Gratitude', 'Win', 'Lesson', 'Tomorrow']);
+    const written = fields.reduce((note, { key, prompt }) => setAnswer(note, key, `My ${prompt}`)!, text);
+    const typed = fields.reduce((note, { prompt }) => note.replace(`**${prompt}:** `, `**${prompt}:** My ${prompt}`), text);
+    expect(written).toBe(typed);
+    const file = vault.plugin.app.vault.getFileByPath(NOTE)!;
+    await vault.plugin.app.vault.process(file, () => written);
+    const record = await vault.plugin.notes.readRecord(TODAY);
+    expect(record).toMatchObject({ win: 'My Win', tomorrow: 'My Tomorrow' });
+    expect(record!.journal).toEqual([
+      { prompt: 'Intention', text: 'My Intention' },
+      { prompt: 'Gratitude', text: 'My Gratitude' },
+      { prompt: 'Lesson', text: 'My Lesson' },
+    ]);
+    expect(toCsv([record!])).toContain('My Win');
+    expect(toJson([record!])).toContain('My Tomorrow');
   });
 });

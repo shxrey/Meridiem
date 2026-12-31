@@ -20,6 +20,8 @@ describe('readStudy', () => {
     ['- 1h 30m #dms', 'dms', 90],
     ['- Graphs #cs/dsa/ (2hrs)', 'cs/dsa', 120],
     ['- [x] 1h #os #revision', 'os', 60],
+    // With what the Tasks plugin adds.
+    ['- [x] 1.5h Paging #os 📅 2026-12-31 ✅ 2026-12-31', 'os', 90],
     ['- 09:00-10:30 #os Paging', 'os', 90],
     ['- 09:00-12:00 #os Paging, really 2h', 'os', 120],
     ['- 1h #गणित', 'गणित', 60],

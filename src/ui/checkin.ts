@@ -47,7 +47,7 @@ export class CheckinPanel {
       actions.save(patch);
       actions.commit();
     };
-    this.el = parent.createDiv({ cls: 'mr-checkin', attr: { contenteditable: 'false' } });
+    this.el = parent.createDiv({ cls: 'mr-checkin', attr: { contenteditable: 'false', hidden: true } });
     this.grid = this.el.createDiv({ cls: 'mr-checkin-grid' });
 
     // A real label, so the whole row focuses the number.
