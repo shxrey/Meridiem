@@ -135,3 +135,14 @@ describe('a note with a code fence nobody closed', () => {
     expect(twice.endsWith('\n\n```\ncode\n')).toBe(true);
   });
 });
+
+describe('a meals table in a comment', () => {
+  it('is left alone, and gets no meals that nobody would see', () => {
+    const lunch = { label: 'Lunch', calories: 500, proteinG: 30, carbsG: null, fatG: null };
+    const hidden = `%%\n${addMealRow('', lunch, '13:00')}%%\n`;
+    expect(readMealRows(hidden)).toEqual([]);
+    const text = addMealRow(hidden, lunch, '14:00');
+    expect(text.startsWith(hidden)).toBe(true);
+    expect(readMealRows(text)).toMatchObject([{ time: '14:00' }]);
+  });
+});

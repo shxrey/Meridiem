@@ -1,4 +1,3 @@
-import { BlockReader } from './blocks';
 import { readProse, type Prose } from './prose';
 
 /** `s` because a heading can hold a U+2028, which `.` alone treats as the end of the line. */
@@ -16,42 +15,25 @@ export function lineEnding(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
-export interface Blocks {
-  /** Whether each line is frontmatter or in a code fence, and not the note's own text. */
-  hidden: boolean[];
-  /** The line after the note's own text: a code fence that is never closed hides all that follows. */
-  end: number;
-}
-
-export function readBlocks(lines: readonly string[]): Blocks {
-  const blocks = new BlockReader();
-  const hidden = lines.map((line, index) => blocks.read(line, index) === 'fence');
-  return { hidden, end: blocks.opened < 0 ? lines.length : blocks.opened };
-}
-
-/** The line after a section's last one: the next `#` or `##` heading, or the end of the text. */
-export function findSectionEnd(lines: readonly string[], headingIndex: number): number {
-  const { hidden, end } = readBlocks(lines);
+/** The line after a section's last one: the next `#` or `##` heading that can be seen, or the end. */
+export function findSectionEnd({ lines, end }: Prose, headingIndex: number): number {
   for (let index = headingIndex + 1; index < end; index += 1) {
-    const heading = hidden[index] ? null : HEADING.exec(lines[index]!);
+    const heading = HEADING.exec(lines[index]!);
     if (heading && heading[1]!.length <= 2) return index;
   }
   return end;
 }
 
-/** The line of a `## Heading`, compared without case or punctuation, or `-1`. */
-export function findLevel2Heading(lines: readonly string[], key: string): number {
-  const { hidden } = readBlocks(lines);
-  return lines.findIndex((line, index) => {
-    const heading = hidden[index] ? null : HEADING.exec(line);
+/**
+ * The line of a `## Heading`, compared without case or punctuation, or `-1`. It has to be one that
+ * can be seen: not in code or a comment, nor with a comment that hides what follows.
+ */
+export function findSection({ lines, end }: Prose, key: string): number {
+  const found = lines.findIndex((line) => {
+    const heading = HEADING.exec(line);
     return heading !== null && heading[1]!.length === 2 && sectionKey(heading[2]!) === key;
   });
-}
-
-/** The same for a heading that can be seen: not in a comment, nor with one that hides what follows. */
-export function findShownHeading({ lines, end }: Prose, key: string): number {
-  const heading = findLevel2Heading(lines, key);
-  return heading < end ? heading : -1;
+  return found < end ? found : -1;
 }
 
 /** Puts whole lines in front of line `at`. Every other line keeps the ending it had. */
@@ -76,7 +58,7 @@ export function insertSection(
   const lines = text.split(/\r?\n/);
   const isBlank = (index: number): boolean => lines[index]!.trim() === '';
   const prose = readProse(lines);
-  const heading = before.map((key) => findShownHeading(prose, key)).find((index) => index >= 0);
+  const heading = before.map((key) => findSection(prose, key)).find((index) => index >= 0);
   const at = heading ?? prose.end;
   if (at < lines.length) {
     const gap = at > 0 && !isBlank(at - 1) ? [''] : [];

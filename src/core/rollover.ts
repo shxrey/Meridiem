@@ -1,5 +1,5 @@
 import {
-  findLevel2Heading,
+  findSection,
   findSectionEnd,
   insertSection,
   lineEnding,
@@ -7,6 +7,7 @@ import {
 } from './markdown';
 import { sumExpenses } from './expenses';
 import { readPictures, type Picture } from './pictures';
+import { readProse } from './prose';
 import { readBlock, type TimeBlock } from './schedule';
 import { sectionsAfter } from './sections';
 import { readStudy, type StudyEntry } from './study';
@@ -103,11 +104,12 @@ export function insertTodoLines(text: string, items: readonly string[]): string 
   const eol = lineEnding(text);
   const formatted = clean.map((item) => `- [ ] ${item}`);
   const lines = text.split(/\r?\n/);
-  const headingIndex = classifyLines(lines).indexOf('todo-heading');
+  const prose = readProse(lines);
+  const headingIndex = findSection(prose, 'todo');
 
   if (headingIndex < 0) return insertSection(text, ['## To-Do', ...formatted], []);
 
-  const sectionEnd = findSectionEnd(lines, headingIndex);
+  const sectionEnd = findSectionEnd(prose, headingIndex);
   let insertAt = sectionEnd;
   while (insertAt > headingIndex + 1) {
     const previous = lines[insertAt - 1] as string;
@@ -129,10 +131,11 @@ export function insertBullet(text: string, title: string, item: string): string 
   const bullet = `- ${entry}`;
   const key = title.toLowerCase();
   const lines = text.split(/\r?\n/);
-  const headingIndex = findLevel2Heading(lines, key);
+  const prose = readProse(lines);
+  const headingIndex = findSection(prose, key);
   if (headingIndex < 0) return insertSection(text, [`## ${title}`, bullet], sectionsAfter(key));
 
-  let insertAt = findSectionEnd(lines, headingIndex);
+  let insertAt = findSectionEnd(prose, headingIndex);
   while (insertAt > headingIndex + 1 && (lines[insertAt - 1] as string).trim() === '') {
     insertAt -= 1;
   }

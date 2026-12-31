@@ -16,7 +16,8 @@ import {
 } from './core/timer';
 import { metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
-import { decorateReading, foldPictures, nudgeEditor, sectionDecorations } from './editor/sections';
+import { decorateReading, foldParts, nudgeEditor, sectionDecorations } from './editor/sections';
+import { profileSettings } from './core/profiles';
 import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
 import type { IsoDate, MeridiemSettings, ReviewPeriod } from './types';
 import { AlmanacView, type AlmanacHost } from './ui/almanacView';
@@ -24,16 +25,21 @@ import { Wallpapers } from './ui/banner';
 import { QuickCaptureModal, type CaptureHost, type CaptureTab } from './ui/captureModal';
 import { CheckinPanel, type TimerControls } from './ui/checkin';
 import { applyPalette } from './ui/dom';
+import { keepShortcutsOut } from './ui/fieldKeys';
 import { NoteHeader } from './ui/header';
+import { Journals } from './ui/journals';
 import type { FieldActions } from './ui/hud';
 import { MealModal, type MealHost } from './ui/mealModal';
 import { Photos } from './ui/photos';
 import { MeridiemReviewView, REVIEW_VIEW_TYPE, type ReviewState } from './ui/reviewView';
+import { SetupModal, type SetupHost } from './ui/setupModal';
 import { MeridiemSidebarView, SIDEBAR_VIEW_TYPE } from './ui/sidebarView';
 import { FocusTimer } from './ui/timer';
 import { DeviceStorage } from './vault/device';
 import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
+
+const DIALOG_CHECK_MS = 400;
 
 export default class MeridiemPlugin extends Plugin {
   override settings: MeridiemSettings = { ...DEFAULT_SETTINGS };
@@ -41,6 +47,7 @@ export default class MeridiemPlugin extends Plugin {
   wallpapers!: Wallpapers;
   device!: DeviceStorage;
   photos!: Photos;
+  journals!: Journals;
   private store!: FrontmatterStore<TFile>;
   private timer!: FocusTimer;
   private statusEl: HTMLElement | null = null;
@@ -54,6 +61,9 @@ export default class MeridiemPlugin extends Plugin {
   private study = '';
   private modal: Modal | null = null;
   private drawnLook = '';
+  private pluginDir = '';
+  /** Whether there were no settings yet, which a new install and one nobody ever changed have in common. */
+  private hasNoSettings = false;
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -69,6 +79,7 @@ export default class MeridiemPlugin extends Plugin {
 
   override async onload(): Promise<void> {
     this.device = new DeviceStorage(this.app);
+    this.pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     await this.loadSettings();
     const settings = (): MeridiemSettings => this.settings;
 
@@ -78,8 +89,8 @@ export default class MeridiemPlugin extends Plugin {
     });
     this.notes = new DailyNotes(this.app, settings, this.store);
     this.photos = new Photos(this);
-    const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
-    this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, pluginDir);
+    this.journals = new Journals(this);
+    this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, this.pluginDir);
 
     this.timer = new FocusTimer({
       defaultMinutes: () => this.settings.defaultFocusMinutes,
@@ -109,12 +120,14 @@ export default class MeridiemPlugin extends Plugin {
     });
     this.addSettingTab(new MeridiemSettingTab(this.app, this));
     this.addCommands();
+    keepShortcutsOut(this.app, this);
     this.registerObsidianProtocolHandler('meridiem', (params) => void this.handleUri(params));
     this.watchVault();
 
     this.app.workspace.onLayoutReady(() => {
       this.rerenderReading();
       this.sync();
+      void this.welcome();
     });
   }
 
@@ -128,12 +141,18 @@ export default class MeridiemPlugin extends Plugin {
     for (const view of [...this.headers.keys()]) this.removeHeader(view);
     this.checkins.clear();
     this.photos.destroy();
+    this.journals.destroy();
     this.rerenderReading();
   }
 
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();
+    if (this.modal instanceof SetupModal) {
+      // Settings from another device came in: this isn't a new vault after all.
+      if (this.modal.isFirstRun) this.closeModal();
+      else this.modal.refresh();
+    }
     this.redrawSections();
     this.sync();
     await this.repaint();
@@ -169,8 +188,11 @@ export default class MeridiemPlugin extends Plugin {
     }
   }
 
-  async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+  /** Changes given here only count once they are saved, so none of them can be left half done. */
+  async saveSettings(changes: Partial<MeridiemSettings> = {}): Promise<void> {
+    await this.saveData({ ...this.settings, ...changes });
+    Object.assign(this.settings, changes);
+    this.hasNoSettings = false;
     this.redrawSections();
     this.sync();
     await this.repaint();
@@ -211,6 +233,62 @@ export default class MeridiemPlugin extends Plugin {
     if (!leaf) return;
     if (!existing) await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** Shows the setup guide once, in a vault that never had Meridiem in it. */
+  private async welcome(): Promise<void> {
+    if (!this.hasNoSettings || !this.device.canRemember || this.device.get('setup-seen')) return;
+    if (await this.notes.hasAny()) return;
+    // Looking through a large vault takes a while. Whatever someone opened since then goes first.
+    while (!this.unloaded && this.isInDialog()) await sleep(DIALOG_CHECK_MS);
+    if (this.unloaded || !this.hasNoSettings) return;
+    this.device.set('setup-seen', true);
+    this.openSetup(true);
+  }
+
+  /** Whether a dialog is open, ours or not. Obsidian puts the next one in the window in front. */
+  private isInDialog(): boolean {
+    return !!this.modal?.containerEl.isConnected || activeDocument.querySelector('.modal-container') !== null;
+  }
+
+  openSetup(isFirstRun = false, onSaved = (): void => undefined): void {
+    const host: SetupHost = {
+      isFirstRun,
+      getSettings: () => this.settings,
+      hasWallpapers: () => this.wallpapers.hasPack(),
+      downloadWallpapers: async () => {
+        const worked = await this.downloadWallpapers();
+        if (worked) this.paintModal();
+        return worked;
+      },
+      apply: async (profile, theme) => {
+        try {
+          await this.saveSettings({ ...(profile && profileSettings(profile)), ...(theme && { theme }) });
+        } catch (error) {
+          console.error('Meridiem: could not save the setup', error);
+          new Notice("Meridiem couldn't save your choices. Try again.");
+          return false;
+        }
+        onSaved();
+        return true;
+      },
+      openToday: () => this.openDay(localDay(new Date())),
+    };
+    this.openModal(new SetupModal(this.app, host));
+  }
+
+  /** Fetches the built-in wallpapers, and says so either way. */
+  async downloadWallpapers(): Promise<boolean> {
+    try {
+      await this.wallpapers.downloadPack();
+      await this.repaint();
+      new Notice('Wallpapers downloaded.');
+      return true;
+    } catch (error) {
+      console.error('Meridiem: wallpaper download failed', error);
+      new Notice("The wallpapers couldn't be downloaded. Check your connection and try again.");
+      return false;
+    }
   }
 
   openCapture(tab: CaptureTab = 'todo'): void {
@@ -440,6 +518,8 @@ export default class MeridiemPlugin extends Plugin {
 
   private async loadSettings(): Promise<void> {
     const saved: unknown = await this.loadData();
+    // A file that can't be read, or not yet, also comes back as nothing.
+    this.hasNoSettings = !saved && !(await this.app.vault.adapter.exists(`${this.pluginDir}/data.json`));
     this.settings = readSettings(saved);
     const oldKey = (saved as { geminiApiKey?: unknown } | null)?.geminiApiKey;
     if (oldKey === undefined) return;
@@ -493,9 +573,15 @@ export default class MeridiemPlugin extends Plugin {
     this.modal = modal;
     modal.modalEl.toggleClass('mr-theme-light', this.settings.theme === 'light-paper');
     modal.open();
+    this.paintModal();
+  }
+
+  /** Gives the open dialog the accent of today's wallpaper. */
+  private paintModal(): void {
+    const { modal } = this;
     void this.wallpapers
       .forDay(localDay(new Date()))
-      .then(({ palette }) => applyPalette(modal.modalEl, palette));
+      .then(({ palette }) => modal && applyPalette(modal.modalEl, palette));
   }
 
   private async exportRecords(
@@ -740,6 +826,7 @@ export default class MeridiemPlugin extends Plugin {
       vault.on('delete', (file) => {
         if (file instanceof TFile) {
           this.store.forget(file);
+          this.journals.forget(file);
           this.photos.thumbnails.forget(file);
         }
         this.queueSync();
@@ -751,13 +838,17 @@ export default class MeridiemPlugin extends Plugin {
         void this.store.settle(file, isCurrent).then(queue, queue);
       }),
     );
-    this.registerEvent(workspace.on('quit', (tasks) => tasks.addPromise(this.store.flushAll())));
+    this.registerEvent(workspace.on('quit', (tasks) => tasks.addPromise(this.saveAll())));
     // The main window's own document: the plugin may be turned on from a separate settings window.
     this.registerDomEvent(workspace.containerEl.doc, 'visibilitychange', () => {
-      void this.store.flushAll();
+      void this.saveAll();
       this.checkDay();
     });
     this.registerInterval(window.setInterval(() => this.checkDay(), 30_000));
+  }
+
+  private async saveAll(): Promise<void> {
+    await Promise.all([this.store.flushAll(), this.journals.flushAll()]);
   }
 
   /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */
@@ -822,7 +913,8 @@ export default class MeridiemPlugin extends Plugin {
       panel.update(this.notes.read(file), this.settings);
     }
     this.photos.refresh();
-    foldPictures(this);
+    this.journals.refresh();
+    foldParts(this);
     this.updateStatusBar();
     this.refreshViews();
   }

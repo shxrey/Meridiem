@@ -33,8 +33,11 @@ const writeValues = (text: string, before: Values, after: Values): string => {
   return next;
 };
 
-/** Enough of a vault to run the whole plugin: files, properties, and a layout that gets ready. */
-export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Values = {}) {
+/**
+ * Enough of a vault to run the whole plugin: files, properties, and a layout that gets ready.
+ * Without settings it is a vault that never had any.
+ */
+export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved: Values = {}) {
   const files = new Map<string, { file: TFile; text: string }>();
   const folders = new Set<string>();
   const waiting: (() => void)[] = [];
@@ -98,6 +101,8 @@ export function fakeVault(settings: Partial<MeridiemSettings> = {}, saved: Value
     workspace: {
       on,
       containerEl: { doc: {} },
+      iterateAllLeaves: () => undefined,
+      updateOptions: () => undefined,
       getLeavesOfType: () => [],
       getActiveViewOfType: () => null,
       getLeaf: () => ({ openFile: () => Promise.resolve() }),

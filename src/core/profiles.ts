@@ -8,6 +8,7 @@ export type ProfileSettings = Pick<
 export interface Profile extends ProfileSettings {
   name: string;
   about: string;
+  isRecommended?: true;
 }
 
 const OFF = { schedule: false, study: false, expenses: false, journal: false, pictures: false };
@@ -17,6 +18,7 @@ export const PROFILES: readonly Profile[] = [
   {
     name: 'Minimal',
     about: 'Big 3, to-dos and the day’s numbers.',
+    isRecommended: true,
     sections: OFF,
     showSleepAndWater: false,
     logMealHistory: false,

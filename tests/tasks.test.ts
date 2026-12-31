@@ -60,6 +60,24 @@ describe('Enter in To-Do', () => {
   });
 });
 
+describe('classifyLines', () => {
+  it('leaves out what is in a comment, and code only when it has a fence', () => {
+    const note = '## To-Do\n- [ ] a\n\n        - [ ] deep\n%%\n- [ ] b\n## Later\n%%\n- [ ] c %% d %%\n- [%%x%%] e';
+    expect(classifyLines(note.split('\n'))).toEqual([
+      'todo-heading',
+      'todo-row',
+      null,
+      'todo-row',
+      null,
+      null,
+      null,
+      null,
+      'todo-row',
+      null,
+    ]);
+  });
+});
+
 describe('Enter in Big 3', () => {
   const note = '## Big 3\n- [ ] **01** Ship\n- [ ] **02** Lift\n- [ ] **03** \n\n## To-Do\n';
 

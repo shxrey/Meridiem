@@ -8,6 +8,7 @@ import {
   type MarkdownPostProcessorContext,
   type TFile,
 } from 'obsidian';
+import { readJournal, type JournalPart } from '../core/journal';
 import { readPictures, type Picture } from '../core/pictures';
 import { readBlock, type TimeBlock } from '../core/schedule';
 import { sectionTotal } from '../core/sections';
@@ -125,6 +126,46 @@ class StripWidget extends WidgetType {
   }
 }
 
+class JournalWidget extends WidgetType {
+  private readonly key: string;
+
+  constructor(
+    private readonly plugin: MeridiemPlugin,
+    private readonly file: TFile,
+    private readonly parts: readonly JournalPart[],
+  ) {
+    super();
+    this.key = JSON.stringify(
+      parts.map(({ key: part, title, fields }) => [part, title, fields.map(({ key, prompt, text }) => [key, prompt, text])]),
+    );
+  }
+
+  override eq(other: JournalWidget): boolean {
+    return other.file === this.file && other.key === this.key;
+  }
+
+  override get estimatedHeight(): number {
+    return this.parts.reduce((sum, { fields }) => sum + 58 + fields.length * 36, 20);
+  }
+
+  override toDOM(): HTMLElement {
+    return this.plugin.journals.mount(this.file, this.parts);
+  }
+
+  /** Keeps the fields, because someone is typing in one of them. */
+  override updateDOM(dom: HTMLElement): boolean {
+    return this.plugin.journals.update(dom, this.file, this.parts);
+  }
+
+  override destroy(dom: HTMLElement): void {
+    this.plugin.journals.unmount(dom);
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** What a section adds up to, beside its heading. */
 class TotalWidget extends WidgetType {
   constructor(private readonly text: string) {
@@ -141,12 +182,12 @@ class TotalWidget extends WidgetType {
 }
 
 interface SectionDecorations {
-  /** The settings these were drawn for, and whether there is a strip. */
+  /** The settings these were drawn for, and whether anything folds away. */
   look: string;
   all: DecorationSet;
   chips: DecorationSet;
-  /** Where the lines are that hold nothing but pictures. */
-  pictures: readonly Span[];
+  /** The lines that a strip or a card stands in for, unless the cursor is in them. */
+  folds: readonly Span[];
 }
 
 interface Span {
@@ -162,23 +203,24 @@ const touched = (state: EditorState, spans: readonly Span[]): string =>
   spans.map((span) => isTouched(state, span)).join();
 
 /**
- * The note that a strip belongs in. Its pictures fold away, so this goes by what the styling goes by:
- * a note with a typo in its properties has no styling, and would show neither.
+ * The note that a strip or a journal card belongs in. Lines fold away for them, so this goes by what
+ * the styling goes by: a note with a typo in its properties has no styling, and would show neither.
  */
-function stripNote(state: EditorState, { settings, notes }: MeridiemPlugin): TFile | null {
+function foldingNote(state: EditorState, { settings, notes }: MeridiemPlugin): TFile | null {
   const info = state.field(editorInfoField, false);
-  // Only a view of its own has room for one. On a canvas, pictures stay where they are.
-  if (!settings.sections.pictures || !(info instanceof MarkdownView)) return null;
+  const { journal, pictures } = settings.sections;
+  // Only a view of its own has room for them. On a canvas, everything stays where it is.
+  if (!(journal || pictures) || !(info instanceof MarkdownView)) return null;
   return info.file && notes.isDaily(info.file) ? info.file : null;
 }
 
 const lookOf = (state: EditorState, plugin: MeridiemPlugin): string =>
-  plugin.sectionLook() + String(stripNote(state, plugin) !== null);
+  plugin.sectionLook() + String(foldingNote(state, plugin) !== null);
 
 function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
   const look = lookOf(state, plugin);
   if (!state.field(editorLivePreviewField, false) || !isDailyDoc(state.doc)) {
-    return { look, all: Decoration.none, chips: Decoration.none, pictures: [] };
+    return { look, all: Decoration.none, chips: Decoration.none, folds: [] };
   }
   const { sections, currency } = plugin.settings;
   const lines = state.doc.toString().split('\n');
@@ -228,9 +270,16 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
     }
   });
 
-  const spans: Span[] = [];
-  const note = stripNote(state, plugin);
-  if (note) {
+  const folds: Span[] = [];
+  const note = foldingNote(state, plugin);
+  for (const { first, last, parts } of note && sections.journal ? readJournal(lines) : []) {
+    const span = { from: state.doc.line(first + 1).from, to: state.doc.line(last + 1).to };
+    folds.push(span);
+    if (isTouched(state, span)) continue;
+    const widget = new JournalWidget(plugin, note!, parts);
+    all.push(Decoration.replace({ widget, block: true }).range(span.from, span.to));
+  }
+  if (note && sections.pictures) {
     const { heading, pictures, blocks, at } = readPictures(lines);
     const unfolded = new Set(at);
     if (heading >= 0) {
@@ -239,7 +288,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
     }
     for (const [first, last] of blocks) {
       const span = { from: state.doc.line(first + 1).from, to: state.doc.line(last + 1).to };
-      spans.push(span);
+      folds.push(span);
       if (isTouched(state, span)) continue;
       all.push(Decoration.replace({ block: true }).range(span.from, span.to));
       for (let index = first; index <= last; index += 1) unfolded.delete(index);
@@ -252,7 +301,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
     look,
     all: Decoration.set([...all, ...chips], true),
     chips: Decoration.set(chips),
-    pictures: spans,
+    folds,
   };
 }
 
@@ -268,14 +317,16 @@ export function sectionDecorations(plugin: MeridiemPlugin): Extension {
         transaction.docChanged ||
         modeChanged ||
         value.look !== lookOf(transaction.state, plugin) ||
-        // The cursor went into a block of pictures, or came out of one.
-        touched(transaction.startState, value.pictures) !== touched(transaction.state, value.pictures);
+        // The cursor went into lines that fold away, or came out of them.
+        touched(transaction.startState, value.folds) !== touched(transaction.state, value.folds);
       return changed ? build(transaction.state, plugin) : value;
     },
     provide: (self) => [
       EditorView.decorations.from(self, (value) => value.all),
       // The cursor steps over a chip instead of getting lost inside its hidden characters.
       EditorView.atomicRanges.of((view) => view.state.field(self).chips),
+      // Undoing in a journal card must not scroll away from it, to where the editor's cursor is.
+      EditorView.scrollHandler.of((view) => view.dom.querySelector('.mr-journal :focus') !== null),
     ],
   });
   return Prec.high(field);
@@ -301,28 +352,38 @@ class ReadingChild extends MarkdownRenderChild {
   }
 }
 
-/** The parts of rendered notes that have pictures, and how to ask which lines they are now. */
-const pictureParts = new Map<HTMLElement, MarkdownPostProcessorContext>();
+/** The parts of rendered notes that may fold away, and how to ask which lines they are now. */
+const foldable = new Map<HTMLElement, { context: MarkdownPostProcessorContext; note: TFile }>();
 
 /**
- * Folds the pictures that the strip shows. Obsidian keeps a part as it is until its own text changes,
- * while the heading above it can come and go, so this looks at all of them again.
+ * Folds the pictures that the strip shows and the prompts that a journal card shows, and puts that
+ * card where its first line is. Obsidian keeps a part as it is until its own text changes, while the
+ * heading above it can come and go, so this looks at all of them again.
  */
-export function foldPictures({ settings }: MeridiemPlugin): void {
+export function foldParts({ settings, journals }: MeridiemPlugin): void {
+  const { sections } = settings;
   let read = '';
   let { blocks, at } = readPictures([]);
-  for (const [el, context] of pictureParts) {
+  let cards = readJournal([]);
+  for (const [el, { context, note }] of foldable) {
     const info = context.getSectionInfo(el);
     if (!info) continue;
     const { text, lineStart, lineEnd } = info;
     if (text !== read) {
       read = text;
-      ({ blocks, at } = readPictures(settings.sections.pictures ? text.split('\n') : []));
+      const lines = text.split('\n');
+      ({ blocks, at } = readPictures(sections.pictures ? lines : []));
+      cards = readJournal(sections.journal ? lines : []);
     }
     const folds = blocks.some(([first, last]) => lineStart >= first && lineEnd <= last);
     const isSmall = !folds && at.some((line) => line >= lineStart && line <= lineEnd);
     el.toggleClass('mr-picture-block', folds);
     el.toggleClass('mr-small-pictures', isSmall);
+
+    const card = cards.findIndex(({ first, last }) => lineStart >= first && lineEnd <= last);
+    const isFirst = card >= 0 && cards[card]!.first === lineStart;
+    el.toggleClass('mr-journal-block', card >= 0);
+    journals.place(el, note, isFirst ? card : null, isFirst ? cards[card]!.parts : []);
   }
 }
 
@@ -367,15 +428,19 @@ export function decorateReading(
     if (heading >= info.lineStart && heading <= info.lineEnd) {
       mount(plugin.photos.mount(file, pictures, false), (strip) => {
         plugin.photos.unmount(strip);
-        foldPictures(plugin);
+        foldParts(plugin);
       });
     }
   }
-  if (!pictureParts.has(el) && el.querySelector('img, .internal-embed')) {
-    pictureParts.set(el, context);
+  const canFold = 'img, .internal-embed, h3, li';
+  if (!foldable.has(el) && el.querySelector(canFold)) {
+    foldable.set(el, { context, note: file });
     const part = new MarkdownRenderChild(el);
-    part.register(() => pictureParts.delete(el));
+    part.register(() => {
+      foldable.delete(el);
+      plugin.journals.place(el, file, null);
+    });
     context.addChild(part);
   }
-  foldPictures(plugin);
+  foldParts(plugin);
 }

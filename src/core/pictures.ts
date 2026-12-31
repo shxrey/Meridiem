@@ -1,7 +1,7 @@
 /** Pure logic for the photos under `## Pictures`. Nothing here knows about a vault or a screen. */
 import type { IsoDate } from '../types';
-import { HEADING, findSectionEnd, findShownHeading, insertLines, insertSection } from './markdown';
-import { COMMENT, readProse } from './prose';
+import { HEADING, findSection, findSectionEnd, insertLines, insertSection } from './markdown';
+import { COMMENT, readProse, withoutComments } from './prose';
 import { sectionsAfter } from './sections';
 
 export interface Picture {
@@ -69,7 +69,7 @@ function toPicture(target: string, words: readonly string[], web = false): Pictu
   // With a comment in the middle of it, it isn't an address for Obsidian either.
   if (target.includes(COMMENT)) return null;
   if (!PICTURE.test(web ? target.replace(/[?#].*$/, '') : target)) return null;
-  const said = words.map((word) => word.replaceAll(COMMENT, ' ').replace(/\s+/g, ' ').trim());
+  const said = words.map((word) => withoutComments(word).replace(/\s+/g, ' ').trim());
   if (SIZE.test(said.at(-1) ?? '')) said.pop();
   const caption = said.filter(Boolean).join(' | ');
   // Obsidian writes a file's own name there for some links, which says nothing new.
@@ -106,9 +106,9 @@ const BARE = /^\s*(?:[-*+]\s*)?$/;
 
 export function readPictures(lines: readonly string[]): PictureSection {
   const prose = readProse(lines);
-  const heading = findShownHeading(prose, 'pictures');
+  const heading = findSection(prose, 'pictures');
   if (heading < 0) return { heading, end: lines.length, pictures: [], at: [], blocks: [] };
-  const end = Math.min(findSectionEnd(prose.lines, heading), prose.end);
+  const end = findSectionEnd(prose, heading);
   const first = heading + 1;
   const text = prose.lines.slice(first, end).join('\n');
 
@@ -197,7 +197,7 @@ export function findPicture(
 
 /** Adds links below the pictures a note has, writing the section first when it has none. */
 export function insertPictures(text: string, links: readonly string[]): string {
-  const hasSection = findShownHeading(readProse(text.split(/\r?\n/)), 'pictures') >= 0;
+  const hasSection = findSection(readProse(text.split(/\r?\n/)), 'pictures') >= 0;
   const note = hasSection ? text : insertSection(text, ['## Pictures'], sectionsAfter('pictures'));
   const lines = note.split(/\r?\n/);
   const { heading, end, blocks } = readPictures(lines);

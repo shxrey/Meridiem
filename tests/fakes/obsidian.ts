@@ -1,4 +1,6 @@
 /** The few parts of Obsidian's API that have to exist at run time for the plugin to load in a test. */
+import { FakeDocument, type FakeEl, type FakeEvent } from './dom';
+
 export class TFile {
   path = '';
   basename = '';
@@ -37,26 +39,64 @@ export class Plugin {
   loadData(): Promise<unknown> {
     return Promise.resolve((this.manifest as { settings?: unknown }).settings);
   }
-  saveData(): Promise<void> {
+  /** What was saved last, unless saving goes wrong. */
+  data: unknown = undefined;
+  saveData(data: unknown): Promise<void> {
+    this.data = data;
     return Promise.resolve();
   }
   registerView(): void {}
   registerEditorExtension(): void {}
   registerMarkdownPostProcessor(): void {}
   registerEvent(): void {}
-  registerDomEvent(): void {}
+  registerDomEvent({ listeners }: Partial<FakeDocument>, type: string, run: (event: FakeEvent) => void): void {
+    listeners?.push({ type, run });
+  }
   registerInterval(): void {}
+  register(): void {}
   addSettingTab(): void {}
   addRibbonIcon(): void {}
 }
 
+export class Scope {
+  press: (event: unknown) => unknown = () => undefined;
+  register(_modifiers: null, _key: null, press: (event: unknown) => unknown): void {
+    this.press = press;
+  }
+}
+export class Component {
+  load(): void {}
+  unload(): void {}
+}
 export class ItemView {}
 export class MarkdownRenderChild {}
 export class MarkdownView {}
-export class Modal {}
+/** The page that dialogs open in. */
+let page = new FakeDocument();
+export const newPage = (): FakeDocument => (page = new FakeDocument());
+export class Modal {
+  readonly containerEl: FakeEl = page.body.createDiv({ cls: 'modal-container' });
+  readonly modalEl: FakeEl = this.containerEl.createDiv({ cls: 'modal' });
+  readonly contentEl: FakeEl = this.modalEl.createDiv();
+  constructor(readonly app: unknown) {
+    this.containerEl.remove();
+  }
+  setTitle(): void {}
+  onOpen(): void {}
+  onClose(): void {}
+  open(): void {
+    page.body.append(this.containerEl);
+    this.onOpen();
+  }
+  close(): void {
+    this.containerEl.remove();
+    this.onClose();
+  }
+}
 export class PluginSettingTab {}
 export class Setting {}
 export const Keymap = {};
+export const MarkdownRenderer = {};
 export const Platform = {};
 export const editorInfoField = {};
 export const editorLivePreviewField = {};

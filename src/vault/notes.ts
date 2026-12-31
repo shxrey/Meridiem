@@ -33,7 +33,7 @@ import {
 } from '../core/rollups';
 import { addSections } from '../core/sections';
 import { studyOn, type StudyEntry } from '../core/study';
-import { dayExcerpt, type DayExcerpt } from '../core/tasks';
+import { dayExcerpt, isDailyText, type DayExcerpt } from '../core/tasks';
 import type { DailyFrontmatter, IsoDate, MeridiemSettings } from '../types';
 import type { FrontmatterStore } from './store';
 
@@ -68,6 +68,25 @@ export class DailyNotes {
 
   isDaily(file: TFile): boolean {
     return isDailyFrontmatter(this.properties(file));
+  }
+
+  /**
+   * Whether the vault has a daily note, also while Obsidian is still going through its files. Then
+   * any of them can be one that has a year in its path, as every pattern does: the pattern itself is
+   * in the settings, and this is asked when there are none.
+   */
+  async hasAny(): Promise<boolean> {
+    const { metadataCache, vault } = this.app;
+    const unread: TFile[] = [];
+    for (const file of vault.getMarkdownFiles()) {
+      if (this.isDaily(file)) return true;
+      if (!metadataCache.getFileCache(file) && /\d{4}/.test(file.path)) unread.push(file);
+    }
+    for (const file of unread) {
+      // One that can't be read might be a daily note.
+      if (await vault.cachedRead(file).then(isDailyText, () => true)) return true;
+    }
+    return false;
   }
 
   /** The note's values, with anything typed but not yet saved on top. */

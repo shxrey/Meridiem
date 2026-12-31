@@ -1,14 +1,13 @@
 /* Meridiem | MIT
-   `.mr-scope` is the view that holds a daily note, so nothing here reaches any other note. */
+   `.mr-scope` is the view that holds a daily note, a review or a dialog, so nothing here reaches any
+   other note. `:not(#_)` is true of everything: it only gives a rule the weight of an id, which a
+   theme's selectors for a button or a heading can't outrank, however long they are. */
 
-body {
+.mr-scope:not(#_) {
   --mr-accent: #d3ad58;
   --mr-accent-glow: rgba(211, 173, 88, 0.15);
   --mr-accent-rgb: 211, 173, 88;
   --mr-paper-rgb: 112, 84, 32;
-}
-
-.mr-scope {
   --mr-bg: #0a0b08;
   --mr-elevated: #131511;
   --mr-card: #181a15;
@@ -26,25 +25,36 @@ body {
   --mr-accent-ink: var(--mr-accent);
   --mr-tint: var(--mr-accent-glow);
   --mr-heat-rgb: var(--mr-accent-rgb);
+  --mr-mark: rgba(224, 222, 113, 0.3);
   /* Text on top of a solid accent or moss. */
   --mr-on-accent: #0a0b08;
   --mr-on-strong: #0a0b08;
-  --mr-sans: 'Inter', var(--font-interface-theme, ''), ui-sans-serif, system-ui, sans-serif;
+  --mr-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
   --mr-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, 'SF Mono', monospace;
   --mr-banner: clamp(190px, 36cqw, 320px);
   --mr-tap: 32px;
   --mr-tap-s: 28px;
 
+  background-color: var(--mr-bg);
+  color: var(--mr-ink);
+  color-scheme: dark;
+}
+
+/* Obsidian's own variables, so the note's text follows in light and dark themes alike. Themes also
+   set these on the note itself, inside our scope, so they are ours there too. */
+.mr-scope:not(#_),
+.mr-scope:not(#_) :is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) {
   /* A text font chosen in Obsidian's settings still wins. */
   --font-text: var(--font-text-override, 'Inter'), 'Inter', ui-sans-serif, system-ui, sans-serif;
-
-  /* Obsidian's own variables, so the note's text follows in light and dark themes alike. */
   --background-primary: var(--mr-bg);
   --background-primary-alt: var(--mr-elevated);
   --background-secondary: var(--mr-elevated);
   --background-modifier-hover: var(--mr-hover);
   --background-modifier-border: var(--mr-line-strong);
   --background-modifier-active-hover: var(--mr-tint);
+  --background-modifier-form-field: var(--mr-elevated);
+  --interactive-normal: var(--mr-hover);
+  --interactive-hover: var(--mr-card);
   --text-normal: var(--mr-ink);
   --text-muted: var(--mr-muted);
   --text-faint: var(--mr-dim);
@@ -81,10 +91,387 @@ body {
   --tag-background-hover: var(--mr-tint);
   --tag-border-color: transparent;
   --tag-border-color-hover: var(--mr-line-strong);
+  --tag-border-width: 0px;
+  --tag-decoration: none;
+  --tag-decoration-hover: none;
+  --tag-padding-x: 0.65em;
+  --tag-padding-y: 0.25em;
+  --tag-radius: 2em;
+  --tag-size: 0.875em;
+  --tag-weight: inherit;
+  --h4-color: var(--mr-ink);
+  --h5-color: var(--mr-ink);
+  --h6-color: var(--mr-ink);
+  --h4-size: 1.188em;
+  --h5-size: 1.076em;
+  --h6-size: 1em;
+  --h1-weight: 700;
+  --h2-weight: 680;
+  --h3-weight: 660;
+  --h4-weight: 640;
+  --h5-weight: 620;
+  --h6-weight: 600;
+  --h1-line-height: 1.2;
+  --h2-line-height: 1.2;
+  --h3-line-height: 1.3;
+  --h4-line-height: 1.4;
+  --bold-modifier: 200;
+  --italic-color: inherit;
+  --italic-weight: inherit;
+  --link-decoration: underline;
+  --link-decoration-hover: underline;
+  --link-external-color-hover: var(--mr-ink);
+  --link-external-decoration: underline;
+  --link-external-decoration-hover: underline;
+  --link-external-filter: none;
+  --link-unresolved-color: var(--mr-accent-ink);
+  --link-unresolved-filter: none;
+  --link-unresolved-opacity: 0.7;
+  --list-bullet-border: none;
+  --list-bullet-radius: 50%;
+  --list-bullet-size: 0.3em;
+  --list-bullet-transform: none;
+  --list-spacing: 0.075em;
+  --p-spacing: 1rem;
+  --line-height-normal: 1.5;
+  --code-border-width: 0px;
+  --code-inline-border-width: 0px;
+  --code-inline-radius: 4px;
+  --code-size: 0.875em;
+  --blockquote-background-color: transparent;
+  --blockquote-border-thickness: 2px;
+  --blockquote-color: inherit;
+  --blockquote-font-style: normal;
+  --checkbox-radius: 4px;
+  --checkbox-size: var(--font-text-size);
+  --highlight-background: var(--mr-mark);
+  --hr-thickness: 2px;
+  --table-background: transparent;
+  --table-border-color: var(--mr-line-strong);
+  --table-border-width: 1px;
+  --table-header-background: transparent;
+  --table-header-color: var(--mr-ink);
+  --table-header-font: inherit;
+  --table-header-weight: 600;
+  --table-text-color: inherit;
+}
 
-  background-color: var(--mr-bg);
-  color: var(--mr-ink);
-  color-scheme: dark;
+/* What themes do to every button, field and label. `:where` leaves all of our own rules on top. */
+.mr-scope:not(#_) :where(button, input, textarea, select, label, h3, h4, p, ul, li)[class*='mr-'],
+.mr-scope:not(#_) :where(.task-list-label) {
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  font-style: normal;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.mr-scope:not(#_) :where(button)[class*='mr-'] {
+  font-size: 13px;
+}
+
+.mr-scope:not(#_) :where(.markdown-rendered, .mr-answer-shown) :where(p, li, ol) {
+  line-height: inherit;
+}
+
+.mr-scope:not(#_) :where(.markdown-rendered) :where(li) {
+  margin-block: 0;
+}
+
+.mr-scope:not(#_) :where(.markdown-rendered) :where(ol, ol > li) {
+  list-style-type: decimal;
+}
+
+.mr-scope:not(#_) :where([class*='mr-'], [class*='modal-']) :where(img, svg) {
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+}
+
+/* A theme or snippet that marks a style `!important` beats every rule above, but none in a layer.
+   This holds what they do that to: the look of the note's text, not its size or its spacing. */
+@layer meridiem {
+  .mr-scope {
+    background: var(--mr-bg) !important;
+  }
+
+  .mr-scope :is(.markdown-preview-view, .cm-line:not([class*='codeblock'])) {
+    font-family: var(--font-text) !important;
+  }
+
+  .mr-scope .cm-line[class*='codeblock'] {
+    font-family: var(--font-monospace) !important;
+  }
+
+  .mr-scope :is(p, li):not([class*='mr-']) {
+    font-family: inherit !important;
+  }
+
+  .mr-scope :is(.markdown-preview-view, .cm-line, p:not([class*='mr-']), li:not([class*='mr-'])) {
+    color: inherit !important;
+    font-style: normal !important;
+    text-decoration: none !important;
+  }
+
+  .mr-scope :is(li, .HyperMD-task-line):is([data-task='x'], [data-task='X']) {
+    color: var(--mr-muted) !important;
+  }
+
+  .mr-scope :is(h1, h2, h3, h4, h5, h6, .HyperMD-header, .cm-header, strong, b, .cm-strong) {
+    border: 0 !important;
+    background: none !important;
+    color: var(--mr-ink) !important;
+    font-family: inherit !important;
+    font-style: normal !important;
+    text-decoration: none !important;
+  }
+
+  .mr-scope :is(h1, h2, h3, h4, h5, h6, .HyperMD-header):not([class*='mr-']) {
+    padding-inline: 0 !important;
+    font-size: var(--mr-size) !important;
+    font-weight: var(--font-weight) !important;
+    letter-spacing: -0.011em !important;
+  }
+
+  .mr-scope :is(h1, .HyperMD-header-1) {
+    --mr-size: var(--h1-size);
+  }
+
+  .mr-scope :is(h2, .HyperMD-header-2) {
+    --mr-size: var(--h2-size);
+  }
+
+  .mr-scope :is(h3, .HyperMD-header-3) {
+    --mr-size: var(--h3-size);
+  }
+
+  .mr-scope :is(h4, .HyperMD-header-4) {
+    --mr-size: var(--h4-size);
+  }
+
+  .mr-scope :is(h5, .HyperMD-header-5) {
+    --mr-size: var(--h5-size);
+  }
+
+  .mr-scope :is(h6, .HyperMD-header-6) {
+    --mr-size: var(--h6-size);
+  }
+
+  .mr-scope .markdown-preview-section > div > :is(h1, h2, h3, h4, h5, h6) {
+    margin: 1rem 0 !important;
+  }
+
+  .mr-scope div:is(.el-p, .el-ul, .el-ol, .el-pre, .el-table, .el-blockquote) + div > :is(h1, h2, h3, h4, h5, h6) {
+    margin-top: 2.5rem !important;
+  }
+
+  .mr-scope div:is(.mod-ui, .markdown-preview-pusher) + div > :is(h1, h2, h3, h4, h5, h6) {
+    margin-top: 0 !important;
+  }
+
+  .mr-scope .mr-chart-title {
+    margin: 0 !important;
+  }
+
+  .mr-scope .cm-line.HyperMD-header {
+    padding-block: 1rem 0 !important;
+  }
+
+  .mr-scope .cm-line.HyperMD-header-2 {
+    padding-bottom: 10px !important;
+  }
+
+  .mr-scope .HyperMD-header + .HyperMD-empty-line + .HyperMD-header {
+    padding-top: 0 !important;
+  }
+
+  .mr-scope .cm-header {
+    font-weight: inherit !important;
+    letter-spacing: inherit !important;
+  }
+
+  .mr-scope :is(h3:not([class*='mr-']), .HyperMD-header-3, .cm-header-3, .mr-wall-month) {
+    color: var(--mr-muted) !important;
+  }
+
+  .mr-scope :is(strong, b, .cm-strong) {
+    font-weight: calc(var(--font-weight) + 200) !important;
+  }
+
+  .mr-scope .mr-big3-list > li > strong:first-of-type,
+  .mr-scope .mr-big3-list > li > p > strong:first-of-type,
+  .mr-scope .mr-big3-list > li > .tasks-list-text strong:first-of-type {
+    color: var(--mr-accent-ink) !important;
+    font-family: var(--mr-mono) !important;
+    font-weight: 600 !important;
+  }
+
+  .mr-scope :is(em, i, .cm-em) {
+    background: none !important;
+    color: inherit !important;
+    font-family: inherit !important;
+    font-style: italic !important;
+  }
+
+  .mr-scope :is(a, .cm-hmd-internal-link, .cm-link, .cm-url, .cm-underline):not(.tag, .cm-hashtag, .cm-string, .cm-hmd-footnote, .cm-hmd-footnote *, .footnote-link) {
+    background-color: transparent !important;
+    color: var(--mr-accent-ink) !important;
+    font-family: inherit !important;
+  }
+
+  .mr-scope :is(a, .cm-hmd-internal-link, .cm-link, .cm-url, .cm-underline):not(.cm-strong) {
+    font-weight: inherit !important;
+  }
+
+  /* The Tasks plugin's own icons in a query are links as well. */
+  .mr-scope :is(a, .cm-underline, .cm-url):not(.tag, .cm-hashtag, .cm-hmd-footnote, .cm-hmd-footnote *, .footnote-link, [class*='tasks-']) {
+    text-decoration-line: underline !important;
+    text-decoration-color: currentcolor !important;
+    text-decoration-style: solid !important;
+  }
+
+  .mr-scope :is(.footnote-link, .cm-hmd-footnote, .cm-hmd-footnote .cm-underline) {
+    color: var(--mr-muted) !important;
+    font-weight: inherit !important;
+  }
+
+  .mr-scope :is(a, .cm-hmd-internal-link, .cm-link, .cm-underline):not(.external-link, .cm-string, .tag) {
+    background-image: none !important;
+  }
+
+  .mr-scope :is(a, .cm-hmd-internal-link, .cm-link, .cm-url, .cm-underline):not(.tag, .cm-hashtag):hover {
+    color: var(--mr-ink) !important;
+  }
+
+  .mr-scope :is(a.tag, .cm-hashtag) {
+    border: 0 !important;
+    background: var(--mr-tint) !important;
+    color: var(--mr-accent-ink) !important;
+    font-family: inherit !important;
+    font-size: var(--tag-size) !important;
+    font-weight: inherit !important;
+    text-decoration: none !important;
+  }
+
+  .mr-scope a.tag {
+    padding: 0.25em 0.65em !important;
+    border-radius: 2em !important;
+  }
+
+  .mr-scope :is(a.tag, .cm-hashtag:not(.cm-em)) {
+    font-style: inherit !important;
+  }
+
+  .mr-scope .cm-hashtag {
+    padding: 0.25em 0 !important;
+    border-radius: 0 !important;
+  }
+
+  .mr-scope .cm-hashtag-begin {
+    padding-inline-start: 0.65em !important;
+    border-start-start-radius: 2em !important;
+    border-end-start-radius: 2em !important;
+  }
+
+  .mr-scope .cm-hashtag-end {
+    padding-inline-end: 0.65em !important;
+    border-start-end-radius: 2em !important;
+    border-end-end-radius: 2em !important;
+  }
+
+  .mr-scope :is(code, .cm-inline-code) {
+    border: 0 !important;
+    border-radius: 4px !important;
+    background: var(--mr-card) !important;
+    color: var(--mr-ink) !important;
+    font-family: var(--font-monospace) !important;
+  }
+
+  .mr-scope .markdown-rendered pre > code {
+    border-radius: 0 !important;
+    background: none !important;
+  }
+
+  .mr-scope :is(mark, .cm-highlight) {
+    background: var(--highlight-background) !important;
+    color: var(--mr-ink) !important;
+  }
+
+  .mr-scope :is(del, s, .cm-strikethrough) {
+    color: inherit !important;
+    text-decoration: line-through !important;
+  }
+
+  .mr-scope .cm-quote:not(.cm-formatting, .cm-hmd-internal-link, .cm-link, .cm-hashtag, .cm-inline-code) {
+    color: inherit !important;
+  }
+
+  .mr-scope :is(blockquote, .HyperMD-quote) {
+    border: 0 !important;
+    background: none !important;
+    color: inherit !important;
+    font-style: normal !important;
+  }
+
+  .mr-scope .markdown-rendered blockquote {
+    border-inline-start: 2px solid var(--mr-line-strong) !important;
+    padding: 0 0 0 24px !important;
+  }
+
+  .mr-scope hr {
+    border: 0 !important;
+    border-top: 2px solid var(--mr-line) !important;
+  }
+
+  .mr-scope .markdown-rendered :is(table, thead, tbody, tr, th, td) {
+    border: 0 !important;
+    background: none !important;
+    color: var(--mr-ink) !important;
+  }
+
+  .mr-scope .markdown-rendered :is(th, td) {
+    border: 1px solid var(--table-border-color) !important;
+    font-family: inherit !important;
+  }
+
+  .mr-scope .cm-formatting-list,
+  .mr-scope li::marker {
+    color: var(--mr-dim) !important;
+  }
+
+  .mr-scope .list-bullet::after {
+    background: var(--mr-dim) !important;
+  }
+
+  .mr-scope input[type='checkbox'] {
+    width: var(--checkbox-size) !important;
+    height: var(--checkbox-size) !important;
+    border: 1px solid var(--checkbox-border-color) !important;
+    border-radius: 4px !important;
+    appearance: none !important;
+    background: none !important;
+    opacity: 1 !important;
+  }
+
+  .mr-scope input[type='checkbox']:hover {
+    border-color: var(--mr-ink) !important;
+  }
+
+  .mr-scope input[type='checkbox']:checked {
+    border-color: var(--mr-moss) !important;
+    background: var(--mr-moss) !important;
+  }
+
+  .mr-scope input[type='checkbox']::before {
+    content: none !important;
+  }
+
+  .mr-scope :is(h1, h2, h3, h4, h5, h6, p, li, a, strong, b, em, i, del, s, mark, code, blockquote, th, td, .cm-line, .cm-line span) {
+    -webkit-text-fill-color: currentcolor !important;
+    text-shadow: none !important;
+    text-transform: none !important;
+  }
 }
 
 /* Phones fade the note out behind their floating buttons. Without this, a light theme's white page
@@ -94,22 +481,22 @@ body {
   background-color: #0a0b08;
 }
 
-.mr-scope .markdown-source-view,
-.mr-scope .markdown-reading-view {
+.mr-scope:not(#_) .markdown-source-view,
+.mr-scope:not(#_) .markdown-reading-view {
   container: mr-pane / inline-size;
 }
 
 /* The header already shows these, and Source mode still has every property. */
-.mr-scope .markdown-source-view.is-live-preview .cm-sizer > .inline-title,
-.mr-scope .markdown-source-view.is-live-preview .cm-sizer > .metadata-container,
-.mr-scope .mod-header > .inline-title,
-.mr-scope .mod-header > .metadata-container {
+.mr-scope:not(#_) .markdown-source-view.is-live-preview .cm-sizer > .inline-title,
+.mr-scope:not(#_) .markdown-source-view.is-live-preview .cm-sizer > .metadata-container,
+.mr-scope:not(#_) .mod-header > .inline-title,
+.mr-scope:not(#_) .mod-header > .metadata-container {
   display: none;
 }
 
 /* ---------- Header ---------- */
 
-.mr-header {
+.mr-scope:not(#_) .mr-header {
   padding-top: max(0px, calc(var(--mr-banner) - var(--mr-inset, 32px) - 60px));
   padding-bottom: 20px;
   font-family: var(--mr-sans);
@@ -117,11 +504,11 @@ body {
   line-height: 1.4;
 }
 
-.cm-sizer > .mr-header {
+.mr-scope:not(#_) .cm-sizer > .mr-header {
   padding-bottom: 0; /* The editor already leaves an empty line before the title. */
 }
 
-.mr-hidden {
+.mr-scope:not(#_) .mr-hidden {
   position: absolute;
   overflow: hidden;
   width: 1px;
@@ -130,7 +517,7 @@ body {
   white-space: nowrap;
 }
 
-.mr-banner {
+.mr-scope:not(#_) .mr-banner {
   position: absolute;
   inset: 0 0 auto;
   height: var(--mr-banner);
@@ -155,7 +542,7 @@ body {
   );
 }
 
-.mr-scope .mr-banner img {
+.mr-scope:not(#_) .mr-banner img {
   display: block;
   width: 100%;
   max-width: none;
@@ -167,25 +554,25 @@ body {
   transition: opacity 320ms ease-out;
 }
 
-.mr-scope .mr-banner img.is-ready {
+.mr-scope:not(#_) .mr-banner img.is-ready {
   opacity: 1;
 }
 
-.mr-nav,
-.mr-week,
-.mr-alias,
-.mr-hud,
-.mr-throwback {
+.mr-scope:not(#_) .mr-nav,
+.mr-scope:not(#_) .mr-week,
+.mr-scope:not(#_) .mr-alias,
+.mr-scope:not(#_) .mr-hud,
+.mr-scope:not(#_) .mr-throwback {
   position: relative;
 }
 
-.mr-nav {
+.mr-scope:not(#_) .mr-nav {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   gap: 8px;
 }
 
-.mr-scope button:is(.mr-nav-button, .mr-day, .mr-weekly-note, .mr-choice, .mr-throwback-toggle, .mr-memory) {
+.mr-scope:not(#_) button:is(.mr-nav-button, .mr-day, .mr-weekly-note, .mr-choice, .mr-throwback-toggle, .mr-memory) {
   height: auto;
   min-height: var(--mr-tap);
   margin: 0;
@@ -200,7 +587,7 @@ body {
   cursor: pointer;
 }
 
-.mr-scope button.mr-nav-button {
+.mr-scope:not(#_) button.mr-nav-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -209,36 +596,36 @@ body {
   text-shadow: 0 1px 6px rgba(10, 11, 8, 0.9);
 }
 
-.mr-scope button.mr-nav-button:first-child {
+.mr-scope:not(#_) button.mr-nav-button:first-child {
   justify-self: start;
   margin-left: -10px;
 }
 
-.mr-scope button.mr-nav-button:last-child {
+.mr-scope:not(#_) button.mr-nav-button:last-child {
   justify-self: end;
   margin-right: -10px;
 }
 
-.mr-icon,
-.mr-chevron {
+.mr-scope:not(#_) .mr-icon,
+.mr-scope:not(#_) .mr-chevron {
   display: inline-flex;
   --icon-size: 15px;
 }
 
-.mr-scope button.mr-nav-button:hover,
-.mr-scope button.mr-nav-button[aria-expanded='true'] {
+.mr-scope:not(#_) button.mr-nav-button:hover,
+.mr-scope:not(#_) button.mr-nav-button[aria-expanded='true'] {
   background: rgba(10, 11, 8, 0.55);
   color: var(--mr-accent-ink);
 }
 
-.mr-week {
+.mr-scope:not(#_) .mr-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
   margin-top: 6px;
 }
 
-.mr-scope button.mr-day {
+.mr-scope:not(#_) button.mr-day {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -248,38 +635,38 @@ body {
   font-size: 12px;
 }
 
-.mr-day-number {
+.mr-scope:not(#_) .mr-day-number {
   font-family: var(--mr-mono);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-scope button.mr-day.is-missing {
+.mr-scope:not(#_) button.mr-day.is-missing {
   color: var(--mr-dim);
 }
 
-.mr-scope button.mr-day.is-today .mr-day-number {
+.mr-scope:not(#_) button.mr-day.is-today .mr-day-number {
   text-decoration: underline;
   text-decoration-color: var(--mr-accent-ink);
   text-underline-offset: 4px;
 }
 
-.mr-scope button.mr-day:hover {
+.mr-scope:not(#_) button.mr-day:hover {
   background: var(--mr-hover);
 }
 
-.mr-scope button.mr-day.is-current {
+.mr-scope:not(#_) button.mr-day.is-current {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-scope button.mr-weekly-note {
+.mr-scope:not(#_) button.mr-weekly-note {
   grid-column: 1 / -1;
   padding: 4px 10px;
   color: var(--mr-accent-ink);
 }
 
-.mr-scope input.mr-alias {
+.mr-scope:not(#_) input.mr-alias {
   width: 100%;
   height: auto;
   min-height: 44px;
@@ -297,25 +684,25 @@ body {
   text-overflow: ellipsis;
 }
 
-.mr-scope input.mr-alias::placeholder {
+.mr-scope:not(#_) input.mr-alias::placeholder {
   color: var(--mr-muted);
   font-weight: 500;
   opacity: 1;
 }
 
-.mr-scope input.mr-alias:is(:hover, :focus) {
+.mr-scope:not(#_) input.mr-alias:is(:hover, :focus) {
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.mr-scope input.mr-alias:focus {
+.mr-scope:not(#_) input.mr-alias:focus {
   box-shadow: 0 1px 0 var(--mr-accent-ink);
 }
 
 /* ---------- Hero HUD: one strip, four instruments ---------- */
 
-.mr-hud {
+.mr-scope:not(#_) .mr-hud {
   display: grid;
   grid-template-columns: 1fr 1fr 1.4fr 1.2fr;
   gap: 1px;
@@ -325,7 +712,7 @@ body {
   background: var(--mr-line);
 }
 
-.mr-cell {
+.mr-scope:not(#_) .mr-cell {
   position: relative;
   display: flex;
   min-width: 0;
@@ -335,22 +722,22 @@ body {
   cursor: text;
 }
 
-.mr-cell:last-child {
+.mr-scope:not(#_) .mr-cell:last-child {
   cursor: default;
 }
 
-.mr-cell:hover,
-.mr-cell:focus-within {
+.mr-scope:not(#_) .mr-cell:hover,
+.mr-scope:not(#_) .mr-cell:focus-within {
   background: var(--mr-card);
 }
 
-.mr-label {
+.mr-scope:not(#_) .mr-label {
   color: var(--mr-muted);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.mr-value {
+.mr-scope:not(#_) .mr-value {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -358,12 +745,12 @@ body {
 }
 
 /* Centred for equal row heights, then nudged so small text shares the figure's baseline. */
-.mr-value > :is(.mr-unit, .mr-target) {
+.mr-scope:not(#_) .mr-value > :is(.mr-unit, .mr-target) {
   position: relative;
   top: 2px;
 }
 
-.mr-figure {
+.mr-scope:not(#_) .mr-figure {
   color: var(--mr-ink);
   font-family: var(--mr-mono);
   font-size: 22px;
@@ -372,31 +759,31 @@ body {
   line-height: var(--mr-tap);
 }
 
-.mr-figure.is-blank {
+.mr-scope:not(#_) .mr-figure.is-blank {
   color: var(--mr-dim);
 }
 
-.mr-unit,
-.mr-note,
-.mr-muted {
+.mr-scope:not(#_) .mr-unit,
+.mr-scope:not(#_) .mr-note,
+.mr-scope:not(#_) .mr-muted {
   color: var(--mr-muted);
   font-size: 13px;
 }
 
-.mr-note {
+.mr-scope:not(#_) .mr-note {
   min-height: 18px;
   margin-bottom: 6px;
 }
 
-.mr-cell[data-tone='good'] :is(.mr-note, .mr-figure) {
+.mr-scope:not(#_) .mr-cell[data-tone='good'] :is(.mr-note, .mr-figure) {
   color: var(--mr-moss-ink);
 }
 
-.mr-cell[data-tone='reset'] .mr-note {
+.mr-scope:not(#_) .mr-cell[data-tone='reset'] .mr-note {
   color: var(--mr-danger-ink);
 }
 
-.mr-scope input.mr-input {
+.mr-scope:not(#_) input.mr-input {
   box-sizing: content-box;
   width: calc(var(--mr-digits, 1) * 1ch);
   min-width: 1ch;
@@ -414,46 +801,46 @@ body {
   cursor: text;
 }
 
-.mr-scope input.mr-input:is(:hover, :focus) {
+.mr-scope:not(#_) input.mr-input:is(:hover, :focus) {
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.mr-scope input.mr-input:focus {
+.mr-scope:not(#_) input.mr-input:focus {
   box-shadow: 0 2px 0 var(--mr-accent-ink);
 }
 
-.mr-scope input.mr-input.is-invalid {
+.mr-scope:not(#_) input.mr-input.is-invalid {
   box-shadow: 0 2px 0 var(--mr-danger);
 }
 
-.mr-scope input.mr-input::placeholder {
+.mr-scope:not(#_) input.mr-input::placeholder {
   color: var(--mr-dim);
   opacity: 1;
 }
 
-.mr-scope input.mr-input.mr-figure {
+.mr-scope:not(#_) input.mr-input.mr-figure {
   min-width: 2ch;
   font-size: 22px;
 }
 
-.mr-cell[data-tone='good'] input.mr-input.mr-figure {
+.mr-scope:not(#_) .mr-cell[data-tone='good'] input.mr-input.mr-figure {
   color: var(--mr-moss-ink);
 }
 
-.mr-cell[data-tone='good']:nth-child(3) input.mr-input.mr-figure {
+.mr-scope:not(#_) .mr-cell[data-tone='good']:nth-child(3) input.mr-input.mr-figure {
   color: var(--mr-ink); /* "On target" describes the gap, not the amount eaten. */
 }
 
-.mr-scope input.mr-input.mr-small {
+.mr-scope:not(#_) input.mr-input.mr-small {
   min-width: 2ch;
   font-size: 14px;
   font-weight: 400;
 }
 
-.mr-target,
-.mr-protein {
+.mr-scope:not(#_) .mr-target,
+.mr-scope:not(#_) .mr-protein {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -462,12 +849,12 @@ body {
   cursor: text;
 }
 
-.mr-protein {
+.mr-scope:not(#_) .mr-protein {
   align-items: center;
   margin-top: auto;
 }
 
-.mr-progress {
+.mr-scope:not(#_) .mr-progress {
   height: 3px;
   margin-top: auto;
   margin-bottom: 14px;
@@ -476,7 +863,7 @@ body {
   background: var(--mr-line-strong);
 }
 
-.mr-progress::after {
+.mr-scope:not(#_) .mr-progress::after {
   display: block;
   height: 100%;
   background: var(--mr-accent-ink);
@@ -486,22 +873,22 @@ body {
   transition: transform 240ms ease-out;
 }
 
-.mr-cell[data-tone='good'] .mr-progress::after {
+.mr-scope:not(#_) .mr-cell[data-tone='good'] .mr-progress::after {
   background: var(--mr-moss);
 }
 
-.mr-progress.is-hidden {
+.mr-scope:not(#_) .mr-progress.is-hidden {
   visibility: hidden;
 }
 
-.mr-choices {
+.mr-scope:not(#_) .mr-choices {
   display: flex;
   gap: 4px;
   margin-top: auto;
   padding-top: 4px;
 }
 
-.mr-scope button.mr-choice {
+.mr-scope:not(#_) button.mr-choice {
   flex: 1 1 0;
   min-width: 0;
   padding: 4px 6px;
@@ -510,25 +897,25 @@ body {
   white-space: nowrap;
 }
 
-.mr-scope button.mr-choice:hover {
+.mr-scope:not(#_) button.mr-choice:hover {
   background: var(--mr-hover);
   box-shadow: inset 0 0 0 1px var(--mr-line-strong);
   color: var(--mr-ink);
 }
 
-.mr-scope button.mr-choice.is-lit {
+.mr-scope:not(#_) button.mr-choice.is-lit {
   background: var(--mr-tint);
   box-shadow: inset 0 0 0 1px var(--mr-accent-ink);
   color: var(--mr-accent-ink);
 }
 
-.mr-scope button.mr-choice.is-lit[data-tone='good'] {
+.mr-scope:not(#_) button.mr-choice.is-lit[data-tone='good'] {
   background: rgba(54, 153, 115, 0.18);
   box-shadow: inset 0 0 0 1px var(--mr-moss);
   color: var(--mr-moss-ink);
 }
 
-.mr-scope button.mr-choice.is-lit[data-tone='reset'] {
+.mr-scope:not(#_) button.mr-choice.is-lit[data-tone='reset'] {
   background: rgba(228, 82, 40, 0.16);
   box-shadow: inset 0 0 0 1px var(--mr-danger);
   color: var(--mr-danger-ink);
@@ -536,11 +923,11 @@ body {
 
 /* ---------- On this day ---------- */
 
-.mr-throwback {
+.mr-scope:not(#_) .mr-throwback {
   margin-top: 8px;
 }
 
-.mr-scope button.mr-throwback-toggle {
+.mr-scope:not(#_) button.mr-throwback-toggle {
   display: flex;
   width: 100%;
   align-items: center;
@@ -550,37 +937,37 @@ body {
   color: var(--mr-ink);
 }
 
-.mr-throwback-toggle .mr-muted {
+.mr-scope:not(#_) .mr-throwback-toggle .mr-muted {
   margin-left: auto;
   font-weight: 400;
 }
 
-.mr-scope button.mr-throwback-toggle:disabled {
+.mr-scope:not(#_) button.mr-throwback-toggle:disabled {
   color: var(--mr-muted);
   cursor: default;
   opacity: 1;
 }
 
-.mr-throwback-toggle:disabled .mr-chevron {
+.mr-scope:not(#_) .mr-throwback-toggle:disabled .mr-chevron {
   display: none;
 }
 
-.mr-chevron {
+.mr-scope:not(#_) .mr-chevron {
   color: var(--mr-muted);
   transition: transform 160ms ease-out;
 }
 
-.mr-throwback-toggle[aria-expanded='true'] .mr-chevron {
+.mr-scope:not(#_) .mr-throwback-toggle[aria-expanded='true'] .mr-chevron {
   transform: rotate(90deg);
 }
 
-.mr-throwback-list {
+.mr-scope:not(#_) .mr-throwback-list {
   padding-left: 12px;
   border-left: 1px solid var(--mr-line-strong);
   margin: 2px 0 0 7px;
 }
 
-.mr-scope button.mr-memory {
+.mr-scope:not(#_) button.mr-memory {
   display: block;
   width: 100%;
   padding: 8px 10px;
@@ -590,36 +977,38 @@ body {
   white-space: normal;
 }
 
-.mr-scope button.mr-memory:hover {
+.mr-scope:not(#_) button.mr-memory:hover {
   background: var(--mr-elevated);
 }
 
-.mr-memory-head {
+.mr-scope:not(#_) .mr-memory-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 10px;
 }
 
-.mr-memory-when {
+.mr-scope:not(#_) .mr-memory-when {
   color: var(--mr-accent-ink);
   font-weight: 500;
 }
 
-.mr-memory-rating {
+.mr-scope:not(#_) .mr-memory-rating {
   margin-left: auto;
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.mr-memory-task.is-done {
+.mr-scope:not(#_) .mr-memory-task.is-done {
   color: var(--mr-muted);
 }
 
 /* ---------- Check-in ---------- */
 
-.mr-checkin {
+/* Made `hidden` like the timeline: a day shown inside another note does without it. */
+.mr-scope:not(#_) .mr-checkin {
+  display: block;
   padding: 8px 0 12px; /* Padding, not margin: the editor measures widget height without margins. */
   font-family: var(--mr-sans);
   font-size: 14px;
@@ -631,13 +1020,13 @@ body {
 }
 
 /* A grid of its own: Obsidian forces direct children of the editor to `display: block`. */
-.mr-checkin-grid {
+.mr-scope:not(#_) .mr-checkin-grid {
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: 1px;
 }
 
-.mr-group {
+.mr-scope:not(#_) .mr-group {
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -646,89 +1035,91 @@ body {
   box-shadow: 0 0 0 1px var(--mr-line);
 }
 
-.mr-work {
+.mr-scope:not(#_) .mr-work {
   border-radius: 10px 0 0;
 }
 
-.mr-workout {
+.mr-scope:not(#_) .mr-workout {
   border-radius: 0 10px 0 0;
 }
 
-.mr-rating {
+.mr-scope:not(#_) .mr-rating {
   grid-column: 1 / -1;
   border-radius: 0;
 }
 
-.mr-mood {
+.mr-scope:not(#_) .mr-mood {
   grid-column: 1 / -1;
   border-radius: 0 0 10px 10px;
 }
 
-.mr-mood-choices {
+.mr-scope:not(#_) .mr-mood-choices {
   flex-wrap: wrap;
 }
 
-.mr-mood-choices button.mr-choice {
+.mr-scope:not(#_) .mr-mood-choices button.mr-choice {
   flex: 1 1 auto;
 }
 
-.mr-group-head {
+.mr-scope:not(#_) .mr-group-head {
   display: flex;
   min-height: var(--mr-tap);
   align-items: center;
   gap: 6px;
 }
 
-.mr-group-head .mr-label {
+.mr-scope:not(#_) .mr-group-head .mr-label {
   margin-right: auto;
 }
 
-.mr-work input.mr-input {
+.mr-scope:not(#_) .mr-work input.mr-input {
   text-align: right;
 }
 
-.mr-rating-text {
+.mr-scope:not(#_) .mr-rating-text {
   color: var(--mr-accent-ink);
   font-family: var(--mr-mono);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-rating-text.is-blank {
+.mr-scope:not(#_) .mr-rating-text.is-blank {
   color: var(--mr-muted);
 }
 
-.mr-scale {
+.mr-scope:not(#_) .mr-scale {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 4px;
   padding-top: 4px;
 }
 
-.mr-work .mr-choice,
-.mr-scale .mr-choice {
+.mr-scope:not(#_) .mr-work .mr-choice,
+.mr-scope:not(#_) .mr-scale .mr-choice {
   font-variant-numeric: tabular-nums;
 }
 
-.mr-scope .mr-work button.mr-choice,
-.mr-scope .mr-scale button.mr-choice {
+.mr-scope:not(#_) .mr-work button.mr-choice,
+.mr-scope:not(#_) .mr-scale button.mr-choice {
   font-family: var(--mr-mono);
 }
 
-.mr-scope .mr-scale button.mr-choice.is-lit {
+.mr-scope:not(#_) .mr-scale button.mr-choice.is-lit {
   box-shadow: none;
 }
 
-.mr-scope .mr-scale button.mr-choice[aria-pressed='true'] {
+.mr-scope:not(#_) .mr-scale button.mr-choice[aria-pressed='true'] {
   background: var(--mr-accent);
   color: var(--mr-on-accent);
 }
 
 /* ---------- Big 3 and To-Do ---------- */
 
-.mr-chip,
-.mr-big3-list > li > strong:first-of-type,
-.mr-big3-list > li > p > strong:first-of-type {
+/* The Tasks plugin puts the text of a task in elements of its own. */
+.mr-scope:not(#_) .mr-chip,
+.mr-scope:not(#_) .mr-big3-list > li > strong:first-of-type,
+.mr-scope:not(#_) .mr-big3-list > li > p > strong:first-of-type,
+.mr-scope:not(#_) .mr-big3-list > li > .tasks-list-text strong:first-of-type {
   display: inline-block;
   min-width: 2ch;
   margin-right: 10px;
@@ -741,59 +1132,59 @@ body {
 }
 
 /* The long selectors outrank Obsidian's own spacing for lines that follow a heading. */
-.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.HyperMD-header-2.HyperMD-header-2 {
+.mr-scope:not(#_) .markdown-source-view.mod-cm6 .cm-content .cm-line.HyperMD-header-2.HyperMD-header-2 {
   padding-bottom: 10px;
 }
 
-.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-big3-line.mr-big3-line {
+.mr-scope:not(#_) .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-big3-line.mr-big3-line {
   padding-top: 9px;
   padding-bottom: 9px;
   border-left: 2px solid var(--mr-accent-ink);
   background: var(--mr-elevated);
 }
 
-.mr-scope .cm-line.mr-big3-line:not(.is-last) {
+.mr-scope:not(#_) .cm-line.mr-big3-line:not(.is-last) {
   box-shadow: inset 0 -1px 0 var(--mr-line);
 }
 
-.mr-scope .cm-line.mr-big3-line.is-first {
+.mr-scope:not(#_) .cm-line.mr-big3-line.is-first {
   border-top-right-radius: 10px;
 }
 
-.mr-scope .cm-line.mr-big3-line.is-last {
+.mr-scope:not(#_) .cm-line.mr-big3-line.is-last {
   border-bottom-right-radius: 10px;
 }
 
-.mr-scope .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-todo-line.mr-todo-line {
+.mr-scope:not(#_) .markdown-source-view.mod-cm6 .cm-content .cm-line.mr-todo-line.mr-todo-line {
   padding-top: 7px;
   padding-bottom: 7px;
   box-shadow: inset 0 -1px 0 var(--mr-line);
 }
 
-.mr-scope ul:is(.mr-big3-list, .mr-todo-list) {
+.mr-scope:not(#_) ul:is(.mr-big3-list, .mr-todo-list) {
   margin-block: 0;
   padding-inline-start: 0;
 }
 
-.mr-scope ul.mr-big3-list {
+.mr-scope:not(#_) ul.mr-big3-list {
   overflow: hidden;
   border-left: 2px solid var(--mr-accent-ink);
   border-radius: 0 10px 10px 0;
   background: var(--mr-elevated);
 }
 
-.mr-scope ul.mr-big3-list > li {
+.mr-scope:not(#_) ul.mr-big3-list > li {
   margin-inline-start: 0;
   padding: 9px 14px 9px 40px;
 }
 
-.mr-scope ul.mr-todo-list > li {
+.mr-scope:not(#_) ul.mr-todo-list > li {
   margin-inline-start: 0;
   padding: 7px 0 7px 30px;
 }
 
-.mr-scope ul.mr-big3-list > li:not(:last-child),
-.mr-scope ul.mr-todo-list > li {
+.mr-scope:not(#_) ul.mr-big3-list > li:not(:last-child),
+.mr-scope:not(#_) ul.mr-todo-list > li {
   border-bottom: 1px solid var(--mr-line);
 }
 
@@ -805,7 +1196,7 @@ body {
 /* ---------- Schedule, study and expenses ---------- */
 
 /* The timeline and the totals are made `hidden`, so a day shown inside another note does without. */
-.mr-scope .mr-timeline {
+.mr-scope:not(#_) .mr-timeline {
   display: block;
   padding: 4px 0 12px; /* Padding, not margin, for the same reason as the check-in. */
   font-family: var(--mr-sans);
@@ -817,7 +1208,7 @@ body {
   user-select: none;
 }
 
-.mr-scope .mr-timeline-track {
+.mr-scope:not(#_) .mr-timeline-track {
   position: relative;
   height: calc(var(--mr-lanes) * 32px + 4px);
   overflow: hidden;
@@ -826,7 +1217,7 @@ body {
   box-shadow: inset 0 0 0 1px var(--mr-line);
 }
 
-.mr-scope .mr-timeline-line {
+.mr-scope:not(#_) .mr-timeline-line {
   position: absolute;
   inset-block: 0;
   left: var(--mr-left);
@@ -834,7 +1225,7 @@ body {
   background: var(--mr-line);
 }
 
-.mr-scope .mr-timeline-block {
+.mr-scope:not(#_) .mr-timeline-block {
   position: absolute;
   top: calc(var(--mr-lane) * 32px + 4px);
   left: var(--mr-left);
@@ -848,7 +1239,7 @@ body {
   color: var(--mr-ink);
 }
 
-.mr-scope .mr-timeline-block span {
+.mr-scope:not(#_) .mr-timeline-block span {
   display: block;
   overflow: hidden;
   padding: 0 6px;
@@ -857,7 +1248,7 @@ body {
   white-space: nowrap;
 }
 
-.mr-scope .mr-timeline-axis {
+.mr-scope:not(#_) .mr-timeline-axis {
   position: relative;
   height: 20px;
   color: var(--mr-muted);
@@ -867,14 +1258,14 @@ body {
 }
 
 /* Five characters wide, centred on its hour unless that would leave the bar. */
-.mr-scope .mr-timeline-axis span {
+.mr-scope:not(#_) .mr-timeline-axis span {
   position: absolute;
   bottom: 0;
   left: clamp(0px, var(--mr-left) - 2.5ch, 100% - 5ch);
   white-space: nowrap;
 }
 
-.mr-scope .mr-section-total {
+.mr-scope:not(#_) .mr-section-total {
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-size: 13px;
@@ -883,18 +1274,18 @@ body {
   letter-spacing: 0;
 }
 
-.mr-scope span.mr-section-total {
+.mr-scope:not(#_) span.mr-section-total {
   display: inline;
   margin-left: 12px;
 }
 
 /* Reading view puts it under the list, in line with the text. */
-.mr-scope div.mr-section-total {
+.mr-scope:not(#_) div.mr-section-total {
   display: block;
   padding-inline-start: 34px;
 }
 
-.mr-scope .mr-budget-line {
+.mr-scope:not(#_) .mr-budget-line {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -903,18 +1294,18 @@ body {
   font-size: 13px;
 }
 
-.mr-scope .mr-budget-line .is-over {
+.mr-scope:not(#_) .mr-budget-line .is-over {
   color: var(--mr-danger-ink);
 }
 
-.mr-scope .mr-budget-bar {
+.mr-scope:not(#_) .mr-budget-bar {
   position: relative;
   height: 10px;
   border-radius: 5px;
   background: var(--mr-tint);
 }
 
-.mr-scope .mr-budget-bar::before {
+.mr-scope:not(#_) .mr-budget-bar::before {
   display: block;
   width: var(--mr-width);
   height: 100%;
@@ -923,12 +1314,12 @@ body {
   content: '';
 }
 
-.mr-scope .mr-budget-bar.is-over::before {
+.mr-scope:not(#_) .mr-budget-bar.is-over::before {
   background: var(--mr-danger-ink);
 }
 
 /* Today's place in the month: past it, money is going faster than the days are. */
-.mr-scope .mr-budget-pace {
+.mr-scope:not(#_) .mr-budget-pace {
   position: absolute;
   inset-block: -4px;
   left: var(--mr-left);
@@ -938,7 +1329,7 @@ body {
   box-shadow: 0 0 0 2px var(--mr-elevated);
 }
 
-.mr-scope ul.mr-subjects {
+.mr-scope:not(#_) ul.mr-subjects {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -947,7 +1338,7 @@ body {
   list-style: none;
 }
 
-.mr-scope li.mr-subject {
+.mr-scope:not(#_) li.mr-subject {
   display: grid;
   grid-template-columns: minmax(64px, 26%) minmax(0, 1fr) 7ch;
   align-items: center;
@@ -957,11 +1348,11 @@ body {
   font-size: 13px;
 }
 
-.mr-scope .mr-subject-name {
+.mr-scope:not(#_) .mr-subject-name {
   overflow-wrap: anywhere;
 }
 
-.mr-scope .mr-subject-bar {
+.mr-scope:not(#_) .mr-subject-bar {
   width: var(--mr-width);
   min-width: 2px;
   height: 14px;
@@ -969,109 +1360,109 @@ body {
   background: var(--mr-accent-ink);
 }
 
-.mr-scope .mr-subject > .mr-mono {
+.mr-scope:not(#_) .mr-subject > .mr-mono {
   text-align: right;
 }
 
 /* ---------- Focus, touch, narrow panes, motion ---------- */
 
-.mr-scope button[class*='mr-']:focus-visible {
+.mr-scope:not(#_) button[class*='mr-']:focus-visible {
   outline: 2px solid var(--mr-accent-ink);
   outline-offset: -2px;
   box-shadow: none;
 }
 
-.is-mobile .mr-scope {
+.is-mobile .mr-scope:not(#_) {
   --mr-tap: 44px;
   --mr-tap-s: 44px;
 }
 
 @container mr-pane (max-width: 600px) {
-  .mr-header,
-  .mr-checkin {
+  .mr-scope:not(#_) .mr-header,
+  .mr-scope:not(#_) .mr-checkin {
     --mr-tap: 44px;
   }
 
-  .mr-hud {
+  .mr-scope:not(#_) .mr-hud {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .mr-cell {
+  .mr-scope:not(#_) .mr-cell {
     padding: 12px;
   }
 
   /* Into the note's side margins, so all seven days keep a full-size target even at 320px. */
-  .mr-week {
+  .mr-scope:not(#_) .mr-week {
     gap: 0;
     margin-inline: -24px;
   }
 
-  .mr-nav {
+  .mr-scope:not(#_) .mr-nav {
     gap: 0;
   }
 
-  .mr-scope button.mr-nav-button {
+  .mr-scope:not(#_) button.mr-nav-button {
     padding-inline: 6px;
   }
 
-  .mr-scope button.mr-nav-button:first-child {
+  .mr-scope:not(#_) button.mr-nav-button:first-child {
     margin-left: -6px;
   }
 
-  .mr-scope button.mr-nav-button:last-child {
+  .mr-scope:not(#_) button.mr-nav-button:last-child {
     margin-right: -6px;
   }
 
 
-  .mr-checkin-grid {
+  .mr-scope:not(#_) .mr-checkin-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mr-group {
+  .mr-scope:not(#_) .mr-group {
     padding: 8px 12px 12px;
   }
 
-  .mr-work {
+  .mr-scope:not(#_) .mr-work {
     border-radius: 10px 10px 0 0;
   }
 
-  .mr-workout {
+  .mr-scope:not(#_) .mr-workout {
     border-radius: 0;
   }
 
-  .mr-scale {
+  .mr-scope:not(#_) .mr-scale {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
 /* The smallest phones: keep "2,200 / 2,200" on one line. */
 @container mr-pane (max-width: 340px) {
-  .mr-cell {
+  .mr-scope:not(#_) .mr-cell {
     padding-inline: 10px;
   }
 
-  .mr-value {
+  .mr-scope:not(#_) .mr-value {
     column-gap: 4px;
   }
 
-  .mr-target {
+  .mr-scope:not(#_) .mr-target {
     gap: 3px;
   }
 
-  .mr-scope input.mr-input.mr-figure,
-  .mr-figure {
+  .mr-scope:not(#_) input.mr-input.mr-figure,
+  .mr-scope:not(#_) .mr-figure {
     font-size: 20px;
   }
 
-  .mr-scope .mr-target input.mr-input.mr-small {
+  .mr-scope:not(#_) .mr-target input.mr-input.mr-small {
     font-size: 13px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mr-scope .mr-banner img,
-  .mr-progress::after,
-  .mr-chevron {
+  .mr-scope:not(#_) .mr-banner img,
+  .mr-scope:not(#_) .mr-progress::after,
+  .mr-scope:not(#_) .mr-chevron {
     transition: none;
   }
 }
@@ -1087,12 +1478,8 @@ input.mr-setting-invalid {
   color: var(--text-error);
 }
 
-/* ==========================================================================
-   Meridiem v0.2.0 — Light Paper, Rollover, Timer, Modals, Almanac & Sidebar
-   ========================================================================== */
-
 /* Optional Light Paper theme (Museum / editorial warm alabaster) */
-.mr-scope.mr-theme-light {
+.mr-scope:not(#_).mr-theme-light {
   --mr-bg: #ecebe5;
   --mr-elevated: #f5f4f0;
   --mr-card: #ffffff;
@@ -1110,33 +1497,32 @@ input.mr-setting-invalid {
   --mr-tint: rgba(var(--mr-paper-rgb), 0.1);
   --mr-heat-rgb: var(--mr-paper-rgb);
   --mr-on-strong: #ffffff;
+  --mr-mark: rgba(224, 172, 0, 0.3);
   color-scheme: light;
 }
 
 .workspace-leaf-content:has(> .mr-scope.mr-theme-light),
 .is-phone .workspace:has(.mod-root .workspace-leaf.mod-active .mr-scope.mr-theme-light) {
   background-color: #ecebe5;
-  /* Obsidian's own table lines vanish on paper. */
-  --table-border-color: rgba(17, 18, 16, 0.18);
 }
 
 /* Lets the six columns of a Meals table fit a phone. */
-.is-phone .meridiem-daily {
+.is-phone .mr-scope:not(#_) .meridiem-daily {
   --table-column-min-width: 3ch;
 }
 
-.mr-scope.mr-theme-light .mr-banner {
+.mr-scope:not(#_).mr-theme-light .mr-banner {
   background:
     radial-gradient(90% 120% at 72% 0%, var(--mr-accent-glow), transparent 70%),
     linear-gradient(to bottom, #dddad0, #ecebe5);
 }
 
-.mr-scope.mr-theme-light button.mr-nav-button {
+.mr-scope:not(#_).mr-theme-light button.mr-nav-button {
   text-shadow: 0 1px 6px rgba(236, 235, 229, 0.9);
 }
 
-.mr-scope.mr-theme-light button.mr-nav-button:hover,
-.mr-scope.mr-theme-light button.mr-nav-button[aria-expanded='true'] {
+.mr-scope:not(#_).mr-theme-light button.mr-nav-button:hover,
+.mr-scope:not(#_).mr-theme-light button.mr-nav-button[aria-expanded='true'] {
   background: rgba(236, 235, 229, 0.82);
 }
 
@@ -1160,7 +1546,7 @@ input.mr-setting-invalid {
 }
 
 /* Inline + Meal trigger inside Calories HUD cell */
-.mr-calories-foot {
+.mr-scope:not(#_) .mr-calories-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1169,11 +1555,11 @@ input.mr-setting-invalid {
   margin-top: auto;
 }
 
-.mr-calories-foot .mr-protein {
+.mr-scope:not(#_) .mr-calories-foot .mr-protein {
   margin-top: 0;
 }
 
-.mr-scope button.mr-meal-trigger {
+.mr-scope:not(#_) button.mr-meal-trigger {
   height: auto;
   min-height: var(--mr-tap-s);
   padding: 2px 7px;
@@ -1189,14 +1575,14 @@ input.mr-setting-invalid {
   white-space: nowrap;
 }
 
-.mr-scope button.mr-meal-trigger:hover {
+.mr-scope:not(#_) button.mr-meal-trigger:hover {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
 /* Yesterday rollover prompt */
-.mr-rollover {
+.mr-scope:not(#_) .mr-rollover {
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -1211,17 +1597,17 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-rollover-text {
+.mr-scope:not(#_) .mr-rollover-text {
   color: var(--mr-ink);
   font-size: 13px;
 }
 
-.mr-rollover-actions {
+.mr-scope:not(#_) .mr-rollover-actions {
   display: flex;
   gap: 6px;
 }
 
-.mr-scope button.mr-rollover-btn {
+.mr-scope:not(#_) button.mr-rollover-btn {
   height: auto;
   min-height: var(--mr-tap-s);
   padding: 4px 10px;
@@ -1235,14 +1621,14 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-rollover-btn.is-primary {
+.mr-scope:not(#_) button.mr-rollover-btn.is-primary {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
 /* Focus timer inside Check-in panel */
-.mr-timer-row {
+.mr-scope:not(#_) .mr-timer-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1252,7 +1638,7 @@ input.mr-setting-invalid {
   border-top: 1px solid var(--mr-line);
 }
 
-.mr-timer-readout {
+.mr-scope:not(#_) .mr-timer-readout {
   margin-right: auto;
   color: var(--mr-muted);
   font-family: var(--mr-mono);
@@ -1260,12 +1646,12 @@ input.mr-setting-invalid {
   font-variant-numeric: tabular-nums;
 }
 
-.mr-timer-row[data-status='running'] .mr-timer-readout {
+.mr-scope:not(#_) .mr-timer-row[data-status='running'] .mr-timer-readout {
   color: var(--mr-accent-ink);
   font-weight: 600;
 }
 
-.mr-scope button.mr-timer-btn {
+.mr-scope:not(#_) button.mr-timer-btn {
   min-width: var(--mr-tap-s);
   height: auto;
   min-height: var(--mr-tap-s);
@@ -1280,14 +1666,14 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-timer-btn.is-primary {
+.mr-scope:not(#_) button.mr-timer-btn.is-primary {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
 /* Compact Sleep + Water row inside Check-in panel */
-.mr-checkin .mr-body-metrics {
+.mr-scope:not(#_) .mr-checkin .mr-body-metrics {
   grid-column: 1 / -1;
   flex-direction: row;
   flex-wrap: wrap;
@@ -1297,27 +1683,27 @@ input.mr-setting-invalid {
   border-radius: 0 0 10px 10px;
 }
 
-.mr-checkin:not(.is-body-hidden) .mr-mood {
+.mr-scope:not(#_) .mr-checkin:not(.is-body-hidden) .mr-mood {
   border-radius: 0;
 }
 
-.mr-mini-field {
+.mr-scope:not(#_) .mr-mini-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: text;
 }
 
-.mr-mini-field .mr-label {
+.mr-scope:not(#_) .mr-mini-field .mr-label {
   margin-right: 4px;
 }
 
-.mr-unit.is-good {
+.mr-scope:not(#_) .mr-unit.is-good {
   color: var(--mr-moss-ink);
 }
 
 /* ---------- Shared Buttons ---------- */
-.mr-scope button.mr-btn {
+.mr-scope:not(#_) button.mr-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1336,38 +1722,38 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-btn:hover:not(:disabled) {
+.mr-scope:not(#_) button.mr-btn:hover:not(:disabled) {
   background: var(--mr-hover);
   border-color: var(--mr-accent-ink);
 }
 
-.mr-scope button.mr-btn:disabled {
+.mr-scope:not(#_) button.mr-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-.mr-scope button.mr-btn-primary {
+.mr-scope:not(#_) button.mr-btn-primary {
   border-color: var(--mr-accent-ink);
   background: var(--mr-accent);
   color: var(--mr-on-accent);
 }
 
-.mr-scope button.mr-btn-primary:hover:not(:disabled) {
+.mr-scope:not(#_) button.mr-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
   background: var(--mr-accent);
 }
 
-.mr-scope button.mr-btn-ghost {
+.mr-scope:not(#_) button.mr-btn-ghost {
   background: transparent;
   color: var(--mr-muted);
 }
 
-.mr-scope button.mr-btn-ghost:hover:not(:disabled) {
+.mr-scope:not(#_) button.mr-btn-ghost:hover:not(:disabled) {
   color: var(--mr-ink);
 }
 
 /* ---------- Modals: Quick Capture & Meal Logger ---------- */
-.modal.mr-modal {
+.mr-scope:not(#_).mr-modal {
   width: min(560px, 94vw);
   padding: 0;
   border: 1px solid var(--mr-line-strong);
@@ -1378,39 +1764,41 @@ input.mr-setting-invalid {
   --raised-background: var(--mr-hover); /* The close button's on a phone, whose icon is our ink. */
 }
 
-.modal.mr-modal .modal-close-button {
+.mr-scope:not(#_).mr-modal .modal-close-button {
   color: var(--mr-muted);
   top: 12px;
   right: 12px;
 }
 
-.modal.mr-modal .modal-header {
+.mr-scope:not(#_).mr-modal .modal-header {
   padding: 16px 20px 0;
   border-bottom: 0;
   margin-bottom: 0;
 }
 
-.modal.mr-modal .modal-title {
+.mr-scope:not(#_).mr-modal .modal-title {
   margin: 0;
   padding: 0;
   color: var(--mr-ink);
   font-family: var(--mr-sans);
   font-size: 16px;
   font-weight: 650;
+  text-align: start;
 }
 
-.modal.mr-modal .modal-content {
+.mr-scope:not(#_).mr-modal .modal-content {
   padding: 14px 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  background: none;
   font-family: var(--mr-sans);
   /* The frame clips its corners, so on a short screen the content has to scroll itself. */
   min-height: 0;
   overflow-y: auto;
 }
 
-.mr-modal-bar {
+.mr-scope:not(#_) .mr-modal-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1418,7 +1806,7 @@ input.mr-setting-invalid {
   gap: 10px;
 }
 
-.mr-modal-tabs {
+.mr-scope:not(#_) .mr-modal-tabs {
   display: inline-flex;
   max-width: 100%;
   gap: 2px;
@@ -1428,7 +1816,7 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-scope button.mr-tab {
+.mr-scope:not(#_) button.mr-tab {
   height: auto;
   min-width: var(--mr-tap-s);
   min-height: var(--mr-tap-s);
@@ -1444,24 +1832,24 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-tab.is-active {
+.mr-scope:not(#_) button.mr-tab.is-active {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-modal-body {
+.mr-scope:not(#_) .mr-modal-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.mr-capture-form {
+.mr-scope:not(#_) .mr-capture-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.mr-capture-head {
+.mr-scope:not(#_) .mr-capture-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1469,13 +1857,13 @@ input.mr-setting-invalid {
   color: var(--mr-muted);
 }
 
-.mr-capture-stamp {
+.mr-scope:not(#_) .mr-capture-stamp {
   font-family: var(--mr-mono);
   font-size: 12px;
   color: var(--mr-accent-ink);
 }
 
-.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea) {
+.mr-scope:not(#_) :is(input.mr-capture-input, textarea.mr-capture-textarea) {
   width: 100%;
   min-width: 0;
   height: auto;
@@ -1490,43 +1878,43 @@ input.mr-setting-invalid {
   box-shadow: none;
 }
 
-.mr-scope textarea.mr-capture-textarea {
+.mr-scope:not(#_) textarea.mr-capture-textarea {
   min-height: 92px;
   resize: vertical;
 }
 
-.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea)::placeholder {
+.mr-scope:not(#_) :is(input.mr-capture-input, textarea.mr-capture-textarea)::placeholder {
   color: var(--mr-dim);
   opacity: 1;
 }
 
-.mr-scope :is(input.mr-capture-input, textarea.mr-capture-textarea):focus {
+.mr-scope:not(#_) :is(input.mr-capture-input, textarea.mr-capture-textarea):focus {
   border-color: var(--mr-accent-ink);
   box-shadow: 0 0 0 1px var(--mr-accent-ink);
   outline: none;
 }
 
-.mr-scope input.mr-capture-input.is-invalid {
+.mr-scope:not(#_) input.mr-capture-input.is-invalid {
   border-color: var(--mr-danger);
 }
 
-.mr-capture-actions {
+.mr-scope:not(#_) .mr-capture-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.mr-capture-actions .mr-modal-hint {
+.mr-scope:not(#_) .mr-capture-actions .mr-modal-hint {
   margin-right: auto;
 }
 
 /* Phones have no Shift+Enter or Esc to hint at. */
-.is-mobile .mr-key-hint {
+.is-mobile .mr-scope:not(#_) .mr-key-hint {
   display: none;
 }
 
-.mr-modal-footer {
+.mr-scope:not(#_) .mr-modal-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1535,19 +1923,19 @@ input.mr-setting-invalid {
   border-top: 1px solid var(--mr-line);
 }
 
-.mr-modal-hint {
+.mr-scope:not(#_) .mr-modal-hint {
   color: var(--mr-dim);
   font-size: 12px;
 }
 
 /* Capture Metrics Grid */
-.mr-metrics-grid {
+.mr-scope:not(#_) .mr-metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.mr-metric-field {
+.mr-scope:not(#_) .mr-metric-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1557,63 +1945,63 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-metric-input-row {
+.mr-scope:not(#_) .mr-metric-input-row {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.mr-metric-input-row input.mr-metric-input {
+.mr-scope:not(#_) .mr-metric-input-row input.mr-metric-input {
   padding: 6px 8px;
   font-family: var(--mr-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.mr-metrics-toggles {
+.mr-scope:not(#_) .mr-metrics-toggles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.mr-metric-toggle,
-.mr-metric-rating {
+.mr-scope:not(#_) .mr-metric-toggle,
+.mr-scope:not(#_) .mr-metric-rating {
   padding: 8px 10px;
   border: 1px solid var(--mr-line);
   border-radius: 8px;
   background: var(--mr-elevated);
 }
 
-.mr-metric-rating {
+.mr-scope:not(#_) .mr-metric-rating {
   grid-column: 1 / -1;
 }
 
-.mr-metrics-status {
+.mr-scope:not(#_) .mr-metrics-status {
   min-height: 16px;
   color: var(--mr-muted);
   font-size: 12px;
 }
 
 /* Meal Logger Modal */
-.mr-meal-summary {
+.mr-scope:not(#_) .mr-meal-summary {
   padding: 12px 14px;
   border: 1px solid var(--mr-line);
   border-radius: 10px;
   background: var(--mr-elevated);
 }
 
-.mr-meal-totals {
+.mr-scope:not(#_) .mr-meal-totals {
   display: grid;
   grid-template-columns: 1.9fr 1fr 1fr 1fr;
   gap: 8px;
 }
 
-.mr-meal-stat {
+.mr-scope:not(#_) .mr-meal-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.mr-meal-value {
+.mr-scope:not(#_) .mr-meal-value {
   font-family: var(--mr-mono);
   font-size: 18px;
   font-weight: 600;
@@ -1621,14 +2009,14 @@ input.mr-setting-invalid {
   color: var(--mr-ink);
 }
 
-.mr-meal-added {
+.mr-scope:not(#_) .mr-meal-added {
   color: var(--mr-accent-ink);
   font-family: var(--mr-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-meal-preview {
+.mr-scope:not(#_) .mr-meal-preview {
   margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--mr-line);
@@ -1637,36 +2025,36 @@ input.mr-setting-invalid {
   font-size: 12px;
 }
 
-.mr-meal-preview.is-idle {
+.mr-scope:not(#_) .mr-meal-preview.is-idle {
   color: var(--mr-dim);
 }
 
-.mr-meal-section {
+.mr-scope:not(#_) .mr-meal-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.mr-meal-section-head {
+.mr-scope:not(#_) .mr-meal-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.mr-meal-quick-row {
+.mr-scope:not(#_) .mr-meal-quick-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
   gap: 8px;
 }
 
 /* Meals already in the note */
-.mr-meal-list {
+.mr-scope:not(#_) .mr-meal-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.mr-meal-row {
+.mr-scope:not(#_) .mr-meal-row {
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr) auto;
   align-items: baseline;
@@ -1677,33 +2065,33 @@ input.mr-setting-invalid {
   font-size: 13px;
 }
 
-.mr-meal-time,
-.mr-meal-kcal {
+.mr-scope:not(#_) .mr-meal-time,
+.mr-scope:not(#_) .mr-meal-kcal {
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-meal-name {
+.mr-scope:not(#_) .mr-meal-name {
   overflow-wrap: anywhere;
 }
 
-.mr-meal-kcal {
+.mr-scope:not(#_) .mr-meal-kcal {
   color: var(--mr-ink);
 }
 
-.mr-meal-macros {
+.mr-scope:not(#_) .mr-meal-macros {
   grid-column: 2 / -1;
   color: var(--mr-muted);
   font-size: 12px;
 }
 
-.mr-scope .mr-preset-name {
+.mr-scope:not(#_) .mr-preset-name {
   grid-column: 1 / -1;
 }
 
-.mr-preset-form {
+.mr-scope:not(#_) .mr-preset-form {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
@@ -1713,7 +2101,7 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-preset-actions {
+.mr-scope:not(#_) .mr-preset-actions {
   display: flex;
   grid-column: 1 / -1;
   align-items: center;
@@ -1721,19 +2109,19 @@ input.mr-setting-invalid {
   gap: 6px;
 }
 
-.mr-preset-error {
+.mr-scope:not(#_) .mr-preset-error {
   margin-right: auto;
   color: var(--mr-danger-ink);
   font-size: 12px;
 }
 
-.mr-preset-list {
+.mr-scope:not(#_) .mr-preset-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.mr-preset-chip {
+.mr-scope:not(#_) .mr-preset-chip {
   display: inline-flex;
   max-width: 100%;
   align-items: stretch;
@@ -1743,7 +2131,7 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-scope button.mr-preset-apply {
+.mr-scope:not(#_) button.mr-preset-apply {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1767,19 +2155,19 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-preset-numbers {
+.mr-scope:not(#_) .mr-preset-numbers {
   color: var(--mr-muted);
   font-family: var(--mr-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-scope button.mr-preset-apply:hover {
+.mr-scope:not(#_) button.mr-preset-apply:hover {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-scope button.mr-preset-remove {
+.mr-scope:not(#_) button.mr-preset-remove {
   min-width: var(--mr-tap-s);
   height: auto;
   min-height: max(30px, var(--mr-tap-s));
@@ -1793,31 +2181,31 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-preset-remove:hover {
+.mr-scope:not(#_) button.mr-preset-remove:hover {
   color: var(--mr-danger-ink);
 }
 
 /* The tabs differ in height. Hung from the top, the dialog grows downward and the tabs stay put. */
-.modal.mr-meal-modal {
+.mr-scope:not(#_).mr-meal-modal {
   align-self: flex-start;
   margin-top: 7vh;
 }
 
 /* Clear of the navigation bar at the bottom. */
-.is-phone .modal.mr-meal-modal {
+.is-phone .mr-scope:not(#_).mr-meal-modal {
   margin-top: 4vh;
 }
 
-.modal.mr-meal-modal.is-dropping {
+.mr-scope:not(#_).mr-meal-modal.is-dropping {
   border-color: var(--mr-accent-ink);
 }
 
-.is-dropping .mr-photo-drop {
+.mr-scope:not(#_) .is-dropping .mr-photo-drop {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
 }
 
-.mr-meal-setup {
+.mr-scope:not(#_) .mr-meal-setup {
   padding: 14px;
   border: 1px solid var(--mr-line);
   border-radius: 10px;
@@ -1828,7 +2216,7 @@ input.mr-setting-invalid {
 }
 
 /* Photo / AI */
-.mr-photo-drop {
+.mr-scope:not(#_) .mr-photo-drop {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1841,31 +2229,31 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-photo-message {
+.mr-scope:not(#_) .mr-photo-message {
   color: var(--mr-muted);
   font-size: 13px;
   text-align: center;
 }
 
-.mr-photo-buttons {
+.mr-scope:not(#_) .mr-photo-buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
 }
 
-.mr-file-input {
+.mr-scope:not(#_) .mr-file-input {
   display: none;
 }
 
-.mr-photo-thumb {
+.mr-scope:not(#_) .mr-photo-thumb {
   max-width: 55%;
   height: 110px;
   border-radius: 6px;
   object-fit: cover;
 }
 
-.mr-photo-side {
+.mr-scope:not(#_) .mr-photo-side {
   display: flex;
   flex: 1 1 120px;
   flex-direction: column;
@@ -1874,23 +2262,23 @@ input.mr-setting-invalid {
   min-width: 0;
 }
 
-.mr-photo-size {
+.mr-scope:not(#_) .mr-photo-size {
   font-family: var(--mr-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-scope textarea.mr-meal-caption {
+.mr-scope:not(#_) textarea.mr-meal-caption {
   min-height: 62px;
 }
 
-.mr-meal-status {
+.mr-scope:not(#_) .mr-meal-status {
   min-height: 32px;
   align-content: center;
   overflow-wrap: anywhere;
 }
 
-.mr-estimate {
+.mr-scope:not(#_) .mr-estimate {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1899,7 +2287,7 @@ input.mr-setting-invalid {
   scroll-margin-bottom: 18px;
 }
 
-.mr-estimate-head {
+.mr-scope:not(#_) .mr-estimate-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1907,7 +2295,7 @@ input.mr-setting-invalid {
   gap: 2px 12px;
 }
 
-.mr-estimate-total {
+.mr-scope:not(#_) .mr-estimate-total {
   font-family: var(--mr-mono);
   font-size: 22px;
   font-weight: 600;
@@ -1915,46 +2303,46 @@ input.mr-setting-invalid {
   line-height: 1.25;
 }
 
-.mr-estimate-confidence {
+.mr-scope:not(#_) .mr-estimate-confidence {
   color: var(--mr-muted);
   font-size: 13px;
 }
 
-.mr-estimate-confidence[data-confidence='high'] {
+.mr-scope:not(#_) .mr-estimate-confidence[data-confidence='high'] {
   color: var(--mr-moss-ink);
 }
 
-.mr-estimate-confidence[data-confidence='low'] {
+.mr-scope:not(#_) .mr-estimate-confidence[data-confidence='low'] {
   color: var(--mr-danger-ink);
 }
 
-.mr-estimate-macros {
+.mr-scope:not(#_) .mr-estimate-macros {
   flex-basis: 100%;
   color: var(--mr-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-portions {
+.mr-scope:not(#_) .mr-portions {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
 }
 
-.mr-scope .mr-portions button.mr-pill-btn {
+.mr-scope:not(#_) .mr-portions button.mr-pill-btn {
   min-height: max(32px, var(--mr-tap-s));
   padding: 3px 4px;
   font-family: var(--mr-mono);
 }
 
-.mr-estimate-items {
+.mr-scope:not(#_) .mr-estimate-items {
   width: 100%;
   margin: 0;
   border-collapse: collapse;
   font-size: 13px;
 }
 
-.mr-estimate-items :is(th, td) {
+.mr-scope:not(#_) .mr-estimate-items :is(th, td) {
   padding: 6px 0 6px 10px;
   border: 0;
   border-bottom: 1px solid var(--mr-line);
@@ -1968,11 +2356,11 @@ input.mr-setting-invalid {
   vertical-align: baseline;
 }
 
-.mr-estimate-items th {
+.mr-scope:not(#_) .mr-estimate-items th {
   color: var(--mr-muted);
 }
 
-.mr-estimate-items :is(th, td):first-child {
+.mr-scope:not(#_) .mr-estimate-items :is(th, td):first-child {
   width: 100%;
   padding-left: 0;
   font-family: var(--mr-sans);
@@ -1981,40 +2369,40 @@ input.mr-setting-invalid {
   overflow-wrap: anywhere;
 }
 
-.mr-estimate-portion {
+.mr-scope:not(#_) .mr-estimate-portion {
   display: inline-block;
   margin-left: 8px;
   color: var(--mr-muted);
   font-size: 12px;
 }
 
-.mr-estimate-note {
+.mr-scope:not(#_) .mr-estimate-note {
   overflow-wrap: anywhere;
 }
 
 /* Import */
-.mr-scope textarea.mr-import-input {
+.mr-scope:not(#_) textarea.mr-import-input {
   min-height: 108px;
   font-family: var(--mr-mono);
   font-size: 12px;
 }
 
-.mr-import-preview {
+.mr-scope:not(#_) .mr-import-preview {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 34px;
 }
 
-.mr-import-preview .mr-modal-hint {
+.mr-scope:not(#_) .mr-import-preview .mr-modal-hint {
   overflow-wrap: anywhere;
 }
 
-.mr-import-preview .mr-modal-hint.is-warning {
+.mr-scope:not(#_) .mr-import-preview .mr-modal-hint.is-warning {
   color: var(--mr-danger-ink);
 }
 
-.mr-import-chips {
+.mr-scope:not(#_) .mr-import-chips {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
@@ -2023,11 +2411,11 @@ input.mr-setting-invalid {
   list-style: none;
 }
 
-.mr-import-chips:empty {
+.mr-scope:not(#_) .mr-import-chips:empty {
   display: none;
 }
 
-.mr-import-chip {
+.mr-scope:not(#_) .mr-import-chip {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2038,60 +2426,60 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-import-value {
+.mr-scope:not(#_) .mr-import-value {
   font-family: var(--mr-mono);
   font-size: 14px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-import-before {
+.mr-scope:not(#_) .mr-import-before {
   color: var(--mr-muted);
   font-size: 12px;
 }
 
 /* Phones: room for Obsidian's larger close button, and ratings wide enough to hit. */
-.is-mobile .modal.mr-modal .modal-header {
+.is-mobile .mr-scope:not(#_).mr-modal .modal-header {
   min-height: 60px;
   padding-right: 68px;
 }
 
 @media (max-width: 520px) {
-  .mr-modal .mr-scale {
+  .mr-scope:not(#_).mr-modal .mr-scale {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 3px;
   }
 
-  .mr-preset-form,
-  .mr-import-chips {
+  .mr-scope:not(#_) .mr-preset-form,
+  .mr-scope:not(#_) .mr-import-chips {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .mr-meal-totals {
+  .mr-scope:not(#_) .mr-meal-totals {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px 8px;
   }
 
-  .mr-meal-stat:first-child {
+  .mr-scope:not(#_) .mr-meal-stat:first-child {
     grid-column: 1 / -1;
   }
 
-  .mr-meal-quick-row {
+  .mr-scope:not(#_) .mr-meal-quick-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .mr-scope input.mr-meal-quick-input {
+  .mr-scope:not(#_) input.mr-meal-quick-input {
     grid-column: 1 / -1;
   }
 
-  .mr-portions {
+  .mr-scope:not(#_) .mr-portions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 /* ---------- Review Almanac View ---------- */
-.mr-review-view {
-  padding: 24px clamp(16px, 4vw, 40px) 48px;
+.mr-scope:not(#_).mr-review-view {
+  padding: 12px 12px 32px;
   overflow-y: auto;
   /* The charts are drawn to fit the width, so a scrollbar must not change it. */
   scrollbar-gutter: stable;
@@ -2099,7 +2487,7 @@ input.mr-setting-invalid {
   container: mr-review / inline-size;
 }
 
-.mr-review-topbar {
+.mr-scope:not(#_) .mr-review-topbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2110,7 +2498,7 @@ input.mr-setting-invalid {
   border-bottom: 1px solid var(--mr-line);
 }
 
-.mr-segmented {
+.mr-scope:not(#_) .mr-segmented {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
@@ -2119,7 +2507,7 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-scope button.mr-segment {
+.mr-scope:not(#_) button.mr-segment {
   height: auto;
   min-height: max(30px, var(--mr-tap-s));
   padding: 4px 12px;
@@ -2133,19 +2521,19 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-segment[aria-pressed='true'],
-.mr-scope button.mr-segment.is-active {
+.mr-scope:not(#_) button.mr-segment[aria-pressed='true'],
+.mr-scope:not(#_) button.mr-segment.is-active {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-review-nav {
+.mr-scope:not(#_) .mr-review-nav {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.mr-review-period-label {
+.mr-scope:not(#_) .mr-review-period-label {
   min-width: 140px;
   text-align: center;
   color: var(--mr-ink);
@@ -2154,12 +2542,12 @@ input.mr-setting-invalid {
   letter-spacing: -0.01em;
 }
 
-.mr-review-actions {
+.mr-scope:not(#_) .mr-review-actions {
   display: inline-flex;
   gap: 6px;
 }
 
-.mr-review-empty {
+.mr-scope:not(#_) .mr-review-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2171,25 +2559,25 @@ input.mr-setting-invalid {
   text-align: center;
 }
 
-.mr-review-empty-icon {
+.mr-scope:not(#_) .mr-review-empty-icon {
   color: var(--mr-accent-ink);
   --icon-size: 28px;
 }
 
-.mr-review-empty-title {
+.mr-scope:not(#_) .mr-review-empty-title {
   font-size: 17px;
   font-weight: 600;
   color: var(--mr-ink);
 }
 
-.mr-kpi-grid {
+.mr-scope:not(#_) .mr-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 18px;
 }
 
-.mr-kpi-card {
+.mr-scope:not(#_) .mr-kpi-card {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2199,11 +2587,11 @@ input.mr-setting-invalid {
   background: var(--mr-elevated);
 }
 
-.mr-kpi-card[data-tone='good'] {
+.mr-scope:not(#_) .mr-kpi-card[data-tone='good'] {
   border-color: rgba(54, 153, 115, 0.35);
 }
 
-.mr-kpi-head {
+.mr-scope:not(#_) .mr-kpi-head {
   display: flex;
   min-height: 22px; /* The sparkline's height, so figures line up across cards. */
   align-items: center;
@@ -2211,7 +2599,7 @@ input.mr-setting-invalid {
   gap: 8px;
 }
 
-.mr-kpi-value {
+.mr-scope:not(#_) .mr-kpi-value {
   color: var(--mr-ink);
   font-family: var(--mr-mono);
   font-size: 24px;
@@ -2220,38 +2608,38 @@ input.mr-setting-invalid {
   line-height: 1.2;
 }
 
-.mr-kpi-sub {
+.mr-scope:not(#_) .mr-kpi-sub {
   color: var(--mr-muted);
   font-size: 13px;
 }
 
-.mr-kpi-meta {
+.mr-scope:not(#_) .mr-kpi-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 4px;
 }
 
-.mr-kpi-meta-line {
+.mr-scope:not(#_) .mr-kpi-meta-line {
   color: var(--mr-dim);
   font-family: var(--mr-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.mr-kpi-meta-line.is-accent { color: var(--mr-accent-ink); }
-.mr-kpi-meta-line.is-good { color: var(--mr-moss-ink); }
-.mr-kpi-meta-line.is-reset { color: var(--mr-danger-ink); }
+.mr-scope:not(#_) .mr-kpi-meta-line.is-accent { color: var(--mr-accent-ink); }
+.mr-scope:not(#_) .mr-kpi-meta-line.is-good { color: var(--mr-moss-ink); }
+.mr-scope:not(#_) .mr-kpi-meta-line.is-reset { color: var(--mr-danger-ink); }
 
 /* Charts & Heatmaps */
-.mr-review-charts {
+.mr-scope:not(#_) .mr-review-charts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 20px;
 }
 
-.mr-chart-card {
+.mr-scope:not(#_) .mr-chart-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2262,11 +2650,11 @@ input.mr-setting-invalid {
   min-width: 0;
 }
 
-.mr-chart-card-wide {
+.mr-scope:not(#_) .mr-chart-card-wide {
   grid-column: 1 / -1;
 }
 
-.mr-chart-head {
+.mr-scope:not(#_) .mr-chart-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2274,44 +2662,44 @@ input.mr-setting-invalid {
   gap: 8px;
 }
 
-.mr-scope .mr-chart-title {
+.mr-scope:not(#_) .mr-chart-title {
   margin: 0;
   color: var(--mr-ink);
   font-size: 14px;
   font-weight: 600;
 }
 
-.mr-mono {
+.mr-scope:not(#_) .mr-mono {
   font-family: var(--mr-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.mr-chart-svg,
-.mr-sparkline-svg {
+.mr-scope:not(#_) .mr-chart-svg,
+.mr-scope:not(#_) .mr-sparkline-svg {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
 }
 
-.mr-sparkline {
+.mr-scope:not(#_) .mr-sparkline {
   width: 84px;
   height: 22px;
   flex-shrink: 0;
 }
 
-.mr-chart-empty {
+.mr-scope:not(#_) .mr-chart-empty {
   padding: 28px 12px;
   text-align: center;
   color: var(--mr-dim);
   font-size: 13px;
 }
 
-.mr-chart-bar-hit {
+.mr-scope:not(#_) .mr-chart-bar-hit {
   cursor: pointer;
 }
 
-.mr-metric-switcher {
+.mr-scope:not(#_) .mr-metric-switcher {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -2319,7 +2707,7 @@ input.mr-setting-invalid {
 }
 
 /* A habit's name can be long; as a block its end can turn into dots. */
-.mr-scope .mr-metric-switcher button.mr-pill-btn {
+.mr-scope:not(#_) .mr-metric-switcher button.mr-pill-btn {
   display: block;
   min-width: var(--mr-tap-s);
   max-width: 100%;
@@ -2327,7 +2715,7 @@ input.mr-setting-invalid {
   text-overflow: ellipsis;
 }
 
-.mr-scope button.mr-pill-btn {
+.mr-scope:not(#_) button.mr-pill-btn {
   height: auto;
   min-height: var(--mr-tap-s);
   padding: 3px 9px;
@@ -2340,25 +2728,25 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-pill-btn:hover {
+.mr-scope:not(#_) button.mr-pill-btn:hover {
   color: var(--mr-ink);
   border-color: var(--mr-line-strong);
 }
 
-.mr-scope button.mr-pill-btn[aria-pressed='true'],
-.mr-scope button.mr-pill-btn.is-active {
+.mr-scope:not(#_) button.mr-pill-btn[aria-pressed='true'],
+.mr-scope:not(#_) button.mr-pill-btn.is-active {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-heatmap-wrap {
+.mr-scope:not(#_) .mr-heatmap-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.mr-heatmap-scroll {
+.mr-scope:not(#_) .mr-heatmap-scroll {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2367,26 +2755,26 @@ input.mr-setting-invalid {
   padding: 2px 2px 6px;
 }
 
-.mr-heatmap-weekdays {
+.mr-scope:not(#_) .mr-heatmap-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
 }
 
-.mr-heatmap-weekday {
+.mr-scope:not(#_) .mr-heatmap-weekday {
   text-align: center;
   color: var(--mr-dim);
   font-family: var(--mr-mono);
   font-size: 11px;
 }
 
-.mr-heatmap-month {
+.mr-scope:not(#_) .mr-heatmap-month {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
 }
 
-.mr-heatmap-months {
+.mr-scope:not(#_) .mr-heatmap-months {
   position: relative;
   display: grid;
   grid-template-columns: repeat(var(--mr-cols, 53), minmax(10px, 1fr));
@@ -2395,7 +2783,7 @@ input.mr-setting-invalid {
   min-height: 14px;
 }
 
-.mr-heatmap-month-label {
+.mr-scope:not(#_) .mr-heatmap-month-label {
   grid-column: var(--mr-col, 1);
   color: var(--mr-dim);
   font-family: var(--mr-mono);
@@ -2403,12 +2791,12 @@ input.mr-setting-invalid {
   white-space: nowrap;
 }
 
-.mr-heatmap-year-body {
+.mr-scope:not(#_) .mr-heatmap-year-body {
   display: flex;
   gap: 6px;
 }
 
-.mr-heatmap-day-labels {
+.mr-scope:not(#_) .mr-heatmap-day-labels {
   display: grid;
   grid-template-rows: repeat(7, minmax(10px, 1fr));
   gap: 3px;
@@ -2416,7 +2804,7 @@ input.mr-setting-invalid {
   flex-shrink: 0;
 }
 
-.mr-heatmap-day-label {
+.mr-scope:not(#_) .mr-heatmap-day-label {
   color: var(--mr-dim);
   font-family: var(--mr-mono);
   font-size: 9px;
@@ -2425,7 +2813,7 @@ input.mr-setting-invalid {
   justify-content: flex-end;
 }
 
-.mr-heatmap-year {
+.mr-scope:not(#_) .mr-heatmap-year {
   flex: 1 1 auto;
   display: grid;
   grid-auto-flow: column;
@@ -2434,7 +2822,7 @@ input.mr-setting-invalid {
   gap: 3px;
 }
 
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch) {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch) {
   border: 0;
   padding: 0;
   border-radius: 3px;
@@ -2443,7 +2831,7 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope .mr-heatmap-month .mr-heat-cell {
+.mr-scope:not(#_) .mr-heatmap-month .mr-heat-cell {
   height: auto;
   min-height: var(--mr-tap-s);
   color: var(--mr-muted);
@@ -2451,50 +2839,50 @@ input.mr-setting-invalid {
   font-size: 11px;
 }
 
-.mr-scope .mr-heatmap-year .mr-heat-cell {
+.mr-scope:not(#_) .mr-heatmap-year .mr-heat-cell {
   width: 100%;
   min-width: 0;
   height: 12px;
 }
 
-.mr-scope .mr-heat-cell.is-spacer {
+.mr-scope:not(#_) .mr-heat-cell.is-spacer {
   background: transparent;
   cursor: default;
   pointer-events: none;
 }
 
-.mr-heat-cell.is-today {
+.mr-scope:not(#_) .mr-heat-cell.is-today {
   outline: 1.5px solid var(--mr-ink);
   outline-offset: -1px;
 }
 
 /* Strengths chosen so the day number stays readable on each, whatever the accent. */
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='-1'] {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch)[data-level='-1'] {
   background: rgba(228, 82, 40, 0.5);
   color: var(--mr-ink);
 }
 
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='1'] {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch)[data-level='1'] {
   background: rgba(var(--mr-heat-rgb), 0.24);
   color: var(--mr-ink);
 }
 
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='2'] {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch)[data-level='2'] {
   background: rgba(var(--mr-heat-rgb), 0.44);
   color: var(--mr-ink);
 }
 
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='3'] {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch)[data-level='3'] {
   background: rgba(var(--mr-heat-rgb), 0.95);
   color: var(--mr-on-strong);
 }
 
-.mr-scope :is(.mr-heat-cell, .mr-heat-swatch)[data-level='4'] {
+.mr-scope:not(#_) :is(.mr-heat-cell, .mr-heat-swatch)[data-level='4'] {
   background: var(--mr-moss);
   color: var(--mr-on-strong);
 }
 
-.mr-heatmap-legend {
+.mr-scope:not(#_) .mr-heatmap-legend {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -2502,41 +2890,41 @@ input.mr-setting-invalid {
   margin-top: 2px;
 }
 
-.mr-scope .mr-heat-swatch {
+.mr-scope:not(#_) .mr-heat-swatch {
   width: 11px;
   height: 11px;
   cursor: default;
 }
 
-.mr-heatmap-legend-text {
+.mr-scope:not(#_) .mr-heatmap-legend-text {
   color: var(--mr-dim);
   font-size: 11px;
 }
 
-.mr-heatmap-legend-gap {
+.mr-scope:not(#_) .mr-heatmap-legend-gap {
   margin-left: 10px;
 }
 
 /* Highlights Feed */
-.mr-feed {
+.mr-scope:not(#_) .mr-feed {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.mr-feed-head {
+.mr-scope:not(#_) .mr-feed-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.mr-feed-list {
+.mr-scope:not(#_) .mr-feed-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.mr-scope button.mr-feed-item {
+.mr-scope:not(#_) button.mr-feed-item {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2556,37 +2944,37 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-feed-item:hover {
+.mr-scope:not(#_) button.mr-feed-item:hover {
   border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
-.mr-feed-item-top {
+.mr-scope:not(#_) .mr-feed-item-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.mr-feed-date {
+.mr-scope:not(#_) .mr-feed-date {
   font-family: var(--mr-mono);
   font-size: 12px;
   color: var(--mr-accent-ink);
 }
 
-.mr-feed-alias {
+.mr-scope:not(#_) .mr-feed-alias {
   font-size: 14px;
   font-weight: 600;
   color: var(--mr-ink);
 }
 
-.mr-feed-badges {
+.mr-scope:not(#_) .mr-feed-badges {
   display: inline-flex;
   gap: 6px;
   margin-left: auto;
 }
 
-.mr-badge {
+.mr-scope:not(#_) .mr-badge {
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--mr-hover);
@@ -2595,17 +2983,17 @@ input.mr-setting-invalid {
   font-size: 11px;
 }
 
-.mr-badge.is-good {
+.mr-scope:not(#_) .mr-badge.is-good {
   background: rgba(54, 153, 115, 0.18);
   color: var(--mr-moss-ink);
 }
 
-.mr-badge.is-rating {
+.mr-scope:not(#_) .mr-badge.is-rating {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-feed-line {
+.mr-scope:not(#_) .mr-feed-line {
   display: flex;
   flex-wrap: wrap;
   gap: 0 8px;
@@ -2613,14 +3001,14 @@ input.mr-setting-invalid {
   line-height: 1.45;
 }
 
-.mr-feed-key {
+.mr-scope:not(#_) .mr-feed-key {
   color: var(--mr-muted);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 /* Beside its prompt, or below one that takes up most of the line. */
-.mr-feed-val {
+.mr-scope:not(#_) .mr-feed-val {
   flex: 1 1 60%;
   min-width: 0;
   color: var(--mr-ink);
@@ -2628,83 +3016,83 @@ input.mr-setting-invalid {
 }
 
 @container mr-review (max-width: 720px) {
-  .mr-kpi-grid {
+  .mr-scope:not(#_) .mr-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .mr-review-charts {
+  .mr-scope:not(#_) .mr-review-charts {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @container mr-review (max-width: 480px) {
-  .mr-review-topbar,
-  .mr-review-topbar > * {
+  .mr-scope:not(#_) .mr-review-topbar,
+  .mr-scope:not(#_) .mr-review-topbar > * {
     display: grid;
   }
 
-  .mr-review-topbar {
+  .mr-scope:not(#_) .mr-review-topbar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mr-segmented,
-  .mr-review-nav {
+  .mr-scope:not(#_) .mr-segmented,
+  .mr-scope:not(#_) .mr-review-nav {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .mr-review-actions {
+  .mr-scope:not(#_) .mr-review-actions {
     grid-template-columns: 2fr 1fr 1fr;
   }
 
-  .mr-review-period-label {
+  .mr-scope:not(#_) .mr-review-period-label {
     grid-column: 1 / -1;
     order: -1;
     padding-top: 4px;
   }
 
-  .mr-kpi-grid {
+  .mr-scope:not(#_) .mr-kpi-grid {
     gap: 8px;
   }
 
-  .mr-kpi-card {
+  .mr-scope:not(#_) .mr-kpi-card {
     padding: 12px;
   }
 
   /* The full charts are right below; here the figures need the room. */
-  .mr-kpi-card .mr-sparkline {
+  .mr-scope:not(#_) .mr-kpi-card .mr-sparkline {
     display: none;
   }
 
-  .mr-chart-card {
+  .mr-scope:not(#_) .mr-chart-card {
     padding: 12px;
   }
 }
 
 /* ---------- Sidebar Calendar View ---------- */
-.mr-sidebar-view {
+.mr-scope:not(#_).mr-sidebar-view {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 14px 12px 24px;
+  padding: 12px 12px 32px;
   font-family: var(--mr-sans);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
-.mr-sb-head {
+.mr-scope:not(#_) .mr-sb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
-.mr-sb-month-nav {
+.mr-scope:not(#_) .mr-sb-month-nav {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.mr-scope button.mr-sb-icon-btn {
+.mr-scope:not(#_) button.mr-sb-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2720,19 +3108,19 @@ input.mr-setting-invalid {
   --icon-size: 14px;
 }
 
-.mr-scope button.mr-sb-icon-btn:hover {
+.mr-scope:not(#_) button.mr-sb-icon-btn:hover {
   border-color: var(--mr-accent-ink);
   color: var(--mr-ink);
 }
 
-.mr-sb-month-label {
+.mr-scope:not(#_) .mr-sb-month-label {
   font-size: 13px;
   font-weight: 600;
   color: var(--mr-ink);
   padding-inline: 4px;
 }
 
-.mr-sb-streak {
+.mr-scope:not(#_) .mr-sb-streak {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2748,52 +3136,52 @@ input.mr-setting-invalid {
   --icon-size: 12px;
 }
 
-.mr-sb-streak .mr-icon {
+.mr-scope:not(#_) .mr-sb-streak .mr-icon {
   display: inline-flex;
   align-items: center;
 }
 
-.mr-sb-streak[data-tone='good'] {
+.mr-scope:not(#_) .mr-sb-streak[data-tone='good'] {
   background: rgba(54, 153, 115, 0.18);
   color: var(--mr-moss-ink);
 }
 
-.mr-sb-streak[data-tone='reset'] {
+.mr-scope:not(#_) .mr-sb-streak[data-tone='reset'] {
   background: rgba(228, 82, 40, 0.16);
   color: var(--mr-danger-ink);
 }
 
-.mr-sb-cal {
+.mr-scope:not(#_) .mr-sb-cal {
   padding: 10px 8px;
   border: 1px solid var(--mr-line);
   border-radius: 10px;
   background: var(--mr-elevated);
 }
 
-.mr-sb-weekdays {
+.mr-scope:not(#_) .mr-sb-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   margin-bottom: 4px;
 }
 
-.mr-sb-weekday {
+.mr-scope:not(#_) .mr-sb-weekday {
   text-align: center;
   color: var(--mr-dim);
   font-family: var(--mr-mono);
   font-size: 10px;
 }
 
-.mr-sb-grid {
+.mr-scope:not(#_) .mr-sb-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
 }
 
-.mr-sb-pad {
+.mr-scope:not(#_) .mr-sb-pad {
   height: 34px;
 }
 
-.mr-scope button.mr-sb-day {
+.mr-scope:not(#_) button.mr-sb-day {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2812,42 +3200,42 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-sb-day.is-logged {
+.mr-scope:not(#_) button.mr-sb-day.is-logged {
   color: var(--mr-ink);
   background: var(--mr-card);
 }
 
-.mr-scope button.mr-sb-day.is-today {
+.mr-scope:not(#_) button.mr-sb-day.is-today {
   outline: 1.5px solid var(--mr-accent-ink);
   outline-offset: -1px;
   color: var(--mr-accent-ink);
   font-weight: 700;
 }
 
-.mr-scope button.mr-sb-day:hover {
+.mr-scope:not(#_) button.mr-sb-day:hover {
   background: var(--mr-hover);
 }
 
-.mr-sb-dots {
+.mr-scope:not(#_) .mr-sb-dots {
   display: flex;
   gap: 2px;
   height: 4px;
 }
 
-.mr-sb-dot {
+.mr-scope:not(#_) .mr-sb-dot {
   width: 4px;
   height: 4px;
   border-radius: 50%;
   background: var(--mr-dim);
 }
 
-.mr-sb-dot.is-clean { background: var(--mr-moss-ink); }
-.mr-sb-dot.is-reset { background: var(--mr-danger); }
-.mr-sb-dot.is-rated[data-tier='high'] { background: var(--mr-accent-ink); }
-.mr-sb-dot.is-rated[data-tier='mid'] { background: var(--mr-muted); }
-.mr-sb-dot.is-rated[data-tier='low'] { background: var(--mr-dim); }
+.mr-scope:not(#_) .mr-sb-dot.is-clean { background: var(--mr-moss-ink); }
+.mr-scope:not(#_) .mr-sb-dot.is-reset { background: var(--mr-danger); }
+.mr-scope:not(#_) .mr-sb-dot.is-rated[data-tier='high'] { background: var(--mr-accent-ink); }
+.mr-scope:not(#_) .mr-sb-dot.is-rated[data-tier='mid'] { background: var(--mr-muted); }
+.mr-scope:not(#_) .mr-sb-dot.is-rated[data-tier='low'] { background: var(--mr-dim); }
 
-.mr-scope button.mr-sb-today {
+.mr-scope:not(#_) button.mr-sb-today {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2865,12 +3253,12 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-sb-today:hover {
+.mr-scope:not(#_) button.mr-sb-today:hover {
   border-color: var(--mr-accent-ink);
   background: var(--mr-card);
 }
 
-.mr-sb-today-head {
+.mr-scope:not(#_) .mr-sb-today-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -2878,14 +3266,14 @@ input.mr-setting-invalid {
   margin-bottom: 10px;
 }
 
-.mr-sb-today-head .mr-muted {
+.mr-scope:not(#_) .mr-sb-today-head .mr-muted {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
 }
 
-.mr-sb-today-title {
+.mr-scope:not(#_) .mr-sb-today-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--mr-muted);
@@ -2893,24 +3281,24 @@ input.mr-setting-invalid {
   letter-spacing: 0.06em;
 }
 
-.mr-sb-stats {
+.mr-scope:not(#_) .mr-sb-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.mr-sb-stat {
+.mr-scope:not(#_) .mr-sb-stat {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.mr-sb-stat-label {
+.mr-scope:not(#_) .mr-sb-stat-label {
   font-size: 11px;
   color: var(--mr-dim);
 }
 
-.mr-sb-stat-value {
+.mr-scope:not(#_) .mr-sb-stat-value {
   font-family: var(--mr-mono);
   font-size: 13px;
   font-weight: 600;
@@ -2918,13 +3306,13 @@ input.mr-setting-invalid {
   color: var(--mr-ink);
 }
 
-.mr-sb-actions {
+.mr-scope:not(#_) .mr-sb-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
-.mr-scope button.mr-sb-action {
+.mr-scope:not(#_) button.mr-sb-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2944,13 +3332,13 @@ input.mr-setting-invalid {
   --icon-size: 13px;
 }
 
-.mr-scope button.mr-sb-action.is-primary {
+.mr-scope:not(#_) button.mr-sb-action.is-primary {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
-.mr-scope button.mr-sb-action:hover {
+.mr-scope:not(#_) button.mr-sb-action:hover {
   background: var(--mr-hover);
 }
 
@@ -2958,7 +3346,7 @@ input.mr-setting-invalid {
    Meridiem v0.3.0 PR 2 — Extra Habits, Mood Badge & Settings Lists
    ========================================================================== */
 
-.mr-habits-bar {
+.mr-scope:not(#_) .mr-habits-bar {
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -2966,7 +3354,7 @@ input.mr-setting-invalid {
   margin-top: 8px;
 }
 
-.mr-scope button.mr-habit-pill {
+.mr-scope:not(#_) button.mr-habit-pill {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
@@ -2986,12 +3374,12 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-habit-pill:hover {
+.mr-scope:not(#_) button.mr-habit-pill:hover {
   background: var(--mr-card);
   color: var(--mr-ink);
 }
 
-.mr-habit-dot {
+.mr-scope:not(#_) .mr-habit-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -2999,12 +3387,12 @@ input.mr-setting-invalid {
   flex-shrink: 0;
 }
 
-.mr-habit-name {
+.mr-scope:not(#_) .mr-habit-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.mr-habit-streak {
+.mr-scope:not(#_) .mr-habit-streak {
   flex-shrink: 0;
   color: var(--mr-dim);
   font-family: var(--mr-mono);
@@ -3012,35 +3400,35 @@ input.mr-setting-invalid {
   font-variant-numeric: tabular-nums;
 }
 
-.mr-scope button.mr-habit-pill[data-state='clean'] {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='clean'] {
   border-color: var(--mr-moss);
   background: rgba(54, 153, 115, 0.16);
   color: var(--mr-moss-ink);
 }
 
-.mr-scope button.mr-habit-pill[data-state='clean'] .mr-habit-dot {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='clean'] .mr-habit-dot {
   background: var(--mr-moss-ink);
 }
 
-.mr-scope button.mr-habit-pill[data-state='clean'] .mr-habit-streak {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='clean'] .mr-habit-streak {
   color: var(--mr-moss-ink);
 }
 
-.mr-scope button.mr-habit-pill[data-state='reset'] {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='reset'] {
   border-color: var(--mr-danger);
   background: rgba(228, 82, 40, 0.14);
   color: var(--mr-danger-ink);
 }
 
-.mr-scope button.mr-habit-pill[data-state='reset'] .mr-habit-dot {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='reset'] .mr-habit-dot {
   background: var(--mr-danger-ink);
 }
 
-.mr-scope button.mr-habit-pill[data-state='reset'] .mr-habit-streak {
+.mr-scope:not(#_) button.mr-habit-pill[data-state='reset'] .mr-habit-streak {
   color: var(--mr-danger-ink);
 }
 
-.mr-badge.is-mood {
+.mr-scope:not(#_) .mr-badge.is-mood {
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
@@ -3100,18 +3488,18 @@ input.mr-setting-invalid {
 
 @container mr-pane (max-width: 600px) {
   /* Cut off at the edge, a short name says more than its first letter and dots. */
-  .mr-scope .mr-timeline-block span {
+  .mr-scope:not(#_) .mr-timeline-block span {
     padding: 0 4px;
     font-size: 11px;
     text-overflow: clip;
   }
 
-  .mr-scope button.mr-habit-pill {
+  .mr-scope:not(#_) button.mr-habit-pill {
     min-height: 44px;
     padding-inline: 12px;
   }
 
-  .mr-mood-choices button.mr-choice {
+  .mr-scope:not(#_) .mr-mood-choices button.mr-choice {
     flex: 1 1 calc(33% - 4px);
   }
 }
@@ -3119,7 +3507,7 @@ input.mr-setting-invalid {
 /* ---------- Photos: the strip, a closer look, and the wall ---------- */
 
 /* Made `hidden` like the timeline: a day shown inside another note keeps its pictures as they are. */
-.mr-scope .mr-strip {
+.mr-scope:not(#_) .mr-strip {
   --mr-thumb: 112px; /* At common note widths the next photo then peeks in, which says there are more. */
   position: relative;
   display: block;
@@ -3132,28 +3520,28 @@ input.mr-setting-invalid {
 }
 
 /* It folds away with its heading, in Reading view and in the editor. */
-.mr-scope .is-collapsed > .mr-strip,
-.mr-scope .cm-line:has(> .cm-fold-indicator.is-collapsed) + .mr-strip {
+.mr-scope:not(#_) .is-collapsed > .mr-strip,
+.mr-scope:not(#_) .cm-line:has(> .cm-fold-indicator.is-collapsed) + .mr-strip {
   display: none;
 }
 
 /* Lines with nothing but pictures, which the strip shows. */
-.mr-scope .mr-picture-block {
+.mr-scope:not(#_) .mr-picture-block {
   display: none;
 }
 
 /* Pictures beside some text, and in the editor also those the cursor is in. */
-.mr-scope .mr-small-pictures img:not([width]) {
+.mr-scope:not(#_) .mr-small-pictures img:not([width]) {
   width: auto;
   max-height: 88px;
 }
 
-.mr-scope .mr-strip-body {
+.mr-scope:not(#_) .mr-strip-body {
   display: flex;
   gap: 8px;
 }
 
-.mr-scope .mr-strip-row {
+.mr-scope:not(#_) .mr-strip-row {
   display: flex;
   min-width: 0;
   gap: 8px;
@@ -3162,7 +3550,7 @@ input.mr-setting-invalid {
   scroll-snap-type: x proximity;
 }
 
-.mr-scope button.mr-thumb {
+.mr-scope:not(#_) button.mr-thumb {
   position: relative;
   flex: none;
   width: var(--mr-thumb);
@@ -3178,19 +3566,19 @@ input.mr-setting-invalid {
   scroll-snap-align: start;
 }
 
-.mr-scope .mr-thumb img {
+.mr-scope:not(#_) .mr-thumb img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.mr-scope button.mr-thumb:hover img {
+.mr-scope:not(#_) button.mr-thumb:hover img {
   filter: brightness(1.08);
 }
 
 /* On a photo, so the same in both themes. */
-.mr-scope .mr-thumb-caption {
+.mr-scope:not(#_) .mr-thumb-caption {
   position: absolute;
   inset: auto 0 0;
   overflow: hidden;
@@ -3207,20 +3595,20 @@ input.mr-setting-invalid {
 }
 
 /* A photo that is gone or can't be read: an icon, and its name on the tile itself. */
-.mr-scope button.mr-thumb.is-broken {
+.mr-scope:not(#_) button.mr-thumb.is-broken {
   border: 1px dashed var(--mr-line-strong);
 }
 
-.mr-scope .mr-thumb.is-broken .mr-icon {
+.mr-scope:not(#_) .mr-thumb.is-broken .mr-icon {
   --icon-size: 20px;
 }
 
-.mr-scope .mr-thumb.is-broken .mr-thumb-caption {
+.mr-scope:not(#_) .mr-thumb.is-broken .mr-thumb-caption {
   background: none;
   color: var(--mr-muted);
 }
 
-.mr-scope .mr-strip-add {
+.mr-scope:not(#_) .mr-strip-add {
   display: flex;
   flex: none;
   flex-direction: column;
@@ -3228,7 +3616,7 @@ input.mr-setting-invalid {
   height: var(--mr-thumb); /* The row is taller where it has a scrollbar. */
 }
 
-.mr-scope button.mr-strip-button {
+.mr-scope:not(#_) button.mr-strip-button {
   display: flex;
   flex: 1;
   align-items: center;
@@ -3249,17 +3637,17 @@ input.mr-setting-invalid {
   cursor: pointer;
 }
 
-.mr-scope button.mr-strip-button:hover,
-.mr-scope .is-dropping button.mr-strip-button {
+.mr-scope:not(#_) button.mr-strip-button:hover,
+.mr-scope:not(#_) .is-dropping button.mr-strip-button {
   border-color: var(--mr-accent-ink);
   background: var(--mr-tint);
   color: var(--mr-accent-ink);
 }
 
 /* With photos beside it, the button is only its icon. Its name stays for screen readers. */
-.mr-scope .mr-strip:not(.is-empty) .mr-strip-label,
-.mr-scope .mr-lightbox-bar > button .mr-lightbox-label,
-.is-phone .mr-scope .mr-lightbox-label {
+.mr-scope:not(#_) .mr-strip:not(.is-empty) .mr-strip-label,
+.mr-scope:not(#_) .mr-lightbox-bar > button .mr-lightbox-label,
+.is-phone .mr-scope:not(#_) .mr-lightbox-label {
   position: absolute;
   overflow: hidden;
   width: 1px;
@@ -3267,25 +3655,25 @@ input.mr-setting-invalid {
   clip-path: inset(50%);
 }
 
-.mr-scope .mr-strip:not(.is-empty) .mr-strip-hint {
+.mr-scope:not(#_) .mr-strip:not(.is-empty) .mr-strip-hint {
   display: none;
 }
 
-.mr-scope .mr-strip-hint {
+.mr-scope:not(#_) .mr-strip-hint {
   font-weight: 400;
 }
 
-.mr-scope .mr-strip.is-empty .mr-strip-row {
+.mr-scope:not(#_) .mr-strip.is-empty .mr-strip-row {
   display: none;
 }
 
-.mr-scope .mr-strip.is-empty .mr-strip-add {
+.mr-scope:not(#_) .mr-strip.is-empty .mr-strip-add {
   flex: 1;
   flex-direction: row;
   height: 52px;
 }
 
-.mr-scope .mr-strip-status {
+.mr-scope:not(#_) .mr-strip-status {
   position: absolute;
   bottom: 0;
   color: var(--mr-muted);
@@ -3293,28 +3681,28 @@ input.mr-setting-invalid {
   line-height: 14px;
 }
 
-.mr-scope.mr-lightbox {
+.mr-scope:not(#_).mr-lightbox {
   width: min(1280px, 94vw);
   max-width: none;
   height: 92vh;
   max-height: none;
 }
 
-.mr-scope.mr-lightbox .modal-title {
+.mr-scope:not(#_).mr-lightbox .modal-title {
   overflow: hidden;
   padding-right: 32px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.mr-scope.mr-lightbox .modal-content {
+.mr-scope:not(#_).mr-lightbox .modal-content {
   flex: 1;
   gap: 0;
   padding: 12px 0 0;
   overflow: hidden;
 }
 
-.mr-scope .mr-lightbox-stage {
+.mr-scope:not(#_) .mr-lightbox-stage {
   position: relative;
   display: grid;
   flex: 1;
@@ -3328,32 +3716,32 @@ input.mr-setting-invalid {
   user-select: none;
 }
 
-.mr-scope .mr-lightbox-stage.is-zoomed {
+.mr-scope:not(#_) .mr-lightbox-stage.is-zoomed {
   cursor: grab;
 }
 
-.mr-scope .mr-lightbox-stage img {
+.mr-scope:not(#_) .mr-lightbox-stage img {
   max-width: 100%;
   max-height: 100%;
   background: #ffffff; /* Behind a drawing without a background of its own. */
   transition: transform 160ms ease-out;
 }
 
-.mr-scope .mr-lightbox-stage.is-broken img {
+.mr-scope:not(#_) .mr-lightbox-stage.is-broken img {
   display: none;
 }
 
-.mr-scope .mr-lightbox-stage.is-moving img {
+.mr-scope:not(#_) .mr-lightbox-stage.is-moving img {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mr-scope .mr-lightbox-stage img {
+  .mr-scope:not(#_) .mr-lightbox-stage img {
     transition: none;
   }
 }
 
-.mr-scope .mr-lightbox-message {
+.mr-scope:not(#_) .mr-lightbox-message {
   position: absolute;
   max-width: 80%;
   color: var(--mr-muted);
@@ -3362,20 +3750,20 @@ input.mr-setting-invalid {
   text-align: center;
 }
 
-.mr-scope .mr-lightbox-bar {
+.mr-scope:not(#_) .mr-lightbox-bar {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
 }
 
-.mr-scope .mr-lightbox-bar button.mr-btn {
+.mr-scope:not(#_) .mr-lightbox-bar button.mr-btn {
   min-width: max(32px, var(--mr-tap-s));
   padding-inline: 8px;
   border-color: transparent;
 }
 
-.mr-scope .mr-lightbox-count {
+.mr-scope:not(#_) .mr-lightbox-count {
   min-width: 9ch;
   color: var(--mr-muted);
   font-family: var(--mr-mono);
@@ -3384,14 +3772,14 @@ input.mr-setting-invalid {
   text-align: center;
 }
 
-.mr-scope .mr-lightbox-actions {
+.mr-scope:not(#_) .mr-lightbox-actions {
   display: flex;
   gap: 4px;
   margin-left: auto;
 }
 
 /* On a phone it fills the screen below the status bar, like Obsidian's own sheets. */
-.is-phone .mr-scope.mr-lightbox {
+.is-phone .mr-scope:not(#_).mr-lightbox {
   width: 100%;
   height: calc(100% - var(--safe-area-inset-top, 0px));
   margin-top: auto;
@@ -3400,71 +3788,71 @@ input.mr-setting-invalid {
 }
 
 /* In line with the close button. */
-.is-phone .mr-scope.mr-lightbox .modal-header {
+.is-phone .mr-scope:not(#_).mr-lightbox .modal-header {
   align-items: center;
   padding-top: 8px;
 }
 
 /* A tablet has a computer's small close button, on a screen for fingers. Obsidian has two names for it. */
-.is-tablet .mr-scope.mr-lightbox .modal-close-button,
-.is-tablet .mr-scope.mr-lightbox .modal-header-button {
+.is-tablet .mr-scope:not(#_).mr-lightbox .modal-close-button,
+.is-tablet .mr-scope:not(#_).mr-lightbox .modal-header-button {
   top: 8px;
   right: 8px;
   width: 44px;
   height: 44px;
 }
 
-.is-phone .mr-scope .mr-lightbox-bar {
+.is-phone .mr-scope:not(#_) .mr-lightbox-bar {
   padding-bottom: max(8px, var(--safe-area-inset-bottom, 0px));
 }
 
-.mr-scope .mr-review-tabs {
+.mr-scope:not(#_) .mr-review-tabs {
   display: flex;
   width: max-content;
   margin-bottom: 20px;
 }
 
-.mr-scope .mr-wall {
+.mr-scope:not(#_) .mr-wall {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.mr-scope .mr-wall-month {
+.mr-scope:not(#_) .mr-wall-month {
   margin: 14px 0 0;
   color: var(--mr-muted);
   font-size: 13px;
   font-weight: 600;
 }
 
-.mr-scope .mr-wall-grid {
+.mr-scope:not(#_) .mr-wall-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
   gap: 8px;
 }
 
 /* A year has many more, in up to twelve grids. */
-.mr-scope .mr-wall-month + .mr-wall-grid {
+.mr-scope:not(#_) .mr-wall-month + .mr-wall-grid {
   grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
 }
 
-.mr-scope .mr-wall-grid button.mr-thumb {
+.mr-scope:not(#_) .mr-wall-grid button.mr-thumb {
   width: auto;
   height: auto;
   aspect-ratio: 1;
 }
 
-.mr-scope :is(.mr-wall-date, .mr-wall-alias) {
+.mr-scope:not(#_) :is(.mr-wall-date, .mr-wall-alias) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.mr-scope .mr-wall-alias {
+.mr-scope:not(#_) .mr-wall-alias {
   font-weight: 400;
 }
 
-.mr-scope .mr-wall-count {
+.mr-scope:not(#_) .mr-wall-count {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -3481,20 +3869,337 @@ input.mr-setting-invalid {
   line-height: 1.3;
 }
 
-.mr-scope .mr-wall-count .mr-icon {
+.mr-scope:not(#_) .mr-wall-count .mr-icon {
   --icon-size: 12px;
 }
 
 @container mr-review (max-width: 480px) {
-  .mr-scope .mr-review-tabs {
+  .mr-scope:not(#_) .mr-review-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: auto;
   }
 
   /* Three across on most phones. */
-  .mr-scope .mr-wall :is(.mr-wall-grid, .mr-wall-month + .mr-wall-grid) {
+  .mr-scope:not(#_) .mr-wall :is(.mr-wall-grid, .mr-wall-month + .mr-wall-grid) {
     grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
     gap: 6px;
+  }
+}
+
+/* ---------- Journal: the morning and evening prompts as one card ---------- */
+
+/* Made `hidden` like the timeline: a day shown inside another note keeps its plain list. */
+.mr-scope:not(#_) .mr-journal {
+  display: block;
+  padding: 8px 0 12px; /* Padding, not margin, for the same reason as the check-in. */
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  text-indent: 0;
+  white-space: normal;
+  cursor: default;
+}
+
+/* The lines the card stands in for, and what else is in the part of the note it is put in. */
+.mr-scope:not(#_) .mr-journal-block:not(:has(> .mr-journal)),
+.mr-scope:not(#_) .mr-journal-block > :not(.mr-journal) {
+  display: none;
+}
+
+.mr-scope:not(#_) .mr-journal-grid {
+  display: grid;
+  gap: 1px;
+}
+
+.mr-scope:not(#_) .mr-journal-part {
+  padding: 4px 14px;
+}
+
+.mr-scope:not(#_) .mr-journal-part:first-child {
+  border-radius: 10px 10px 0 0;
+}
+
+.mr-scope:not(#_) .mr-journal-part:last-child {
+  border-radius: 0 0 10px 10px;
+}
+
+.mr-scope:not(#_) .mr-journal-part:only-child {
+  border-radius: 10px;
+}
+
+.mr-scope:not(#_) button.mr-journal-head {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: max(36px, var(--mr-tap));
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-journal-head:hover .mr-chevron {
+  color: var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) .mr-journal-head[aria-expanded='true'] .mr-chevron {
+  transform: rotate(90deg);
+}
+
+.mr-scope:not(#_) .mr-journal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-scope:not(#_) .mr-journal-count {
+  margin-left: auto;
+  color: var(--mr-muted);
+  font-family: var(--mr-mono);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-scope:not(#_) .mr-journal-count.is-good {
+  color: var(--mr-moss-ink);
+}
+
+.mr-scope:not(#_) .mr-journal-fields {
+  padding-bottom: 6px;
+}
+
+.mr-scope:not(#_) .mr-journal-field {
+  display: grid;
+  grid-template-columns: minmax(88px, 22%) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 12px;
+  border-top: 1px solid var(--mr-line);
+  cursor: text;
+}
+
+.mr-scope:not(#_) .mr-journal-field > .mr-label {
+  padding: 9px 0;
+  line-height: 20px;
+}
+
+/* A hidden copy of the text sits in the same cell as the field and makes it as high as it has to be. */
+.mr-scope:not(#_) .mr-answer {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.mr-scope:not(#_) .mr-answer::after {
+  visibility: hidden;
+  content: attr(data-text) ' ';
+}
+
+.mr-scope:not(#_) .mr-answer::after,
+.mr-scope:not(#_) textarea.mr-answer-input,
+.mr-scope:not(#_) .mr-answer-shown {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: max(38px, var(--mr-tap));
+  margin: 0;
+  padding: max(9px, calc((var(--mr-tap) - 20px) / 2)) 8px;
+  border: 0;
+  border-radius: 6px;
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mr-scope:not(#_) textarea.mr-answer-input {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mr-ink);
+  caret-color: var(--mr-accent-ink);
+  resize: none;
+}
+
+.mr-scope:not(#_) textarea.mr-answer-input:hover {
+  background: var(--mr-hover);
+}
+
+.mr-scope:not(#_) textarea.mr-answer-input:focus {
+  outline: none;
+  background: var(--mr-card);
+  box-shadow: inset 0 0 0 1px var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) textarea.mr-answer-input::placeholder {
+  color: var(--mr-dim);
+  opacity: 1;
+}
+
+/* Links and styling show until someone is in the field itself: a link keeps its place when the
+   keyboard gets to it. A click goes through to the field, unless it is on a link. */
+.mr-scope:not(#_) .mr-answer-shown {
+  display: none;
+  color: var(--mr-ink);
+  pointer-events: none;
+  white-space: normal;
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered .mr-answer-shown {
+  position: relative;
+  display: block;
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:focus + .mr-answer-shown {
+  opacity: 0; /* Tab still gets from the field to the links in it. */
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:focus + .mr-answer-shown a {
+  pointer-events: none;
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:not(:focus) {
+  color: transparent;
+}
+
+.mr-scope:not(#_) .mr-answer-shown a {
+  pointer-events: auto;
+}
+
+.mr-scope:not(#_) .mr-answer-shown a:focus-visible {
+  outline: 2px solid var(--mr-accent-ink);
+  outline-offset: 2px;
+}
+
+.mr-scope:not(#_) .mr-answer-shown p {
+  margin: 0;
+}
+
+@container mr-pane (max-width: 600px) {
+  .mr-scope:not(#_) .mr-journal {
+    --mr-tap: 44px;
+  }
+
+  .mr-scope:not(#_) .mr-journal-part {
+    padding-inline: 12px;
+  }
+
+  .mr-scope:not(#_) .mr-journal-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mr-scope:not(#_) .mr-journal-field > .mr-label {
+    padding: 8px 0 0;
+  }
+
+  .mr-scope:not(#_) .mr-answer {
+    margin-inline: -8px; /* The text lines up with its prompt. */
+  }
+}
+
+/* ---------- Setup guide ---------- */
+
+.mr-scope:not(#_) .mr-setup-intro {
+  margin: 0;
+  color: var(--mr-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.mr-scope:not(#_) .mr-setup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mr-scope:not(#_) .mr-setup-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mr-scope:not(#_) button.mr-setup-option {
+  display: flex;
+  height: auto;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--mr-line-strong);
+  border-radius: 10px;
+  background: var(--mr-elevated);
+  box-shadow: none;
+  color: var(--mr-ink);
+  font-family: var(--mr-sans);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.mr-scope:not(#_) button.mr-setup-option:hover {
+  background: var(--mr-card);
+}
+
+.mr-scope:not(#_) button.mr-setup-option[aria-pressed='true'] {
+  border-color: var(--mr-accent-ink);
+  background: var(--mr-tint);
+  box-shadow: inset 0 0 0 1px var(--mr-accent-ink);
+}
+
+.mr-scope:not(#_) .mr-setup-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.mr-scope:not(#_) .mr-setup-option-name {
+  font-weight: 600;
+}
+
+.mr-scope:not(#_) .mr-setup-option-about {
+  color: var(--mr-muted);
+  font-size: 12px;
+}
+
+.mr-scope:not(#_) .mr-setup-themes button.mr-setup-option {
+  justify-content: center;
+}
+
+.mr-scope:not(#_) .mr-setup-wallpapers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mr-scope:not(#_) .mr-setup-wallpapers button.mr-btn {
+  flex: none;
+}
+
+@media (max-width: 420px) {
+  .mr-scope:not(#_) .mr-setup-profiles {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
