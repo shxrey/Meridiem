@@ -55,4 +55,10 @@ describe('styles.css', () => {
   it('never reaches for what is outside our views', () => {
     expect(css).not.toMatch(/:not\(\.mr-scope/);
   });
+
+  it('hides a drawn answer only for its own field, not for a link in it that has the focus', () => {
+    const rules = selectorsIn(rest).filter((selector) => selector.includes('.is-rendered'));
+    expect(rules.length).toBeGreaterThan(1);
+    expect(rules.join()).not.toMatch(/focus-within|:has/);
+  });
 });

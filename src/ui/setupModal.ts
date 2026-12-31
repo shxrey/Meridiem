@@ -10,8 +10,11 @@ export interface SetupHost {
   hasWallpapers: () => Promise<boolean>;
   /** Resolves with whether it worked. Someone was told already if it didn't. */
   downloadWallpapers: () => Promise<boolean>;
-  /** `null` keeps the sections as they are. */
-  apply: (profile: Profile | null, theme: MeridiemTheme) => Promise<void>;
+  /**
+   * `null` keeps what the settings say. Resolves with whether it worked. Someone was told already if
+   * it didn't, and nothing has changed then.
+   */
+  apply: (profile: Profile | null, theme: MeridiemTheme | null) => Promise<boolean>;
   openToday: () => Promise<void>;
 }
 
@@ -29,22 +32,36 @@ interface Option<T> {
 
 /** Everything a new install asks, on one page. Nothing is saved until one of the two buttons. */
 export class SetupModal extends Modal {
-  private profile: Profile | null;
-  private theme: MeridiemTheme;
+  /** Only what someone chose here. The rest goes by the settings, which another device can change. */
+  private chosenProfile: Profile | null = null;
+  private chosenTheme: MeridiemTheme | null = null;
+  private marks: (() => void)[] = [];
+  private buttons: HTMLButtonElement[] = [];
 
   constructor(
     app: App,
     private readonly host: SetupHost,
   ) {
     super(app);
-    const settings = host.getSettings();
-    const recommended = PROFILES.find(({ isRecommended }) => isRecommended) ?? null;
-    this.profile = host.isFirstRun ? recommended : currentProfile(settings);
-    this.theme = settings.theme;
+    if (host.isFirstRun) this.chosenProfile = PROFILES.find(({ isRecommended }) => isRecommended) ?? null;
   }
 
   get isFirstRun(): boolean {
     return this.host.isFirstRun;
+  }
+
+  /** Shows settings that changed while this is open. */
+  refresh(): void {
+    for (const mark of this.marks) mark();
+    this.modalEl.toggleClass('mr-theme-light', this.theme === 'light-paper');
+  }
+
+  private get profile(): Profile | null {
+    return this.chosenProfile ?? currentProfile(this.host.getSettings());
+  }
+
+  private get theme(): MeridiemTheme {
+    return this.chosenTheme ?? this.host.getSettings().theme;
   }
 
   override onOpen(): void {
@@ -68,7 +85,7 @@ export class SetupModal extends Modal {
         tag: value.isRecommended ? 'Recommended' : undefined,
       })),
       () => this.profile,
-      (profile) => (this.profile = profile),
+      (profile) => (this.chosenProfile = profile),
     );
     if (!host.isFirstRun) {
       profiles.createDiv({
@@ -81,10 +98,7 @@ export class SetupModal extends Modal {
       'mr-setup-themes',
       THEMES,
       () => this.theme,
-      (theme) => {
-        this.theme = theme;
-        this.modalEl.toggleClass('mr-theme-light', theme === 'light-paper');
-      },
+      (theme) => (this.chosenTheme = theme),
     );
     this.wallpapers(this.group('Wallpapers'));
 
@@ -92,6 +106,7 @@ export class SetupModal extends Modal {
     const save = (label: string, cls: string, open: boolean): void => {
       const button = footer.createEl('button', { cls: `mr-btn ${cls}`, text: label, attr: { type: 'button' } });
       button.addEventListener('click', () => void this.finish(open));
+      this.buttons.push(button);
     };
     save('Save', 'mr-btn-ghost', false);
     save('Save and open today', 'mr-btn-primary', true);
@@ -102,8 +117,14 @@ export class SetupModal extends Modal {
   }
 
   private async finish(open: boolean): Promise<void> {
+    const setBusy = (busy: boolean): void => {
+      for (const button of this.buttons) button.disabled = busy;
+    };
+    setBusy(true);
+    const worked = await this.host.apply(this.chosenProfile, this.chosenTheme);
+    setBusy(false);
+    if (!worked) return; // Everything chosen is still here to try again with.
     this.close();
-    await this.host.apply(this.profile, this.theme);
     if (open) await this.host.openToday();
   }
 
@@ -131,7 +152,7 @@ export class SetupModal extends Modal {
       if (about) el.createDiv({ cls: 'mr-setup-option-about', text: about });
       el.addEventListener('click', () => {
         choose(value);
-        mark();
+        this.refresh();
       });
       return { el, value };
     });
@@ -139,6 +160,7 @@ export class SetupModal extends Modal {
       for (const { el, value } of buttons) el.setAttribute('aria-pressed', String(value === chosen()));
     };
     mark();
+    this.marks.push(mark);
   }
 
   private wallpapers(parent: HTMLElement): void {

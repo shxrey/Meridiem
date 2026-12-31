@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFile } from 'obsidian';
 import { noteContent } from '../src/core/daily';
 import { toCsv, toJson } from '../src/core/export';
-import { readJournal, setAnswer } from '../src/core/journal';
+import { readJournal, writeAnswer } from '../src/core/journal';
 import { computeRollup } from '../src/core/rollups';
 import { readSections } from '../src/core/sections';
 import { DEFAULT_SETTINGS } from '../src/settings';
@@ -487,6 +487,8 @@ describe('optional sections', () => {
 });
 
 describe('the setup guide', () => {
+  beforeEach(() => vi.stubGlobal('activeDocument', { querySelector: () => null }));
+
   /** Starts the plugin, and says whether the guide came up by itself. */
   const start = async (vault: ReturnType<typeof fakeVault>): Promise<boolean> => {
     const open = vi.spyOn(vault.plugin, 'openSetup').mockImplementation(() => undefined);
@@ -526,9 +528,11 @@ describe('the setup guide', () => {
 
   it('knows a daily note that Obsidian hasn’t read yet, and lets one it can’t read count as one', async () => {
     const text = '---\ndate: 2026-05-01\ntype: meridiem-daily\n---\n# A';
-    for (const read of [() => Promise.resolve(text), () => Promise.reject(new Error('Busy.'))]) {
+    const reads = [() => Promise.resolve(text), () => Promise.reject(new Error('Busy.'))];
+    const paths = ['2026-05-01.md', 'Journal/2026/05/01.md', 'Days/May 1, 2026.md'];
+    for (const [read, path] of reads.flatMap((item) => paths.map((name) => [item, name] as const))) {
       const vault = fakeVault(null);
-      await vault.add('2026-05-01.md', text);
+      await vault.add(path, text);
       const { metadataCache, vault: files } = vault.plugin.app;
       vi.spyOn(metadataCache, 'getFileCache').mockReturnValue(null);
       vi.spyOn(files, 'cachedRead').mockImplementation(read);
@@ -546,7 +550,7 @@ describe('what is written in a journal card', () => {
     const text = vault.text(NOTE)!;
     const fields = readJournal(text.split('\n')).flatMap(({ parts }) => parts.flatMap((part) => part.fields));
     expect(fields.map(({ prompt }) => prompt)).toEqual(['Intention', 'Gratitude', 'Win', 'Lesson', 'Tomorrow']);
-    const written = fields.reduce((note, { key, prompt }) => setAnswer(note, key, `My ${prompt}`)!, text);
+    const written = fields.reduce((note, { key, prompt }) => writeAnswer(note, { key, was: '', answer: `My ${prompt}` }).text, text);
     const typed = fields.reduce((note, { prompt }) => note.replace(`**${prompt}:** `, `**${prompt}:** My ${prompt}`), text);
     expect(written).toBe(typed);
     const file = vault.plugin.app.vault.getFileByPath(NOTE)!;

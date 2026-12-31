@@ -101,6 +101,8 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
     workspace: {
       on,
       containerEl: { doc: {} },
+      iterateAllLeaves: () => undefined,
+      updateOptions: () => undefined,
       getLeavesOfType: () => [],
       getActiveViewOfType: () => null,
       getLeaf: () => ({ openFile: () => Promise.resolve() }),

@@ -1,7 +1,17 @@
 import { redo, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { Component, Keymap, MarkdownRenderer, MarkdownView, Notice, type TFile } from 'obsidian';
-import { answerEdit, readJournal, setAnswer, type JournalPart } from '../core/journal';
+import {
+  answerEdit,
+  findAnswer,
+  readJournal,
+  refusal,
+  toOneLine,
+  writeAnswer,
+  type JournalPart,
+  type Refusal,
+  type Written,
+} from '../core/journal';
 import type MeridiemPlugin from '../main';
 import { JournalPanel, type JournalHost } from './journalCard';
 
@@ -10,6 +20,8 @@ const TYPING_PAUSE_MS = 400;
 interface Mounted {
   panel: JournalPanel;
   note: TFile;
+  /** What the note says, as far as this card knows. */
+  parts: readonly JournalPart[];
   /** Which of the note's cards this is in Reading view. The editor updates its own. */
   index: number | null;
   rendered: Component;
@@ -17,9 +29,11 @@ interface Mounted {
 
 /** Answers written in Reading view that are not in the note yet. */
 interface Waiting {
-  answers: Map<string, string>;
+  answers: Set<Written>;
   timer: number;
   saving: Promise<void> | null;
+  /** They couldn't be saved, and nobody has written anything since. */
+  failed: boolean;
 }
 
 /** The journal cards on screen, and what is written in them. */
@@ -38,13 +52,13 @@ export class Journals {
     const rendered = new Component();
     rendered.load();
     const find = (): HTMLElement => panel.el;
-    const edits = index === null ? this.editorHost(find) : this.readingHost(note);
+    const edits = index === null ? this.editorHost(find) : this.readingHost(note, find);
     const panel: JournalPanel = new JournalPanel(
       {
         ...edits,
-        isFolded: (title) => this.folded.has(`${note.path}\n${title}`),
-        fold: (title, folded) => {
-          const key = `${note.path}\n${title}`;
+        isFolded: (part) => this.folded.has(`${note.path}\n${part}`),
+        fold: (part, folded) => {
+          const key = `${note.path}\n${part}`;
           if (folded) this.folded.add(key);
           else this.folded.delete(key);
           for (const card of this.cards.values()) if (card.note === note) card.panel.refold();
@@ -54,7 +68,7 @@ export class Journals {
           void MarkdownRenderer.render(this.plugin.app, markdown, el, note.path, rendered);
         },
       },
-      parts,
+      index === null ? parts : this.withWaiting(note, parts),
     );
     // Links in the note are Obsidian's to follow. Ours are outside of it.
     panel.el.addEventListener('click', (event) => {
@@ -65,7 +79,7 @@ export class Journals {
       const target = link.dataset.href ?? link.getAttribute('href') ?? '';
       void this.plugin.app.workspace.openLinkText(target, note.path, Keymap.isModEvent(event));
     });
-    this.cards.set(panel.el, { panel, note, index, rendered });
+    this.cards.set(panel.el, { panel, note, parts, index, rendered });
     return panel.el;
   }
 
@@ -98,7 +112,7 @@ export class Journals {
       this.unmount(el);
       el.remove();
     } else if (mounted) mounted.index = index;
-    else part.append(this.mount(note, this.withWaiting(note, parts), index));
+    else part.append(this.mount(note, parts, index));
   }
 
   /** A note changed on disk. */
@@ -131,18 +145,41 @@ export class Journals {
 
   private show(note: TFile, text: string): void {
     const cards = readJournal(text.split(/\r?\n/));
+    this.recheck(note, cards.flatMap(({ parts }) => parts));
     for (const card of this.cards.values()) {
       const parts = card.note === note && card.index !== null ? cards[card.index]?.parts : undefined;
-      if (parts) card.panel.update(this.withWaiting(note, parts));
+      if (!parts) continue;
+      card.parts = parts;
+      card.panel.update(this.withWaiting(note, parts));
     }
+  }
+
+  /** Goes through what still waits for a note once the note says something new. */
+  private recheck(note: TFile, parts: readonly JournalPart[]): void {
+    const waiting = this.waiting.get(note);
+    if (!waiting) return;
+    const fields = parts.flatMap((part) => part.fields);
+    for (const written of waiting.answers) {
+      const field = findAnswer(fields, written.key, written.was);
+      if (field) written.key = field.key;
+      const refused = refusal(field, written);
+      // One that couldn't be saved gives way to what someone wrote in the note since.
+      if (!waiting.failed || !refused) continue;
+      waiting.answers.delete(written);
+      this.refuse(note, refused, written.answer);
+    }
+    if (waiting.answers.size === 0) this.waiting.delete(note);
   }
 
   /** What someone just wrote counts more than what the note says so far. */
   private withWaiting(note: TFile, parts: readonly JournalPart[]): JournalPart[] {
-    const answers = this.waiting.get(note)?.answers;
-    return parts.map(({ title, fields }) => ({
-      title,
-      fields: fields.map((field) => ({ ...field, text: answers?.get(field.key) ?? field.text })),
+    const answers = [...(this.waiting.get(note)?.answers ?? [])];
+    return parts.map((part) => ({
+      ...part,
+      fields: part.fields.map((field) => ({
+        ...field,
+        text: answers.find(({ key }) => key === field.key)?.answer ?? field.text,
+      })),
     }));
   }
 
@@ -170,12 +207,19 @@ export class Journals {
     };
   }
 
-  private readingHost(note: TFile): Pick<JournalHost, 'change' | 'commit'> {
+  private readingHost(note: TFile, find: () => HTMLElement): Pick<JournalHost, 'change' | 'commit'> {
     return {
       change: (key, answer) => {
-        const waiting = this.waiting.get(note) ?? { answers: new Map<string, string>(), timer: 0, saving: null };
+        const waiting = this.waiting.get(note) ?? { answers: new Set(), timer: 0, saving: null, failed: false };
         this.waiting.set(note, waiting);
-        waiting.answers.set(key, answer);
+        const written = [...waiting.answers].find((item) => item.key === key);
+        if (written) written.answer = answer;
+        else {
+          const fields = this.cards.get(find())?.parts.flatMap((part) => part.fields);
+          const was = fields?.find((field) => field.key === key)?.text ?? '';
+          waiting.answers.add({ key, was, answer });
+        }
+        waiting.failed = false;
         window.clearTimeout(waiting.timer);
         waiting.timer = window.setTimeout(() => void this.flush(note), TYPING_PAUSE_MS);
         this.turn(note); // What is being read now is older than this.
@@ -197,8 +241,9 @@ export class Journals {
     const { app } = this.plugin;
     const { answers } = waiting;
     while (answers.size > 0) {
-      const now = new Map(answers);
-      let lost: string[] = [];
+      waiting.failed = false;
+      const now = [...answers].map((written) => ({ written, answer: written.answer }));
+      let refusals: (Refusal | null)[] = [];
       let text: string;
       try {
         // What was typed in an editor a moment ago may not be in the file yet.
@@ -206,27 +251,40 @@ export class Journals {
           if (view instanceof MarkdownView && view.file === note) await view.save();
         }
         text = await app.vault.process(note, (before) => {
-          lost = [];
           let next = before;
-          for (const [key, answer] of now) {
-            const changed = setAnswer(next, key, answer);
-            if (changed === null) lost.push(answer);
-            else next = changed;
-          }
+          refusals = now.map(({ written: { key, was }, answer }) => {
+            const { text: after, refused } = writeAnswer(next, { key, was, answer });
+            next = after;
+            return refused;
+          });
           return next;
         });
       } catch (error) {
         console.error('Meridiem: could not save the journal', note.path, error);
         new Notice(`Meridiem couldn't save your journal in ${note.basename}. Edit the answer again to retry.`);
+        waiting.failed = true;
         return; // Still waiting, so the next edit or a closing note tries again.
       }
-      for (const [key, answer] of now) if (answers.get(key) === answer) answers.delete(key);
-      for (const answer of lost.filter((item) => item.trim() !== '')) {
-        new Notice(`Its prompt isn't in ${note.basename} any more, so this wasn't saved: ${answer}`, 0);
-      }
+      now.forEach(({ written, answer }, index) => {
+        const refused = refusals[index]!;
+        if (!refused) written.was = toOneLine(answer);
+        if (written.answer !== answer) return; // Someone went on writing, so it is up next.
+        answers.delete(written);
+        if (refused) this.refuse(note, refused, answer);
+      });
       this.turn(note);
       if (answers.size === 0) this.waiting.delete(note);
       this.show(note, text);
     }
+  }
+
+  /** Leaves the note as it is, and hands someone their words back. */
+  private refuse({ basename }: TFile, refused: Refusal, answer: string): void {
+    if (answer.trim() === '') return;
+    const why =
+      refused === 'gone'
+        ? `Its prompt isn't in ${basename} any more, so this wasn't saved`
+        : `This answer was changed in ${basename} in the meantime, so yours wasn't saved over it`;
+    new Notice(`${why}: ${answer}`, 0);
   }
 }

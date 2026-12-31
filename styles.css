@@ -4051,7 +4051,8 @@ input.mr-setting-invalid {
   opacity: 1;
 }
 
-/* Links and styling show at rest. A click goes through to the field, unless it is on a link. */
+/* Links and styling show until someone is in the field itself: a link keeps its place when the
+   keyboard gets to it. A click goes through to the field, unless it is on a link. */
 .mr-scope:not(#_) .mr-answer-shown {
   display: none;
   color: var(--mr-ink);
@@ -4059,17 +4060,30 @@ input.mr-setting-invalid {
   white-space: normal;
 }
 
-.mr-scope:not(#_) .mr-answer.is-rendered:not(:focus-within) .mr-answer-shown {
+.mr-scope:not(#_) .mr-answer.is-rendered .mr-answer-shown {
   position: relative;
   display: block;
 }
 
-.mr-scope:not(#_) .mr-answer.is-rendered:not(:focus-within) textarea.mr-answer-input {
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:focus + .mr-answer-shown {
+  opacity: 0; /* Tab still gets from the field to the links in it. */
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:focus + .mr-answer-shown a {
+  pointer-events: none;
+}
+
+.mr-scope:not(#_) .mr-answer.is-rendered textarea.mr-answer-input:not(:focus) {
   color: transparent;
 }
 
 .mr-scope:not(#_) .mr-answer-shown a {
   pointer-events: auto;
+}
+
+.mr-scope:not(#_) .mr-answer-shown a:focus-visible {
+  outline: 2px solid var(--mr-accent-ink);
+  outline-offset: 2px;
 }
 
 .mr-scope:not(#_) .mr-answer-shown p {

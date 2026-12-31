@@ -1,6 +1,7 @@
 /** Pure line logic for the note's sections. Nothing here knows about an editor. */
 import type { SectionId } from '../types';
-import { HEADING, readBlocks, sectionKey } from './markdown';
+import { HEADING, sectionKey } from './markdown';
+import { readProse, withoutComments } from './prose';
 
 /** Pictures are read a paragraph at a time, not by the line: see `readPictures`. */
 type Section = 'big3' | 'todo' | 'checkin' | Exclude<SectionId, 'pictures'>;
@@ -51,12 +52,14 @@ export function isDailyText(text: string): boolean {
   return false;
 }
 
-/** Labels the lines Meridiem styles or handles. Code blocks and frontmatter are left alone. */
+/** Labels the lines Meridiem styles or handles. Code blocks, comments and frontmatter are left alone. */
 export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
   let section: Section | null = null;
-  const { hidden } = readBlocks(lines);
-  return lines.map((line, index) => {
-    if (hidden[index]) return null;
+  const { lines: shown, kinds } = readProse(lines);
+  return lines.map((raw, index) => {
+    if (kinds[index] === 'fence') return null;
+    // A task can be indented further than its list goes, and still be meant as one.
+    const line = kinds[index] === 'indented' ? raw : shown[index]!;
     const heading = HEADING.exec(line);
     if (heading) {
       const level = heading[1]!.length;
@@ -66,7 +69,7 @@ export function classifyLines(lines: readonly string[]): (LineRole | null)[] {
     }
     if (section === null) return null;
     const row = section === 'big3' ? BIG3_ROW : section === 'todo' ? TASK : LIST_ROW;
-    return row.test(line) ? (`${section}-row` as const) : null;
+    return row.test(line) && row.test(raw) ? (`${section}-row` as const) : null;
   });
 }
 
@@ -148,16 +151,17 @@ export function checkinAsks(text: string, prompt: string): boolean {
   );
 }
 
-/** The prompts someone answered: the check-in's first, then the journal's. */
+/** The prompts someone answered: the check-in's first, then the journal's. Comments answer nothing. */
 export function readAnswers(
   lines: readonly string[],
   roles: readonly (LineRole | null)[],
 ): { checkin: JournalEntry[]; journal: JournalEntry[] } {
+  const { lines: shown } = readProse(lines);
   const read = (role: LineRole): JournalEntry[] =>
-    lines.flatMap((line, index) => {
+    shown.flatMap((line, index) => {
       const match = roles[index] === role ? PROMPT_ROW.exec(line) : null;
-      const text = match?.[2]!.trim();
-      return text ? [{ prompt: match![1]!, text }] : [];
+      const text = match && withoutComments(match[2]!).trim();
+      return text ? [{ prompt: withoutComments(match[1]!), text }] : [];
     });
   return { checkin: read('checkin-row'), journal: read('journal-row') };
 }

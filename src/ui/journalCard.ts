@@ -1,5 +1,12 @@
 import { setIcon } from 'obsidian';
-import { answerMarkdown, toOneLine, type JournalField, type JournalPart } from '../core/journal';
+import {
+  answerMarkdown,
+  cursorAfter,
+  findAnswer,
+  shownAnswer,
+  toOneLine,
+  type JournalPart,
+} from '../core/journal';
 
 export interface JournalHost {
   /** What someone typed, as they type it. */
@@ -8,8 +15,9 @@ export interface JournalHost {
   commit: () => void;
   /** Takes over undoing, or leaves it to the text field. */
   undo?: (redo: boolean) => void;
-  isFolded: (title: string) => boolean;
-  fold: (title: string, folded: boolean) => void;
+  /** Parts go by their key, because two of them can have the same title. */
+  isFolded: (part: string) => boolean;
+  fold: (part: string, folded: boolean) => void;
   /** Draws an answer with links or styling in it. */
   render: (markdown: string, el: HTMLElement) => void;
 }
@@ -19,7 +27,7 @@ class Answer {
   readonly input: HTMLTextAreaElement;
   private readonly box: HTMLElement;
   private readonly shown: HTMLElement;
-  private drawn: string | null = null;
+  private drawn: string | null | undefined = null;
 
   constructor(
     parent: HTMLElement,
@@ -44,6 +52,9 @@ class Answer {
         this.input.setSelectionRange(at, at);
       }
       this.fit();
+      // Drawn again on the way out. Until then, Tab goes on to the next field and not to an old link.
+      this.shown.empty();
+      this.drawn = undefined;
       change(answer);
     });
     this.input.addEventListener('blur', () => {
@@ -69,11 +80,10 @@ class Answer {
   }
 
   /** Puts the cursor behind what an undone or repeated change left, like the editor does. */
-  followChange(before: string): void {
+  followChange(before: string, at: number): void {
     const { value } = this.input;
-    let same = 0;
-    while (same < Math.min(value.length, before.length) && value.at(-1 - same) === before.at(-1 - same)) same += 1;
-    if (value !== before) this.input.setSelectionRange(value.length - same, value.length - same);
+    const cursor = cursorAfter(before, at, value);
+    if (value !== before) this.input.setSelectionRange(cursor, cursor);
   }
 
   private get isFocused(): boolean {
@@ -96,7 +106,7 @@ class Answer {
 }
 
 const shapeOf = (parts: readonly JournalPart[]): string =>
-  JSON.stringify(parts.map(({ title, fields }) => [title, fields.map(({ key, prompt }) => [key, prompt])]));
+  JSON.stringify(parts.map(({ key: part, title, fields }) => [part, title, fields.map(({ key, prompt }) => [key, prompt])]));
 
 /**
  * The morning and evening prompts as fields to write in. The note keeps its plain list: this only
@@ -133,7 +143,7 @@ export class JournalPanel {
     }
     parts.forEach(({ fields }, index) => {
       for (const { key, text } of fields) this.answers.get(key)!.set(text);
-      const done = fields.filter(({ text }) => text.trim() !== '').length;
+      const done = fields.filter(({ text }) => shownAnswer(text) !== '').length;
       this.counts[index]!.setText(`${done} / ${fields.length}`);
       this.counts[index]!.toggleClass('is-good', done === fields.length);
     });
@@ -152,17 +162,19 @@ export class JournalPanel {
     this.folds = [];
     this.el.empty();
     const grid = this.el.createDiv({ cls: 'mr-journal-grid' });
-    for (const { title, fields } of parts) this.part(grid, title, fields);
+    for (const part of parts) this.part(grid, part);
     if (!focused) return;
     const [key, { input }] = focused;
-    const now = this.answers.get(key)?.input;
+    const fields = parts.flatMap((part) => part.fields);
+    const same = findAnswer(fields, key, input.value);
+    const now = same && this.answers.get(same.key)?.input;
     if (!now) return;
     now.value = input.value;
     now.focus({ preventScroll: true });
     now.setSelectionRange(input.selectionStart, input.selectionEnd);
   }
 
-  private part(grid: HTMLElement, title: string, fields: readonly JournalField[]): void {
+  private part(grid: HTMLElement, { key: part, title, fields }: JournalPart): void {
     const { host } = this;
     const el = grid.createDiv({ cls: 'mr-group mr-journal-part' });
     const head = el.createEl('button', { cls: 'mr-journal-head', attr: { type: 'button' } });
@@ -171,13 +183,13 @@ export class JournalPanel {
     this.counts.push(head.createSpan({ cls: 'mr-journal-count' }));
     const list = el.createDiv({ cls: 'mr-journal-fields' });
     const show = (): void => {
-      const folded = host.isFolded(title);
+      const folded = host.isFolded(part);
       list.toggle(!folded);
       head.setAttribute('aria-expanded', String(!folded));
     };
     show();
     this.folds.push(show);
-    head.addEventListener('click', () => host.fold(title, !host.isFolded(title)));
+    head.addEventListener('click', () => host.fold(part, !host.isFolded(part)));
     for (const { key, prompt } of fields) {
       this.answers.set(key, new Answer(list, prompt, host, (answer) => host.change(key, answer)));
     }
@@ -211,8 +223,8 @@ export class JournalPanel {
 
   private undo(redo: boolean): void {
     const answer = [...this.answers.values()].find(({ input }) => input === this.el.doc.activeElement);
-    const before = answer?.input.value ?? '';
+    const { value = '', selectionEnd = 0 } = answer?.input ?? {};
     this.host.undo?.(redo);
-    if (answer?.input.isConnected) answer.followChange(before);
+    if (answer?.input.isConnected) answer.followChange(value, selectionEnd);
   }
 }
