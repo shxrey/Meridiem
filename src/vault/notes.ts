@@ -297,10 +297,10 @@ export class DailyNotes {
    * under Focus now. `parts` is asked right before the note changes. `begin` hears the note's state
    * at that moment, and which lines there will be, and can still stop it by throwing. A line that
    * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
-   * and `to`, may have got through: each of its lines answers for itself.
+   * and `to`, may have got through: each of its lines answers for itself. So does the one that it `keeps`.
    */
   async logFocus(
-    { id, day, entry, seen, to }: PendingSession,
+    { id, day, entry, seen, to, keeps }: PendingSession,
     parts: () => LineParts,
     begin: (seen: string, to: LineParts) => void,
   ): Promise<boolean> {
@@ -311,12 +311,13 @@ export class DailyNotes {
     await this.app.vault.process(await this.ensure(day), (text) => {
       const there = findReceipts(text, id);
       const now = wanted();
-      if (seen !== undefined) {
+      if (seen !== undefined || keeps) {
         const due = to ?? now;
         isKept = there.focus;
         const isAny = there.study || there.focus;
         if (isAny && (there.study || !due.study) && (there.focus || !due.focus)) return text;
-        if (seen !== noteState(text)) throw new Unsure(null, there);
+        const isAsItWas = seen === undefined ? there[keeps!] : seen === noteState(text);
+        if (!isAsItWas) throw new Unsure(null, there);
       }
       isKept = there.focus || now.focus;
       const add = { study: now.study && !there.study, focus: now.focus && !there.focus };

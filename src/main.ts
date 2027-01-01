@@ -4,7 +4,7 @@ import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
-import { RECEIPT_KEY, Unsure, readReceipts, writeReceipts, type PendingSession } from './core/focus';
+import { RECEIPT_KEY, Unsure, readReceipts, writeReceipts, type LineParts, type PendingSession } from './core/focus';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
@@ -69,6 +69,8 @@ export default class MeridiemPlugin extends Plugin {
   private readonly unsaved = new Set<SettingsPatch>();
   /** What the settings file has, as far as this device knows. */
   private committed = readSettings(null);
+  /** Whether these are someone's own. Until then sessions stay on the device: their note can be elsewhere. */
+  isRead = false;
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
@@ -87,6 +89,7 @@ export default class MeridiemPlugin extends Plugin {
     this.pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     try {
       await this.takeSettings(await this.readFile());
+      this.isRead = true;
     } catch (error) {
       this.settingsFailed(error); // They are the standard ones until the file can be read.
     }
@@ -219,12 +222,15 @@ export default class MeridiemPlugin extends Plugin {
     this.unsaved.add(mine);
     try {
       await this.inTurn(async () => {
+        let isKnown = false;
         try {
           const saved = await this.readFile();
           if (saved) this.committed = readSettings(saved);
+          isKnown = saved !== null;
           const next = patchSettings(this.committed, mine);
           await this.saveData(next);
           this.committed = next;
+          isKnown = true;
         } catch (error) {
           // Nor are they to go on top of what another device saved meanwhile.
           for (const key of Object.keys(mine)) delete mine[key as keyof SettingsPatch];
@@ -232,6 +238,7 @@ export default class MeridiemPlugin extends Plugin {
         } finally {
           this.unsaved.delete(mine);
           this.recompute();
+          if (isKnown) this.known();
         }
       });
       this.hasNoSettings = false;
@@ -253,7 +260,8 @@ export default class MeridiemPlugin extends Plugin {
     console.error('Meridiem: could not read or save the settings', error);
     new Notice(
       error instanceof Unreadable
-        ? 'Meridiem can’t read its settings in data.json. It leaves that file as it is, so no change to a setting is saved. Restore the file, or delete it to start over.'
+        ? 'Meridiem can’t read its settings in data.json. It leaves that file as it is, so no change to a setting is saved. Restore the file, or delete it to start over.' +
+            (this.isRead ? '' : ' Focus sessions wait on this device until then.')
         : 'Meridiem couldn’t save that setting. Try again.',
     );
   }
@@ -264,6 +272,37 @@ export default class MeridiemPlugin extends Plugin {
    */
   private recompute(): void {
     Object.assign(this.settings, [...this.unsaved].reduce(patchSettings, this.committed));
+  }
+
+  /** The parts of a note that sessions go to: only what is saved as on, and isn't being turned off. */
+  get sessionParts(): LineParts {
+    const all: SettingsPatch[] = [this.committed, ...this.unsaved];
+    return {
+      study: all.every(({ sections }) => sections?.study !== false),
+      focus: all.every(({ logFocusHistory }) => logFocusHistory !== false),
+    };
+  }
+
+  /** What waited for the settings can go on. */
+  private known(): void {
+    if (this.isRead) return;
+    this.isRead = true;
+    void this.focus.flush();
+  }
+
+  /** Tries again to read settings that couldn't be read at the start, and says whether they are known. */
+  async knowSettings(): Promise<boolean> {
+    if (this.isRead) return true;
+    try {
+      await this.inTurn(async () => {
+        const saved = await this.readFile();
+        if (saved) await this.takeSettings(saved);
+      });
+      await this.showSettings();
+    } catch {
+      // It was said at the start, and is tried again with the next session.
+    }
+    return this.isRead;
   }
 
   private async showSettings(): Promise<void> {
@@ -625,6 +664,7 @@ export default class MeridiemPlugin extends Plugin {
     this.hasNoSettings = !saved;
     this.committed = readSettings(saved);
     this.recompute();
+    if (saved && this.focus) this.known(); // At the start nothing waits yet.
     const oldKey = (saved as { geminiApiKey?: unknown } | null)?.geminiApiKey;
     if (oldKey === undefined) return;
     // An early build kept the key in this file, which sync services copy around. Move it out.

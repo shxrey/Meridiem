@@ -4,6 +4,12 @@ const GEMINI_SECRET = 'meridiem-gemini-api-key';
 
 type DeviceKey = 'focus-session' | 'focus-room' | 'focus-log' | 'rollover-handled' | 'setup-seen';
 
+/** The same text for the same value, in whatever order its keys are. */
+const plain = (value: unknown): string =>
+  JSON.stringify(value, (_key, part: unknown) =>
+    part && typeof part === 'object' && !Array.isArray(part) ? Object.fromEntries(Object.entries(part).sort()) : part,
+  );
+
 /**
  * What belongs to this device and must never reach the vault's own files, where a sync service or a
  * shared repository would carry it along. Older apps simply go without.
@@ -25,7 +31,7 @@ export class DeviceStorage {
   set(key: DeviceKey, value: unknown): boolean {
     if (!requireApiVersion('1.8.7')) return true;
     this.app.saveLocalStorage(`meridiem-${key}`, value);
-    return JSON.stringify(this.get(key)) === JSON.stringify(value);
+    return plain(this.get(key)) === plain(value);
   }
 
   /** Whether this app has a secret storage at all. Without one there is no meal estimator. */

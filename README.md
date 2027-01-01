@@ -242,7 +242,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~286 KB, zero runtime dependencies)
+npm run build      # production main.js (~287 KB, zero runtime dependencies)
 ```
 
 ## License

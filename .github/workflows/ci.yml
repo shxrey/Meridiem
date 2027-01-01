@@ -26,7 +26,7 @@ jobs:
         run: |
           size=$(stat -c%s main.js)
           echo "main.js is $size bytes"
-          # 0.4.0 adds the focus room (+49 KB: view, timer cycle, plants, synthesized sound
+          # 0.4.0 adds the focus room (+50 KB: view, timer cycle, plants, synthesized sound
           # and sessions that survive a crash or a sync conflict, all without a library).
-          test "$size" -lt 286600
+          test "$size" -lt 287700
           ! grep -q 'data:image' main.js

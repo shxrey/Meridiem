@@ -478,6 +478,55 @@ describe('a session that is cut off', () => {
       }
     });
 
+    it.each(['\n', '\r\n'])('asks when its receipt is behind something else, and leaves that there: %j', async (end) => {
+      const steps = (await unsure('seen')).filter(({ files }) => files[NOTE]!.includes('%%focus:'));
+      for (const { saved, files } of steps) {
+        const edited = files[NOTE]!.replace(/^- 50m #dsa Graphs (?=%%)/m, '- Reminder ')
+          .replace(/^- 10:00 50m #dsa Graphs (?=%%)/m, '- Reminder ')
+          .replace(/(?<=\n---\n[^]*)\n/g, end);
+        const { text, notices, plugin } = await open(history, saved, { [NOTE]: edited });
+        expect(notices.at(-1)).toMatch(/^Obsidian closed while .* Is it there\? 10:00 50m/);
+        expect(text(NOTE)).toBe(withoutHours(edited));
+        expect(plugin.device.get('focus-log')).toMatchObject({ pending: [{ to: { study: true, focus: true } }] });
+        Notice.buttons[0]!.fire('click');
+        await settle();
+        expect(text(NOTE)!.match(/^- Reminder %%focus:[\w-]+%%\r?$/gm)).toHaveLength(2);
+        expect(text(NOTE)!.match(/^- (10:00 )?50m #dsa Graphs\r?$/gm)).toHaveLength(2);
+        expect(plugin.device.get('focus-log')).toMatchObject({ pending: [] });
+      }
+    });
+
+    it.each(['study', 'focus'] as const)('adds the other line only while the one under %s is still there', async (kept) => {
+      const steps = (await unsure('seen')).filter(({ files }) => files[NOTE]!.includes('%%focus:'));
+      const row = { study: /^- 50m #dsa Graphs %%.*\n/m, focus: /^- 10:00 50m #dsa Graphs %%.*\n/m };
+      const words = { study: '- 50m #dsa Graphs revised\n', focus: '- 10:00 50m #dsa Graphs revised\n' };
+      for (const { saved, files } of steps) {
+        const half = files[NOTE]!.replace(row[kept === 'study' ? 'focus' : 'study'], '');
+        const vault = await open(history, saved, { [NOTE]: half });
+        const { plugin, notices, text, desk } = vault;
+        expect(notices.at(-1)).toContain('Add the one under');
+        // It is changed while the question is on screen.
+        await plugin.app.vault.process(plugin.app.vault.getFileByPath(NOTE)!, (now) => now.replace(row[kept], words[kept]));
+        const before = text(NOTE);
+        const [add, leave] = Notice.buttons;
+        add!.fire('click');
+        leave!.fire('click'); // Too late.
+        await settle();
+        expect(text(NOTE)).toBe(before);
+        expect(notices.at(-1)).toMatch(/Is it there\? 10:00 50m #dsa Graphs$/);
+        expect(notices).toHaveLength(2);
+        expect(await desk.garden()).toHaveLength(1);
+        // It is asked again after a restart, too, and then there is an answer.
+        const again = await open(history, copy(vault.saved), { [NOTE]: before! });
+        expect(again.notices).toEqual([notices.at(-1)]);
+        expect(again.text(NOTE)).toBe(before);
+        Notice.buttons[1]!.fire('click');
+        await settle();
+        expect(again.text(NOTE)).toBe(before);
+        expect(again.plugin.device.get('focus-log')).toMatchObject({ pending: [] });
+      }
+    });
+
     it('asks about a session that an earlier build began to write', async () => {
       const [{ saved, files }] = (await unsure('seen')) as [Step];
       const log = copy(saved['meridiem-focus-log']) as { pending: Saved[] };
@@ -572,6 +621,43 @@ describe('a session that is cut off', () => {
       desk.press();
       await pass(4);
       expect(text(NOTE)).toContain('deepWorkHours: 0.1\n');
+    });
+
+    it('leaves a session alone that is saved as paused', async () => {
+      const since = Date.now() - 5 * MIN;
+      const old = { since, running: false, elapsedMs: 20 * MIN, durationMs: 50 * MIN };
+      for (const session of [old, { ...old, startedAt: since - 20 * MIN, phase: 'focus', id: 'a-1' }]) {
+        const saved: Saved = { 'meridiem-focus-session': session };
+        const vault = fakeVault(settings, saved);
+        vault.broken.add('device');
+        await vault.plugin.onload();
+        await vault.add(NOTE, EMPTY);
+        vault.getReady();
+        await settle();
+        expect(vault.notices).toEqual([]);
+        expect(saved['meridiem-focus-session']).toBe(session);
+        // Nor does a pause that can't be saved take away the one before it.
+        const { focus } = vault.plugin;
+        focus.press();
+        await pass(2);
+        expect(focus.pause()).toBe(true);
+        expect(saved['meridiem-focus-session']).toBe(session);
+        const { desk, text } = await open({}, copy(saved));
+        expect(desk.timer.getState()).toMatchObject({ status: 'paused', elapsedSeconds: 20 * 60 });
+        desk.press();
+        await pass(30);
+        expect(text(NOTE)).toContain('deepWorkHours: 0.85\n');
+      }
+    });
+
+    it('goes by what is saved, in whatever order that is', async () => {
+      const { plugin, saved, broken } = await open();
+      const log = { day: TODAY, lines: ['a', 'b'], pending: [] };
+      plugin.device.set('focus-log', log);
+      broken.add('device');
+      saved['meridiem-focus-log'] = { pending: [], lines: ['a', 'b'], day: TODAY };
+      expect(plugin.device.set('focus-log', log)).toBe(true);
+      expect(plugin.device.set('focus-log', { ...log, lines: ['b', 'a'] })).toBe(false);
     });
 
     it('leaves the timer as it is when not even that can be saved, and says so each time', async () => {
@@ -756,6 +842,19 @@ describe('today’s tasks', () => {
     expect(text(NOTE)).toBe(list(2, 1));
   });
 
+  it('are not taken for another one that is the only one left', async () => {
+    const list = (first: string, second: string) =>
+      EMPTY.replace('- [ ] Graphs #dsa\n', `- [${first}] Gym ➕ 2027-01-01\n- [${second}] Gym ➕ 2027-01-02\n`);
+    const { desk, plugin, text, notices } = await open({}, {}, { [NOTE]: list(' ', 'x') });
+    const [gym] = (await desk.tasks()).open;
+    expect(gym).toMatchObject({ text: 'Gym ➕ 2027-01-01', twins: 1 });
+    desk.pin(gym!);
+    await plugin.app.vault.process(plugin.app.vault.getFileByPath(NOTE)!, () => list('x', ' '));
+    await desk.completeTask(gym!);
+    expect(text(NOTE)).toBe(list('x', ' '));
+    expect(notices.at(-1)).toMatch(/^That task has changed/);
+  });
+
   it('of yesterday are left alone after midnight', async () => {
     const tomorrow = 'Daily/2027-01-06.md';
     const { desk, text, notices } = await open({}, {}, { [NOTE]: EMPTY, [tomorrow]: EMPTY });
@@ -913,7 +1012,9 @@ describe('the garden in the note', () => {
     const { desk, plugin, text } = await open();
     desk.press();
     await pass(50);
-    plugin.settings.logFocusHistory = true; // As another device set it.
+    const base = plugin as unknown as Plugin;
+    base.data = { ...((await base.loadData()) as object), logFocusHistory: true };
+    await plugin.onExternalSettingsChange();
     vi.setSystemTime(new Date(2027, 0, 6, 9, 0));
     expect(await desk.garden()).toEqual([]);
     desk.remind();
@@ -1105,6 +1206,121 @@ describe('settings', () => {
       expect(plugin.settings.logFocusHistory).toBe(false);
       expect(plugin.device.get('focus-log')).toMatchObject({ lines: ['- 10:00 20/50m'], pending: [] });
     }
+  });
+
+  it('let no session into the note before the garden, or Study, is saved as on', async () => {
+    const { desk, plugin, text } = await open({ sections: readSections({ study: false }) });
+    const graphs = { task: 'Graphs #dsa', subject: 'dsa' };
+    desk.update(graphs);
+    desk.press();
+    await pass(50);
+    const waits = [after(10), after(20 * MIN, new Error('Not enough space.')), after(10, new Error('Not enough space.'))];
+    baseOf(plugin).delay = () => waits.shift()!();
+    const other = plugin.saveSettings({ focusChime: true });
+    const on = desk.keepInNote(true).then(() => 'saved', () => 'failed');
+    const study = plugin.saveSettings({ sections: { study: true } }).then(() => 'saved', () => 'failed');
+    desk.update(graphs);
+    desk.startFocus(10);
+    await pass(10);
+    await other;
+    expect(plugin.settings.logFocusHistory).toBe(true); // Which is only how it looks.
+    await pass(20);
+    expect([await on, await study]).toEqual(['failed', 'failed']);
+    desk.remind();
+    await settle();
+    expect(text(NOTE)).toBe(EMPTY.replace(/^deepWorkHours:.*$/m, 'deepWorkHours: 1'));
+    const lines = ['- 10:00 50m #dsa Graphs', '- 10:50 10m #dsa Graphs'];
+    expect(plugin.device.get('focus-log')).toMatchObject({ lines, pending: [] });
+    expect(await desk.garden()).toHaveLength(2);
+  });
+
+  describe('that can’t be read at the start', () => {
+    const DAY = 'Journal/2027-01-06.md';
+    const YESTERDAY = `Journal/${TODAY}.md`;
+    const lines = ['- 09:00 25m #dsa Trees'];
+    const entry = { at: '10:00', minutes: 50, planned: 50, status: 'completed', subject: 'dsa', text: 'Graphs' };
+    const item = { id: 'a-1', day: TODAY, entry, hours: 0.85 };
+    const log = { day: TODAY, lines, pending: [item] };
+    const room = { day: '2027-01-06', done: 1, next: 'focus', last: null, task: 'Call home', place: { day: '2027-01-06', section: 'todo', nth: 0, twins: 1 }, subject: '', note: '' };
+
+    const start = async (more: Partial<MeridiemSettings> = {}) => {
+      vi.setSystemTime(new Date(2027, 0, 6, 9, 0));
+      const saved: Saved = { 'meridiem-focus-log': copy(log), 'meridiem-focus-room': room };
+      const vault = fakeVault({ ...settings, dailyFolder: 'Journal', logFocusHistory: true, ...more }, saved);
+      await vault.add('.obsidian/plugins/m/data.json', '{');
+      await vault.add(DAY, EMPTY);
+      const load = vi.spyOn(baseOf(vault.plugin), 'loadData').mockRejectedValue(new Error('Busy.'));
+      await vault.plugin.onload();
+      return { ...vault, load, desk: vault.plugin.focus };
+    };
+    const ready = async ({ getReady }: { getReady: () => void }) => (getReady(), settle());
+
+    it.each(['the room', 'another session', 'another device', 'a setting'])('leave every session where it is, until %s finds them', async (what) => {
+      const vault = await start();
+      const { desk, plugin, saved, paths, text, load, notices } = vault;
+      await ready(vault);
+      expect(notices).toEqual([expect.stringMatching(/Focus sessions wait on this device until then\.$/)]);
+      expect(saved['meridiem-focus-log']).toEqual(log);
+      expect((await desk.tasks()).pinned).toBeNull(); // In the wrong folder.
+      desk.startFocus(10);
+      await pass(10);
+      expect(saved['meridiem-focus-log']).toMatchObject({ ...log, pending: [item, { hours: 0.15 }] });
+      expect(await desk.garden()).toMatchObject([{ minutes: 10 }]); // The others are yesterday's.
+      expect(desk.state.task).toBe('Call home');
+      expect(paths()).toEqual(['.obsidian/plugins/m/data.json', DAY]);
+      expect(text(DAY)).toBe(EMPTY);
+      load.mockRestore();
+      if (what === 'the room') desk.remind();
+      if (what === 'another session') {
+        desk.startFocus(5);
+        await pass(5);
+      }
+      if (what === 'another device') await plugin.onExternalSettingsChange();
+      if (what === 'a setting') await plugin.saveSettings({ focusChime: false });
+      await settle();
+      expect(paths()).toEqual(['.obsidian/plugins/m/data.json', DAY, YESTERDAY]);
+      expect(text(YESTERDAY)).toContain('deepWorkHours: 0.85\n');
+      expect(text(YESTERDAY)).toContain('## Study\n- 50m #dsa Graphs\n');
+      expect(text(YESTERDAY)).toContain('- 10:00 50m #dsa Graphs\n');
+      expect(text(YESTERDAY)).toContain(`${lines[0]}\n`);
+      expect(text(DAY)).toMatch(/## Focus\n- 09:00 10m Call home\n/);
+      expect(saved['meridiem-focus-log']).toMatchObject({ day: '2027-01-06', lines: [], pending: [] });
+    });
+
+    it('are tried again once the vault is ready', async () => {
+      const vault = await start();
+      vault.load.mockRestore();
+      await ready(vault);
+      expect(vault.plugin.settings.dailyFolder).toBe('Journal');
+      expect(vault.text(YESTERDAY)).toContain('deepWorkHours: 0.85\n');
+      expect(vault.paths()).not.toContain(`Daily/${TODAY}.md`);
+    });
+
+    it('are not the standard ones because the file is gone for a moment', async () => {
+      const vault = await start();
+      vault.load.mockResolvedValue(null);
+      vi.spyOn(vault.plugin.app.vault.adapter, 'exists').mockResolvedValue(false);
+      await ready(vault);
+      await vault.plugin.onExternalSettingsChange();
+      await settle();
+      expect(vault.saved['meridiem-focus-log']).toEqual(log);
+      expect(vault.paths()).toHaveLength(2);
+      // Unless someone goes on without it.
+      await vault.plugin.saveSettings({ dailyFolder: 'New', notePathPattern: 'YYYY-MM-DD' });
+      await settle();
+      expect(vault.text(`New/${TODAY}.md`)).toContain('deepWorkHours: 0.85\n');
+    });
+
+    it('count as known when only saving fails', async () => {
+      const vault = await start();
+      await ready(vault);
+      vault.load.mockRestore();
+      baseOf(vault.plugin).delay = () => Promise.reject(new Error('Not enough space.'));
+      await vault.plugin.changeSettings({ dailyFolder: 'New' });
+      await settle();
+      expect(vault.text(YESTERDAY)).toContain('deepWorkHours: 0.85\n');
+      expect(vault.paths()).toHaveLength(3);
+    });
   });
 
   it('change one section or one length, and leave the others as another device has them', async () => {

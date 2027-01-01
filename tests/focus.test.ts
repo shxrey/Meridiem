@@ -287,6 +287,21 @@ describe('lines about sessions', () => {
     expect(clearReceipts(logged, 'a', ALL)).toBe(logFocusLines(text, entry(), { study: true, focus: true }));
   });
 
+  it.each(['\n', '\r\n'])('takes a receipt behind anything but a session for none: %j', (end) => {
+    const mine = lineReceipt('a');
+    const note = (study: string, focus: string): string => ['## Study', study, '', '## Focus', focus, ''].join(end);
+    for (const other of ['- Reminder', '- [ ] Reminder', '- 50m', '- 50 pages #dsa', '- 25:00 50m', '- 10:00 Reminder']) {
+      const text = note(other + mine, other + mine);
+      expect(findReceipts(text, 'a'), other).toEqual({ study: false, focus: false });
+      expect(clearReceipts(text, 'a', ALL), other).toBe(text);
+      // Nor is the note what it was before someone put it there.
+      expect(noteState(text), other).not.toBe(noteState(note(other, other)));
+    }
+    const moved = note(`- 50m #dsa Graphs revised${mine}`, `- Reminder${mine}`);
+    expect(findReceipts(moved, 'a')).toEqual({ study: true, focus: false });
+    expect(clearReceipts(moved, 'a', ALL)).toBe(note('- 50m #dsa Graphs revised', `- Reminder${mine}`));
+  });
+
   it('knows which values of its property it wrote', () => {
     expect(readReceipts(undefined)).toEqual([]);
     expect(readReceipts(writeReceipts(['a-1', 'b']))).toEqual(['a-1', 'b']);
@@ -461,8 +476,11 @@ describe('ticking a task off', () => {
     expect(tick(note, task('Email'))).toBe(note.replace('- [ ] Email', '- [x] Email'));
   });
 
-  it('finds it by its words after it was stamped', () => {
-    expect(tick(note, task('gym'))).toBe(note.replace('\t* [ ] Gym', '\t* [x] Gym'));
+  it('only takes the very line, also when it is the only one left that says the same', () => {
+    const list = (first: string, second: string) => `## To-Do\n- [${first}] Gym ➕ 2027-01-01\n- [${second}] Gym ➕ 2027-01-02\n`;
+    expect(tick(list(' ', 'x'), task('Gym ➕ 2027-01-01'))).toBe(list('x', 'x'));
+    expect(tick(list('x', ' '), task('Gym ➕ 2027-01-01'))).toBe('gone');
+    expect(tick(note, task('Gym'))).toBe('gone'); // It was stamped since.
   });
 
   it('gives up on one that is gone, done, or in another part of the note', () => {

@@ -314,7 +314,12 @@ export function readReceipts(held: unknown): string[] | null {
 /** Behind a line it is a comment, which isn't shown. */
 export const lineReceipt = (id: string): string => ` %%focus:${id}%%`;
 const RECEIPTS = / %%focus:[\w-]+%%/g;
-const BULLET = /^\s*[-*+] /;
+
+/** A line that Meridiem writes, whatever became of its words. Anything else isn't a session. */
+const IS_ROW: Record<keyof LineParts, (line: string) => boolean> = {
+  study: (line) => /^\s*[-*+] \d{1,3}m #[^\s#]/.test(line),
+  focus: (line) => readFocusLine(line) !== null,
+};
 
 /** The rows under Study and Focus that end in a session's receipt. It counts nowhere else, nor in code. */
 function receiptRows(lines: readonly string[], id: string): Record<keyof LineParts, number[]> {
@@ -324,7 +329,7 @@ function receiptRows(lines: readonly string[], id: string): Record<keyof LinePar
     const end = heading < 0 ? 0 : findSectionEnd(prose, heading);
     return lines.flatMap((line, index) => {
       const shown = prose.lines[index]!;
-      const isRow = index > heading && index < end && BULLET.test(shown) && shown.endsWith(COMMENT);
+      const isRow = index > heading && index < end && IS_ROW[key](line) && shown.endsWith(COMMENT);
       return isRow && line.endsWith(lineReceipt(id)) ? [index] : [];
     });
   };
@@ -353,9 +358,14 @@ export function clearReceipts(text: string, id: string, { hours, lines }: { hour
   });
 }
 
-/** Tells one state of a note's text from another, without its properties and anyone's receipts. */
+/**
+ * Tells one state of a note's text from another, without its properties and the receipts of anyone's
+ * sessions. One behind anything else got there some other way, so that is another state.
+ */
 export function noteState(text: string): string {
-  const body = text.replace(/^---\r?\n(?:(?!---).*\r?\n)*---/, '').replace(RECEIPTS, '');
+  const lines = text.replace(/^---\r?\n(?:(?!---).*\r?\n)*---/, '').split('\n');
+  const isRow = (line: string): boolean => IS_ROW.study(line) || IS_ROW.focus(line);
+  const body = lines.map((line) => (isRow(line) ? line.replace(RECEIPTS, '') : line)).join('\n');
   let hash = 0x811c9dc5;
   for (let index = 0; index < body.length; index += 1) hash = Math.imul(hash ^ body.charCodeAt(index), 0x01000193);
   return `${body.length}-${hash >>> 0}`;
@@ -394,6 +404,8 @@ export interface PendingSession {
   seen?: string;
   /** The parts that were to have a line by the end of that. Each has to have its receipt. */
   to?: LineParts;
+  /** Someone asked for its other line to be added. This one was there then, and still has to be. */
+  keeps?: keyof LineParts;
   /** Its lines are written, or it is among the lines on this device. */
   isPlaced?: boolean;
   /** Logged earlier. Only its line under Focus is on its way, from this device to the note. */
@@ -430,7 +442,7 @@ function isEntry(saved: unknown): saved is FocusEntry {
 
 /** Every part has to be what it should be, or writing it down could go wrong in ways of its own. */
 function isPending(saved: unknown): saved is PendingSession {
-  const { id, day, entry, hours, from, seen, to, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
+  const { id, day, entry, hours, from, seen, to, keeps, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
   return (
     typeof id === 'string' &&
     /^[\w-]+$/.test(id) &&
@@ -441,6 +453,7 @@ function isPending(saved: unknown): saved is PendingSession {
     (from === undefined || from === null || Number.isFinite(from)) &&
     (seen === undefined || typeof seen === 'string') &&
     (to === undefined || isParts(to)) &&
+    (keeps === undefined || keeps === 'study' || keeps === 'focus') &&
     isFlag(isPlaced) &&
     isFlag(isMoving)
   );
@@ -561,8 +574,8 @@ export function completeTask(
     return isAlike ? [{ index, line, bullet: match[1]! }] : [];
   });
   const found = alike[nth];
-  // Among several that say the same, one that is gone could be any of them.
-  if (!found || alike.length !== twins || (twins > 1 && found.line !== raw)) return { problem: 'gone' };
+  // One that says the same can be another, with a date of its own, also when it is the only one left.
+  if (!found || alike.length !== twins || found.line !== raw) return { problem: 'gone' };
   const { index, line, bullet } = found;
   const ticked = tick(line);
   if (ticked === line) pieces[index * 2] = `${bullet}[x]${line.slice(bullet.length + 3)}`;

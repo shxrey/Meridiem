@@ -49,7 +49,7 @@ export class FocusTimer {
   /** Picks up a session from before a restart. One that ran out meanwhile completes right away. */
   restore(saved: unknown): void {
     const session = readSession(saved);
-    if (session) this.set(session, true);
+    if (session) this.go(session); // It is saved as it is.
   }
 
   start(minutes = this.host.idle().minutes, phase: Phase = 'focus'): void {
@@ -127,6 +127,11 @@ export class FocusTimer {
   /** Changes nothing when that can't be saved, unless it `isSafe` to go on without. */
   private set(session: FocusSession | null, isSafe = false): boolean {
     if (!this.host.save(session) && !isSafe) return false;
+    this.go(session);
+    return true;
+  }
+
+  private go(session: FocusSession | null): void {
     this.stopTicking();
     this.starts += 1;
     this.seen = { wall: Date.now(), awake: performance.now() };
@@ -136,7 +141,6 @@ export class FocusTimer {
     }
     this.shown = '';
     this.tick();
-    return true;
   }
 
   private tick(): void {
