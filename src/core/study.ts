@@ -1,4 +1,4 @@
-import { dayNumber } from './dates';
+import { dayNumber, isDate } from './dates';
 import { COMMENT, readProse } from './prose';
 import { DAY, plainText, readBlock, type TimeSpan } from './schedule';
 import type { LineRole } from './tasks';
@@ -31,7 +31,8 @@ const BOX = /^\s*[-*+] \[(.)\]/u;
 /** Open, in progress, cancelled or put off, whatever else a line has. */
 const UNFINISHED = ' /-<>';
 /** The Tasks plugin only dates what it takes for done, also with a status of someone's own. */
-const DONE_DATE = /✅\uFE0F?\s*\d{4}-|[[(]completion::/u;
+const DONE_DATE =
+  /✅\uFE0F?\s*(\d{4}-\d{2}-\d{2})(?!\d)|\[completion::\s*(\d{4}-\d{2}-\d{2})\s*\]|\(completion::\s*(\d{4}-\d{2}-\d{2})\s*\)/gu;
 const TAGS = /(?:^|\s)#([\p{L}\p{N}\p{M}_/-]*[\p{L}\p{M}_/-][\p{L}\p{N}\p{M}_/-]*)/gu;
 const TAG_RUNS = /(?:^|\s)(?:#[\p{L}\p{N}\p{M}_/-]*[\p{L}\p{M}_/-][\p{L}\p{N}\p{M}_/-]*)+/gu;
 /** `1.5h`, `2 hours`, `90m`, `1h30` or `1h 30m`. */
@@ -90,11 +91,14 @@ function readWords(text: string): string {
   return ` ${(text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map((word) => `${word} `).join('')}`;
 }
 
+const hasDoneDate = (line: string): boolean =>
+  [...line.matchAll(DONE_DATE)].some(([, emoji, square, round]) => isDate(emoji ?? square ?? round));
+
 /** Whether a line has no box, or one that says done. `done` has the statuses that are someone's own. */
 function isDone(line: string, done: string): boolean {
   const status = BOX.exec(line)?.[1];
   if (status === undefined || 'xX'.includes(status)) return true;
-  return !UNFINISHED.includes(status) && (done.includes(status) || DONE_DATE.test(line));
+  return !UNFINISHED.includes(status) && (done.includes(status) || hasDoneDate(line));
 }
 
 /**
@@ -103,8 +107,9 @@ function isDone(line: string, done: string): boolean {
  */
 export function readStudy(raw: string, role: LineRole | null, done = ''): StudyEntry | null {
   const isPlan = role === 'schedule-row';
-  if (!role || !(isPlan || LOGS.includes(role)) || !isDone(raw, done)) return null;
+  if (!role || !(isPlan || LOGS.includes(role))) return null;
   const line = seen(raw.trimStart());
+  if (!isDone(line, done)) return null;
   const subject = readSubject(line);
   const block = isPlan || role === 'study-row' ? readBlock(line) : null;
   if (!subject || (isPlan && !block)) return null;

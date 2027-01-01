@@ -21,8 +21,11 @@ export class DeviceStorage {
     return this.app.loadLocalStorage(`meridiem-${key}`);
   }
 
-  set(key: DeviceKey, value: unknown): void {
-    if (requireApiVersion('1.8.7')) this.app.saveLocalStorage(`meridiem-${key}`, value);
+  /** Says whether that is kept now. Obsidian keeps quiet when there is no space for it, so this looks. */
+  set(key: DeviceKey, value: unknown): boolean {
+    if (!requireApiVersion('1.8.7')) return true;
+    this.app.saveLocalStorage(`meridiem-${key}`, value);
+    return JSON.stringify(this.get(key)) === JSON.stringify(value);
   }
 
   /** Whether this app has a secret storage at all. Without one there is no meal estimator. */

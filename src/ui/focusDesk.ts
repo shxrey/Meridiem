@@ -22,12 +22,21 @@ import {
   type FocusLabel,
   type FocusLog,
   type FocusStatus,
+  type LineParts,
   type OpenTask,
   type PendingSession,
   type TaskPlace,
   type TickProblem,
 } from '../core/focus';
-import { elapsedToHours, newId, readSession, sessionResult, type FocusResult, type TimerSnapshot } from '../core/timer';
+import {
+  elapsedToHours,
+  newId,
+  readSession,
+  sessionResult,
+  type FocusResult,
+  type FocusSession,
+  type TimerSnapshot,
+} from '../core/timer';
 import { NotANumber, type MeridiemUriAction } from '../core/uri';
 import type MeridiemPlugin from '../main';
 import type { IsoDate } from '../types';
@@ -44,6 +53,7 @@ type FocusLink = Extract<MeridiemUriAction, { kind: 'start-focus' | 'log-focus' 
 const placeOf = ({ day, section, nth, twins }: TaskPlace): TaskPlace => ({ day, section, nth, twins });
 const NEW_DAY = 'It’s a new day, so that task is in yesterday’s note now.';
 const CANT_SAVE = 'This device can’t save anything';
+const STAYS = 'Meridiem can’t save on this device, so the timer stays as it was. Free up some space, then try again.';
 const TICK_PROBLEMS: Record<TickProblem, string> = {
   gone: 'That task has changed in today’s note, or there are more like it. Look at the list again.',
   status: 'The Tasks plugin has another status in between, so the task isn’t done yet. Change it in the note.',
@@ -62,8 +72,11 @@ export class FocusDesk {
   private isRestoring = false;
   /** Everything that still has something to write, for when Obsidian closes. */
   private readonly busy = new Set<Promise<void>>();
-  /** The garden is being taken out of the note's care, which counts before it is saved. */
-  private isLeavingNote = false;
+  /**
+   * The last wish about the garden being in the note, until it is saved or can't be. Each is an
+   * object of its own, so an earlier one that is done can't be taken for it.
+   */
+  private wish: { on: boolean } | null = null;
   /** Whether it was said that this device can't save anything. */
   private isFull = false;
   /** What was already asked about sessions that may be in the note, and where. */
@@ -75,7 +88,7 @@ export class FocusDesk {
   constructor(private readonly plugin: MeridiemPlugin) {
     this.timer = new FocusTimer({
       idle: () => ({ phase: this.state.next, minutes: this.minutes() }),
-      save: (session) => void this.store('focus-session', session),
+      save: (session) => this.saveSession(session),
       onTick: (state) => this.tell(state),
       onDue: (result) => result.phase !== 'focus' || this.keep(result, 'completed', this.cycle),
       onComplete: (result) => this.finished(result),
@@ -89,7 +102,7 @@ export class FocusDesk {
     this.cycle = readCycle(device.get('focus-room'), today());
     // Sessions that were on their way into the note when Obsidian closed still go to their own day.
     this.log = readFocusLog(device.get('focus-log'), today(), isInNote ? null : today());
-    if (isInNote) this.moveLines(this.log);
+    if (isInNote) this.moveLines();
     const session = readSession(device.get('focus-session'));
     const ended = session && this.log.pending.find(({ id }) => id === session.id);
     if (ended) {
@@ -124,7 +137,7 @@ export class FocusDesk {
   private store(...[key, value]: Parameters<MeridiemPlugin['device']['set']>): boolean {
     if (this.plugin.unloaded) return false; // Another copy of the plugin can be at it by now.
     try {
-      this.plugin.device.set(key, value);
+      if (!this.plugin.device.set(key, value)) throw new Error(CANT_SAVE);
       this.isFull = false;
       return true;
     } catch (error) {
@@ -135,6 +148,26 @@ export class FocusDesk {
       this.isFull = true;
       return false;
     }
+  }
+
+  /**
+   * Saves the countdown. A pause that there is no space for at least clears what is saved, which
+   * takes none: after a restart that would have gone on running, and been logged.
+   */
+  private saveSession(session: FocusSession | null): boolean {
+    if (this.store('focus-session', session)) return true;
+    if (!session || session.running || !this.store('focus-session', null)) return false;
+    new Notice('Paused, but this device has no space to save that. Keep Obsidian open, or the session is lost.');
+    return true;
+  }
+
+  /** Does what someone pressed, and says so when it couldn't be saved and so didn't happen. */
+  private tried<T>(run: () => T): T {
+    this.isFull = true; // They hear of it here, each time, and not in general as well.
+    const done = run();
+    this.isFull = !done;
+    if (!done) new Notice(STAYS);
+    return done;
   }
 
   /** Nothing about the log changes in memory that isn't saved. */
@@ -171,11 +204,16 @@ export class FocusDesk {
     this.begin('focus', minutes);
   }
 
+  /** Says whether it is paused now. */
+  pause(): boolean {
+    return this.tried(() => this.timer.pause());
+  }
+
   /** The big button in the room: whatever comes next, or a pause in it. */
   press(): void {
     if (this.timer.completeIfDue()) return;
     const { status, phase } = this.timer.getState();
-    if (status === 'running') this.timer.pause();
+    if (status === 'running') this.pause();
     else if (status === 'paused') this.timer.resume();
     else this.begin(phase);
   }
@@ -184,7 +222,8 @@ export class FocusDesk {
     if (this.timer.completeIfDue()) return;
     const { phase } = this.timer.getState();
     if (phase === 'focus') return;
-    this.timer.stop();
+    // One that is only due has nothing to end.
+    if (this.timer.isActive && !this.tried(() => this.timer.stop())) return;
     this.set(afterBreak(this.cycle, phase));
     if (this.plugin.settings.autoStartPhases) this.begin('focus');
   }
@@ -196,16 +235,20 @@ export class FocusDesk {
   }
 
   end(status: 'partial' | 'abandoned'): void {
+    // It can run out while the question is on screen, and is logged in full then.
+    if (this.timer.completeIfDue() || !this.isFocusing) return;
     const label = this.cycle;
-    this.isFull = false; // Someone pressed a button, so they hear of it again.
-    const result = this.timer.stop((ended) => ended.seconds < 60 || this.keep(ended, status, label));
-    // It ran out while the question was on screen, and is logged in full, or it couldn't be saved.
-    if (!result) return;
-    if (result.seconds < 60) {
+    const isShort = this.timer.getState().elapsedSeconds < 60;
+    let isKept = false;
+    const keep = (ended: FocusResult): boolean => (isKept = !isShort && this.keep(ended, status, label));
+    // Time that someone wants to keep isn't let go of before it is safe. What they give up can be.
+    if (!this.tried(() => this.timer.stop(keep, isShort || status === 'abandoned'))) return;
+    if (isShort) {
       this.set({ ...label, last: null });
       new Notice('Less than a minute in, so nothing was logged or planted.');
       return;
     }
+    if (!isKept) new Notice('Session abandoned. This device has no space to save it, so it isn’t in the garden.');
     this.set({ ...afterFocus(label, status, this.plugin.settings), note: '' });
   }
 
@@ -271,20 +314,22 @@ export class FocusDesk {
 
   /** Turns the lines under Focus on or off. Today's sessions so far move into the note. */
   keepInNote(on: boolean): Promise<void> {
+    const mine = { on };
     const change = async (): Promise<void> => {
-      this.isLeavingNote = !on;
+      this.wish = mine;
       try {
         await this.plugin.saveSettings({ logFocusHistory: on });
       } finally {
-        this.isLeavingNote = false;
+        if (this.wish === mine) this.wish = null;
       }
       if (on) await this.flush();
     };
     return this.track(change());
   }
 
+  /** Turning it off counts at once, and turning it on once that is saved. */
   private get isInNote(): boolean {
-    return this.plugin.settings.logFocusHistory && !this.isLeavingNote;
+    return this.plugin.settings.logFocusHistory && this.wish?.on !== false;
   }
 
   /** Asks again about sessions that may be in the note, now that someone is looking. */
@@ -393,7 +438,8 @@ export class FocusDesk {
       // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
       await plugin.whenReady();
       if (plugin.unloaded) return;
-      if (this.isInNote) this.moveLines(this.todaysLog());
+      this.todaysLog();
+      if (this.isInNote) this.moveLines();
       for (const { id } of this.log.pending) await this.write(id);
       plugin.refresh();
       await this.tasks();
@@ -402,13 +448,20 @@ export class FocusDesk {
     return this.track(this.queue);
   }
 
-  /** Puts lines among what waits for the note, where they stay until it has them. */
-  private moveLines({ day, lines, pending }: FocusLog): void {
+  /**
+   * Puts the log's lines among what waits for the note, where they stay until it has them. Should
+   * this device have no space for that, it still has the lines: nothing is written to the note, and
+   * nothing else saved, without all that waits being saved with it.
+   */
+  private moveLines(): void {
+    const { day, lines, pending } = this.log;
     const moving = lines.flatMap((line) => {
       const entry = readFocusLine(line);
       return entry ? [{ id: newId(), day, entry, hours: 0, isMoving: true }] : [];
     });
-    if (moving.length > 0) this.commit({ day, lines: [], pending: [...moving, ...pending] });
+    if (moving.length === 0) return;
+    this.log = { day, lines: [], pending: [...moving, ...pending] };
+    this.store('focus-log', this.log);
   }
 
   private pending(id: string): PendingSession | undefined {
@@ -429,7 +482,7 @@ export class FocusDesk {
   /** Its lines are done. A plant that the note doesn't keep stays here for the day. */
   private place(id: string, { day, entry }: PendingSession, isKept: boolean): boolean {
     const isHere = !isKept && day === this.todaysLog().day;
-    return this.change(id, { isPlaced: true, seen: undefined }, isHere ? [`- ${focusLine(entry)}`] : []);
+    return this.change(id, { isPlaced: true, seen: undefined, to: undefined }, isHere ? [`- ${focusLine(entry)}`] : []);
   }
 
   /**
@@ -445,32 +498,36 @@ export class FocusDesk {
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
     let problem: unknown = null;
     /** Nothing was written now. What an earlier try got done is still to be found out. */
-    const failed = (error: unknown, before: Pick<PendingSession, 'from'> | Pick<PendingSession, 'seen'>): void => {
+    const failed = (error: unknown, before: Pick<PendingSession, 'from'> | Pick<PendingSession, 'seen' | 'to'>): void => {
       if (plugin.unloaded) return;
-      if (error instanceof Unsure) return this.ask(item, 'from' in before, error.held, when);
+      if (error instanceof Unsure) return this.ask(item, 'from' in before, error, when);
       problem = error;
       this.change(id, before); // If this can't be saved either, the next try finds out.
     };
     if (hours > 0) {
       try {
-        const total = await plugin.addFocusHours(item, (from) => this.note(id, { from }));
+        const { total, added } = await plugin.addFocusHours(item, (from) => this.note(id, { from }));
         this.note(id, { hours: 0, from: undefined });
         const what = entry.status === 'completed' ? 'Focus complete' : 'Focus logged';
-        new Notice(`${what}: +${hours} h logged (${total} h ${when}).`);
+        new Notice(
+          added < hours
+            ? `${what}: +${added} h of ${hours} h logged (${total} h ${when}, and a day has no more than 24 h).`
+            : `${what}: +${added} h logged (${total} h ${when}).`,
+        );
       } catch (error) {
         failed(error, { from: item.from });
       }
     }
     if (!item.isPlaced && !plugin.unloaded) {
-      const parts = (): { study: boolean; focus: boolean } => ({
+      const parts = (): LineParts => ({
         study: plugin.settings.sections.study && !item.isMoving,
         focus: this.isInNote,
       });
       try {
-        const isKept = await plugin.notes.logFocus(item, parts, (seen) => this.note(id, { seen }));
+        const isKept = await plugin.notes.logFocus(item, parts, (seen, to) => this.note(id, { seen, to }));
         if (!this.place(id, item, isKept)) throw new Error(CANT_SAVE);
       } catch (error) {
-        failed(error, { seen: item.seen });
+        failed(error, { seen: item.seen, to: item.to });
       }
     }
     if (plugin.unloaded) return;
@@ -503,7 +560,7 @@ export class FocusDesk {
   }
 
   /** The note changed since a step was begun, so only someone who knows it can say if it was done. */
-  private ask({ id, entry, hours }: PendingSession, isHours: boolean, held: number | null, when: string): void {
+  private ask({ id, entry, hours }: PendingSession, isHours: boolean, { held, there }: Unsure, when: string): void {
     const key = `${id} ${isHours ? 'hours' : 'lines'}`;
     if (this.asked.has(key)) return;
     const answer = (isThere: boolean) => (): void => {
@@ -511,24 +568,32 @@ export class FocusDesk {
       if (!now || (isHours ? now.from === undefined : now.seen === undefined)) return; // Answered before.
       this.asked.delete(key);
       if (isHours) this.change(id, isThere ? { hours: 0, from: undefined } : { from: undefined });
-      else if (isThere) this.place(id, now, this.isInNote);
-      else this.change(id, { seen: undefined });
+      else if (isThere) this.place(id, now, now.to?.focus ?? this.isInNote);
+      else this.change(id, { seen: undefined }); // Only what has no receipt is added then.
       void this.flush();
     };
+    const isHalf = there.study || there.focus;
+    const [has, lacks] = there.study ? ['Study', 'Focus'] : ['Focus', 'Study'];
     const question = offer(
       isHours
         ? `Obsidian closed while ${hours} h of focus was being added to deep work, and the note ${when} has changed since. Is it part of the ${held ?? 0} h there?`
-        : `Obsidian closed while a session was being added to the note ${when}, which has changed since. Is it there? ${focusLine(entry)}`,
+        : isHalf
+          ? `Obsidian closed while a session was being added to the note ${when}, which has changed since. Its line under ${has} is there. Add the one under ${lacks} again? ${focusLine(entry)}`
+          : `Obsidian closed while a session was being added to the note ${when}, which has changed since. Is it there? ${focusLine(entry)}`,
       [
-        ['No, add it', answer(false)],
-        ['Yes, it’s there', answer(true)],
+        [isHalf ? 'Add it' : 'No, add it', answer(false)],
+        [isHalf ? 'Leave it' : 'Yes, it’s there', answer(true)],
       ],
     );
     this.asked.set(key, question);
   }
 
+  /** The log, without the lines of an earlier day, unless the note was still to get them. */
   private todaysLog(): FocusLog {
-    if (this.log.day !== today()) this.log = { ...this.log, day: today(), lines: [] };
+    if (this.log.day !== today()) {
+      if (this.plugin.settings.logFocusHistory) this.moveLines();
+      this.log = { ...this.log, day: today(), lines: [] };
+    }
     return this.log;
   }
 }

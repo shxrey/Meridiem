@@ -63,6 +63,9 @@ export function findDate(text: unknown): IsoDate | null {
   return match ? toIso(Number(match[1]), Number(match[2]), Number(match[3])) : null;
 }
 
+/** Whether something is a day that the calendar has, and nothing else. */
+export const isDate = (value: unknown): value is IsoDate => findDate(value) === value && value !== null;
+
 /** The calendar day on the user's own clock. */
 export function localDay(now: Date): IsoDate {
   return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;

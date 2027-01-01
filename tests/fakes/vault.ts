@@ -45,8 +45,8 @@ export function fakeVault(
   const files = new Map<string, { file: TFile; text: string }>();
   const folders = new Set<string>();
   const waiting: (() => void)[] = [];
-  /** What goes wrong from now on, as on a full disk. */
-  const broken = new Set<'photos' | 'notes' | 'device'>();
+  /** What goes wrong from now on. A full `device` can still clear things, and a `locked` one can't. */
+  const broken = new Set<'photos' | 'notes' | 'device' | 'locked'>();
   const listeners = new Map<string, (...args: unknown[]) => void>();
   let ready = false;
   /** Like a real disk, every step takes a moment, so two callers can get in each other's way. */
@@ -121,7 +121,8 @@ export function fakeVault(
     },
     loadLocalStorage: (key: string) => saved[key] ?? null,
     saveLocalStorage: (key: string, value: unknown) => {
-      if (broken.has('device')) throw new Error('The quota has been exceeded.');
+      // Like Obsidian, which doesn't say that there was no space.
+      if (broken.has('locked') || (broken.has('device') && value !== null)) return;
       saved[key] = JSON.parse(JSON.stringify(value));
       onDisk(dump());
     },

@@ -21,10 +21,12 @@ import {
   findByWords,
   findPinned,
   clearReceipts,
+  findReceipts,
   lineReceipt,
   noteState,
   readable,
   readReceipts,
+  writeReceipts,
   type OpenTask,
   readFocusSettings,
   readSoundscape,
@@ -37,7 +39,7 @@ import {
 } from '../src/core/focus';
 import { readSection } from '../src/core/markdown';
 import { extractSectionDetails } from '../src/core/rollover';
-import type { FocusResult } from '../src/core/timer';
+import { elapsedToHours, type FocusResult } from '../src/core/timer';
 
 const MIN = 60_000;
 const settings: FocusSettings = {
@@ -231,27 +233,84 @@ describe('lines about sessions', () => {
     expect(labelText({ task: '', subject: '', note: '#dsa' })).toBe('\\#dsa'); // It would be the subject.
   });
 
+  const ALL = { hours: true, lines: true };
+
   it('puts receipts behind its lines, reads past them, and takes only its own out', () => {
     const both = { study: true, focus: true };
     const [mine, other] = [lineReceipt('a-1'), lineReceipt('b')];
     const note = logFocusLines('---\nmood: 3\n---\n', entry(), both, mine);
     expect(note).toContain('- 50m #dsa Graphs %%focus:a-1%%\n');
+    expect(findReceipts(note, 'a-1')).toEqual(both);
+    expect(findReceipts(note, 'a')).toEqual({ study: false, focus: false });
     expect(readFocusLine(`- ${focusLine(entry())}${mine}`)).toEqual(entry());
     expect(extractSectionDetails(note).study).toEqual(extractSectionDetails(note.replaceAll(mine, '')).study);
-    const two = note.replace('mood: 3', 'mood: 3\nfocusReceipt: a-1 b\nweight: 60').replace(`Graphs${mine}`, `Graphs${mine}${other}`);
+    const two = logFocusLines(note, entry(), both, other).replace('mood: 3', 'mood: 3\nmeridiemReceipt: v1:a-1 v1:b\nweight: 60');
     expect(clearReceipts(two, 'a-1', { hours: false, lines: false })).toBe(two);
-    const cleared = clearReceipts(two, 'a-1', { hours: true, lines: true });
-    expect(cleared).toContain('mood: 3\nfocusReceipt: b\nweight: 60\n');
-    expect(cleared).toContain(`- 50m #dsa Graphs${other}\n`);
-    expect(cleared).not.toContain('a-1');
-    expect(clearReceipts(cleared, 'b', { hours: true, lines: true })).toBe(
-      logFocusLines('---\nmood: 3\nweight: 60\n---\n', entry(), both),
+    const cleared = clearReceipts(two, 'a-1', ALL);
+    expect(cleared).toBe(two.replaceAll(mine, '').replace('v1:a-1 v1:b', 'v1:b'));
+    expect(clearReceipts(cleared, 'b', ALL)).toBe(
+      logFocusLines(logFocusLines('---\nmood: 3\nweight: 60\n---\n', entry(), both), entry(), both),
     );
-    expect(clearReceipts('---\nfocusReceipt:\n---\n', 'a', { hours: true, lines: true })).toBe('---\n---\n');
-    // Only a property counts, not what someone wrote in the note.
-    const text = '---\r\nmood: 3\r\n---\r\nfocusReceipt: a\r\n';
-    expect(clearReceipts(text, 'a', { hours: true, lines: true })).toBe(text);
-    expect([readReceipts('a b'), readReceipts(12), readReceipts(null)]).toEqual([['a', 'b'], ['12'], []]);
+    for (const quote of ['"', "'"]) {
+      expect(clearReceipts(`---\r\nmeridiemReceipt: ${quote}v1:a${quote}\r\n---\r\n`, 'a', ALL)).toBe('---\r\n---\r\n');
+    }
+  });
+
+  it.each([
+    'focusReceipt: ["personal","work"]',
+    'focusReceipt: "Client: Q1/2027"',
+    'focusReceipt: a',
+    'meridiemReceipt: ["a","work"]',
+    'meridiemReceipt:\n  - v1:a',
+    'meridiemReceipt: a',
+    'meridiemReceipt: v1:a for the client',
+    'meridiemReceipt: v1:a\n  and more',
+    'meridiemReceipt: v2:a',
+    'meridiemReceipt:',
+  ])('never touches a property that isn’t its own: %s', (property) => {
+    const note = `---\nmood: 3\n${property}\n---\n`;
+    expect(clearReceipts(note, 'a', ALL)).toBe(note);
+  });
+
+  it('never touches anything outside its rows, whatever that looks like', () => {
+    const mine = lineReceipt('a');
+    const text = [
+      `---\nabout: x${mine}\n---\n# Day${mine}\nmeridiemReceipt: v1:a\n\n## Study`,
+      `\`\`\`md\n- 50m #dsa Graphs${mine}\n\`\`\``,
+      `Prose${mine}\n- It writes${mine} behind a row\n- \`- 50m${mine}\``,
+      `%%\n- 50m #dsa${mine}\n%%\n\n## Focus\n- 09:05 50m${mine}0\n\n## Scratchpad\n- 50m #dsa${mine}\n`,
+    ].join('\n');
+    expect(findReceipts(text, 'a')).toEqual({ study: false, focus: false });
+    expect(clearReceipts(text, 'a', ALL)).toBe(text);
+    const logged = logFocusLines(text, entry(), { study: true, focus: true }, mine);
+    expect(findReceipts(logged, 'a')).toEqual({ study: true, focus: true });
+    expect(clearReceipts(logged, 'a', ALL)).toBe(logFocusLines(text, entry(), { study: true, focus: true }));
+  });
+
+  it('knows which values of its property it wrote', () => {
+    expect(readReceipts(undefined)).toEqual([]);
+    expect(readReceipts(writeReceipts(['a-1', 'b']))).toEqual(['a-1', 'b']);
+    for (const held of [null, '', 12, 'a b', 'v1:a ', ['v1:a'], 'Client: Q1/2027']) expect(readReceipts(held)).toBeNull();
+  });
+
+  it('finds its rows again in any note it writes them to', () => {
+    const parts = ['## Study', '## Focus', '## Notes', '- ', '- 1h #os', '```', '~~~', '%%', '<!--', '-->', '<div>', '', '', '> a', '    x', '- [x] `a', '1. b'];
+    let seed = 7;
+    const next = (): number => (seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 8;
+    for (let round = 0; round < 1500; round += 1) {
+      const note = Array.from({ length: 1 + (next() % 12) }, () => parts[next() % parts.length]).join('\n');
+      const text = labelText({ task: '`a` %% 50% $x$ <b>', subject: '', note: '[[b]] %' });
+      const both = { study: true, focus: true };
+      const logged = logFocusLines(note, entry({ text }), both, lineReceipt('a'));
+      expect(findReceipts(logged, 'a'), note).toEqual(both);
+      expect(clearReceipts(logged, 'a', ALL), note).toBe(logFocusLines(note, entry({ text }), both));
+    }
+  });
+
+  it('reads past a comment in a line', () => {
+    const [line, other] = readSection('## Focus\n- 09:05 50m #dsa Graphs %%later%%\n- 09:05 50m %%a%% #dsa Graphs <!-- b --> BFS\n', 'focus');
+    expect(readFocusLine(line!)).toEqual(entry());
+    expect(readFocusLine(other!)).toEqual(entry({ text: 'Graphs BFS' }));
   });
 
   it('knows the text of a note again, whatever its properties and receipts are', () => {
@@ -333,12 +392,32 @@ describe('lines about sessions', () => {
     ['one line of text', { entry: entry({ text: 'a\n## Focus' }) }],
     ['what deep work was', { from: '1' }],
     ['the state of the note', { seen: {} }],
+    ['the parts it goes to', { to: { study: true } }],
+    ['any parts', { to: null }],
+    ['a day that there is', { day: '2027-02-31' }],
+    ['a day by itself', { day: [DAY] }],
+    ['a time by itself', { entry: entry({ at: ['09:05'] as never }) }],
+    ['the hours of its minutes', { entry: entry({ minutes: 1, planned: 1 }), hours: 24 }],
+    ['all of its hours', { hours: 0.8 }],
     ['a yes or no', { isPlaced: {} }],
     ['a yes or no here, too', { isMoving: 1 }],
   ])('drops a session on the device that has not %s', (_what, damage) => {
     const item = { id: 'a', day: DAY, entry: entry(), hours: 0.85 };
     expect(readFocusLog({ pending: [item] }, DAY).pending).toHaveLength(1);
     expect(readFocusLog({ pending: [null, 'x', { ...item, ...damage }] }, DAY).pending).toEqual([]);
+  });
+
+  it('keeps every length of a session with the hours it comes to', () => {
+    for (let seconds = 60; seconds < 50 * 60; seconds += 1) {
+      const item = { id: 'a', day: DAY, entry: entry({ minutes: Math.floor(seconds / 60), status: 'partial' }), hours: elapsedToHours(seconds) };
+      expect(readFocusLog({ pending: [item] }, DAY).pending).toEqual([item]);
+    }
+  });
+
+  it('asks about a session that an earlier build began to write', () => {
+    const item = { id: 'a', day: DAY, entry: entry(), hours: 0 };
+    const old = { ...item, seen: { study: 0, focus: 0 } };
+    expect(readFocusLog({ pending: [old] }, DAY).pending).toEqual([{ ...item, seen: 'unknown' }]);
   });
 
   it('adds up a garden without the time that was given up', () => {
@@ -422,6 +501,17 @@ describe('ticking a task off', () => {
   it('does not take another task for a pinned one because its words are the same without tags', () => {
     expect(findPinned([task('Email #home')], 'Email #work', task('Email #work'))).toBeNull();
     expect(findByWords([task('Email #home')], 'Email')).toEqual(task('Email #home'));
+  });
+
+  it('does not take one for the other once two that say the same have traded places', () => {
+    const list = (...days: string[]) =>
+      placeTasks(extractSectionDetails(`## To-Do\n${days.map((day) => `- [ ] Gym ➕ ${day}\n`).join('')}`).unchecked, DAY);
+    const [first] = list('2027-01-01', '2027-01-02');
+    expect(findPinned(list('2027-01-01', '2027-01-02'), first!.text, first!)).toEqual(first);
+    expect(findPinned(list('2027-01-02', '2027-01-01'), first!.text, first!)).toBeNull();
+    // One is open and the other is done, and then the other way round.
+    const [only] = list('2027-01-01');
+    expect(findPinned(list('2027-01-02'), only!.text, only!)).toBeNull();
   });
 
   it('takes a number for part of a to-do, and only for a place among the Big 3', () => {

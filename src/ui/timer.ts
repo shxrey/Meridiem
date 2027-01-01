@@ -21,8 +21,8 @@ const SET_BACK_MS = 1000;
 export interface FocusTimerHost {
   /** What would start next, for the time in which nothing is running. */
   idle: () => { phase: Phase; minutes: number };
-  /** Keeps the session on this device, or clears it with `null`. */
-  save: (session: FocusSession | null) => void;
+  /** Keeps the session on this device, or clears it with `null`, and says whether that worked. */
+  save: (session: FocusSession | null) => boolean;
   onTick: (state: TimerSnapshot) => void;
   /**
    * Saves what a session that ran out comes to, and says whether that worked. The session itself is
@@ -49,33 +49,37 @@ export class FocusTimer {
   /** Picks up a session from before a restart. One that ran out meanwhile completes right away. */
   restore(saved: unknown): void {
     const session = readSession(saved);
-    if (session) this.set(session);
+    if (session) this.set(session, true);
   }
 
   start(minutes = this.host.idle().minutes, phase: Phase = 'focus'): void {
     if (this.isDue) return; // It still has to be saved.
-    this.set(startSession(minutes, Date.now(), phase));
-  }
-
-  pause(): void {
-    if (!this.session?.running || this.completeIfDue()) return;
-    this.set(pauseSession(this.session, this.now()));
-  }
-
-  resume(): void {
-    if (this.session && !this.session.running) this.set(resumeSession(this.session, Date.now()));
+    this.set(startSession(minutes, Date.now(), phase), true);
   }
 
   /**
-   * Ends it early and says how far it got, or `null` when there was nothing left to end. `keep` can
-   * save that before the session is cleared. If it couldn't, the session goes on.
+   * Says whether it worked. What is saved would go on running, and be logged after a restart, so
+   * without saving the pause there is none.
    */
-  stop(keep?: (result: FocusResult) => boolean): FocusResult | null {
+  pause(): boolean {
+    if (!this.session?.running || this.completeIfDue()) return true;
+    return this.set(pauseSession(this.session, this.now()));
+  }
+
+  resume(): void {
+    if (this.session && !this.session.running) this.set(resumeSession(this.session, Date.now()), true);
+  }
+
+  /**
+   * Ends it early and says how far it got, or `null` when it didn't end. `keep` can save that first,
+   * and says whether it did. What isn't kept only ends if it `canDrop`, and once it is cleared on
+   * this device too, or a restart would bring it back.
+   */
+  stop(keep?: (result: FocusResult) => boolean, canDrop = !keep): FocusResult | null {
     if (!this.session || this.completeIfDue()) return null;
     const result = sessionResult(this.session, this.now());
-    if (keep?.(result) === false) return null;
-    this.set(null);
-    return result;
+    const isKept = keep?.(result) === true;
+    return (isKept || canDrop) && this.set(null, isKept) ? result : null;
   }
 
   getState(): TimerSnapshot {
@@ -120,17 +124,19 @@ export class FocusTimer {
     return wall;
   }
 
-  private set(session: FocusSession | null): void {
+  /** Changes nothing when that can't be saved, unless it `isSafe` to go on without. */
+  private set(session: FocusSession | null, isSafe = false): boolean {
+    if (!this.host.save(session) && !isSafe) return false;
     this.stopTicking();
     this.starts += 1;
     this.seen = { wall: Date.now(), awake: performance.now() };
     this.session = session;
-    this.host.save(session);
     if (session?.running) {
       this.interval = window.setInterval(() => this.tick(), TICK_INTERVAL_MS);
     }
     this.shown = '';
     this.tick();
+    return true;
   }
 
   private tick(): void {

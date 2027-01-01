@@ -1,10 +1,11 @@
-import { clockTime, localDay } from './dates';
-import { lineEnding, oneLine } from './markdown';
+import { clockTime, isDate, localDay } from './dates';
+import { findSection, findSectionEnd, lineEnding, oneLine } from './markdown';
+import { COMMENT, readProse, withoutComments as withoutMarks } from './prose';
 import { insertBullet, taskKey, type UncheckedTask } from './rollover';
 import { plainText } from './schedule';
 import { NOTE_DASH, bareTask, readSubject, withoutComments, withoutDuration, withoutTags } from './study';
 import { classifyLines } from './tasks';
-import { readMinutes, type FocusResult, type Phase } from './timer';
+import { elapsedToHours, readMinutes, type FocusResult, type Phase } from './timer';
 import type { IsoDate, MeridiemSettings, Soundscape } from '../types';
 
 export type FocusSettings = Pick<
@@ -102,7 +103,6 @@ export const newCycle = (day: IsoDate): FocusCycle => ({
   note: '',
 });
 
-const isDay = (value: unknown): value is IsoDate => /^\d{4}-\d\d-\d\d$/.test(String(value));
 const STATUSES: readonly FocusStatus[] = ['completed', 'partial', 'abandoned'];
 
 /** Reads a saved cycle back. Whatever can't be read starts over. */
@@ -116,7 +116,7 @@ export function readCycle(saved: unknown, today: IsoDate): FocusCycle {
     next: next === 'short' || next === 'long' ? next : 'focus',
     last: STATUSES.find((status) => status === last) ?? null,
     task: text(task),
-    place: place && isDay(place.day) && [place.nth, place.twins].every(Number.isInteger) ? place : null,
+    place: place && isDate(place.day) && [place.nth, place.twins].every(Number.isInteger) ? place : null,
     subject: cleanSubject(text(subject)),
     note: text(note),
   };
@@ -252,13 +252,13 @@ const FOCUS_LINE = /^\s*[-*+] (\d{1,2}):([0-5]\d) (abandoned )?(?:(\d{1,3})\/)?(
 
 /** Reads a line under Focus. Anything else that someone wrote there isn't a session. */
 export function readFocusLine(line: string): FocusEntry | null {
-  const match = FOCUS_LINE.exec(line);
+  const match = FOCUS_LINE.exec(withoutMarks(line.replace(RECEIPTS, '')));
   if (!match) return null;
   const [, hour, minute, left, part, whole, rest] = match;
   const planned = Number(whole);
   const minutes = Number(part ?? whole);
   if (Number(hour) > 23 || planned !== readMinutes(planned) || minutes < 1 || minutes > planned) return null;
-  const text = rest!.replace(RECEIPTS, '').trim();
+  const text = rest!.trim();
   const tag = /^#(\S+)\s*/.exec(text);
   const subject = tag ? cleanSubject(tag[1]!) : '';
   return {
@@ -271,18 +271,22 @@ export function readFocusLine(line: string): FocusEntry | null {
   };
 }
 
-/**
- * What a finished session leaves in the note. Study only takes time that has a subject. A `receipt`
- * goes behind each line.
- */
-export function logFocusLines(
-  text: string,
-  entry: FocusEntry,
-  { study, focus }: { study: boolean; focus: boolean },
-  receipt = '',
-): string {
-  const isStudy = study && entry.subject && entry.status !== 'abandoned';
-  const next = isStudy ? insertBullet(text, 'Study', studyLine(entry) + receipt) : text;
+/** The parts of a note that a session has a line in. */
+export interface LineParts {
+  study: boolean;
+  focus: boolean;
+}
+
+/** Which of them a session goes to. Study only takes time that has a subject. */
+export const partsFor = ({ subject, status }: FocusEntry, { study, focus }: LineParts): LineParts => ({
+  study: study && subject !== '' && status !== 'abandoned',
+  focus,
+});
+
+/** What a finished session leaves in the note. A `receipt` goes behind each line. */
+export function logFocusLines(text: string, entry: FocusEntry, parts: LineParts, receipt = ''): string {
+  const { study, focus } = partsFor(entry, parts);
+  const next = study ? insertBullet(text, 'Study', studyLine(entry) + receipt) : text;
   return focus ? insertBullet(next, 'Focus', focusLine(entry) + receipt) : next;
 }
 
@@ -293,24 +297,60 @@ export function logFocusLines(
  */
 
 /** Next to the hours, in the properties. Several devices can each have a receipt there. */
-export const RECEIPT_KEY = 'focusReceipt';
+export const RECEIPT_KEY = 'meridiemReceipt';
+const HELD = 'v1:[\\w-]+(?: v1:[\\w-]+)*';
+const ALL_HELD = new RegExp(`^${HELD}$`);
+/** The property's line, and only when all of its value is ours. */
+const HELD_LINE = new RegExp(
+  `^(---\\r?\\n(?:(?!---|${RECEIPT_KEY}:).*\\r?\\n)*)${RECEIPT_KEY}: (["']?)(${HELD})\\2(\\r?\\n)(?![ \\t])`,
+);
+export const writeReceipts = (ids: readonly string[]): string => ids.map((id) => `v1:${id}`).join(' ');
+/** The ids in the property, or `null` when it holds something that isn't ours to change. */
+export function readReceipts(held: unknown): string[] | null {
+  if (held === undefined) return [];
+  return typeof held === 'string' && ALL_HELD.test(held) ? held.split(' ').map((one) => one.slice(3)) : null;
+}
+
 /** Behind a line it is a comment, which isn't shown. */
 export const lineReceipt = (id: string): string => ` %%focus:${id}%%`;
 const RECEIPTS = / %%focus:[\w-]+%%/g;
-export const readReceipts = (held: unknown): string[] =>
-  typeof held === 'string' || typeof held === 'number' ? String(held).split(' ').filter(Boolean) : [];
+const BULLET = /^\s*[-*+] /;
+
+/** The rows under Study and Focus that end in a session's receipt. It counts nowhere else, nor in code. */
+function receiptRows(lines: readonly string[], id: string): Record<keyof LineParts, number[]> {
+  const prose = readProse(lines);
+  const rows = (key: keyof LineParts): number[] => {
+    const heading = findSection(prose, key);
+    const end = heading < 0 ? 0 : findSectionEnd(prose, heading);
+    return lines.flatMap((line, index) => {
+      const shown = prose.lines[index]!;
+      const isRow = index > heading && index < end && BULLET.test(shown) && shown.endsWith(COMMENT);
+      return isRow && line.endsWith(lineReceipt(id)) ? [index] : [];
+    });
+  };
+  return { study: rows('study'), focus: rows('focus') };
+}
+
+/** Which of a session's lines are in the note for certain. */
+export function findReceipts(text: string, id: string): LineParts {
+  const { study, focus } = receiptRows(text.split(/\r?\n/), id);
+  return { study: study.length > 0, focus: focus.length > 0 };
+}
 
 /** Takes out the receipts of steps that are done. */
 export function clearReceipts(text: string, id: string, { hours, lines }: { hours: boolean; lines: boolean }): string {
-  const next = lines ? text.replaceAll(lineReceipt(id), '') : text;
+  let next = text;
+  if (lines) {
+    const pieces = text.split(/(\r?\n)/); // line, ending, line, ending, …, line
+    const { study, focus } = receiptRows(pieces.filter((_, index) => index % 2 === 0), id);
+    for (const row of [...study, ...focus]) pieces[row * 2] = pieces[row * 2]!.slice(0, -lineReceipt(id).length);
+    next = pieces.join('');
+  }
   if (!hours) return next;
-  return next.replace(
-    /^(---\r?\n(?:(?!---|focusReceipt:).*\r?\n)*)focusReceipt:(.*)(\r?\n)/,
-    (_all, before: string, held: string, end: string) => {
-      const left = (held.match(/[\w-]+/g) ?? []).filter((other) => other !== id);
-      return left.length > 0 ? `${before}${RECEIPT_KEY}: ${left.join(' ')}${end}` : before;
-    },
-  );
+  return next.replace(HELD_LINE, (_all, before: string, _quote, held: string, end: string) => {
+    const left = readReceipts(held)!.filter((other) => other !== id);
+    return left.length > 0 ? `${before}${RECEIPT_KEY}: ${writeReceipts(left)}${end}` : before;
+  });
 }
 
 /** Tells one state of a note's text from another, without its properties and anyone's receipts. */
@@ -320,13 +360,19 @@ export function noteState(text: string): string {
   for (let index = 0; index < body.length; index += 1) hash = Math.imul(hash ^ body.charCodeAt(index), 0x01000193);
   return `${body.length}-${hash >>> 0}`;
 }
+/** No note is ever in this state, so someone is asked. */
+const UNKNOWN_STATE = 'unknown';
 
 /**
- * A step was begun, there is no receipt, and the note isn't what it was either. Someone may have
- * changed it, here or on another device, before or after the step: only they can tell.
+ * A step was begun, a receipt is missing, and the note isn't what it was either. Someone may have
+ * changed it, here or on another device, before or after the step: only they can tell. `held` is the
+ * deep work there, and `there` has the lines that are in the note.
  */
 export class Unsure extends Error {
-  constructor(readonly held: number | null = null) {
+  constructor(
+    readonly held: number | null = null,
+    readonly there: LineParts = { study: false, focus: false },
+  ) {
     super('The note changed while a session was being written down');
   }
 }
@@ -346,19 +392,29 @@ export interface PendingSession {
   from?: number | null;
   /** The state the note was in when adding lines to it began. */
   seen?: string;
+  /** The parts that were to have a line by the end of that. Each has to have its receipt. */
+  to?: LineParts;
   /** Its lines are written, or it is among the lines on this device. */
   isPlaced?: boolean;
   /** Logged earlier. Only its line under Focus is on its way, from this device to the note. */
   isMoving?: boolean;
 }
 
-const isAmount = (value: unknown): boolean => typeof value === 'number' && value >= 0 && value <= 24;
+/** Whether hours are none, because they were added, or what a session of so many minutes comes to. */
+const isHoursOf = (hours: unknown, minutes: number): boolean =>
+  typeof hours === 'number' &&
+  (hours === 0 || (hours >= elapsedToHours(minutes * 60) && hours <= elapsedToHours(minutes * 60 + 59)));
 const isFlag = (value: unknown): boolean => value === undefined || typeof value === 'boolean';
+const isParts = (value: unknown): boolean => {
+  const { study, focus } = (value ?? {}) as Partial<LineParts>;
+  return typeof study === 'boolean' && typeof focus === 'boolean';
+};
 
 function isEntry(saved: unknown): saved is FocusEntry {
   const { at, minutes, planned, status, subject, text } = (saved ?? {}) as Partial<FocusEntry>;
   return (
-    /^([01]\d|2[0-3]):[0-5]\d$/.test(String(at)) &&
+    typeof at === 'string' &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(at) &&
     planned === readMinutes(planned) &&
     Number.isInteger(minutes) &&
     minutes! >= 1 &&
@@ -374,19 +430,30 @@ function isEntry(saved: unknown): saved is FocusEntry {
 
 /** Every part has to be what it should be, or writing it down could go wrong in ways of its own. */
 function isPending(saved: unknown): saved is PendingSession {
-  const { id, day, entry, hours, from, seen, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
+  const { id, day, entry, hours, from, seen, to, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
   return (
     typeof id === 'string' &&
     /^[\w-]+$/.test(id) &&
-    isDay(day) &&
+    isDate(day) &&
     isEntry(entry) &&
-    isAmount(hours) &&
+    isHoursOf(hours, entry.minutes) &&
     (hours === 0 || (entry.status !== 'abandoned' && isMoving !== true)) &&
     (from === undefined || from === null || Number.isFinite(from)) &&
     (seen === undefined || typeof seen === 'string') &&
+    (to === undefined || isParts(to)) &&
     isFlag(isPlaced) &&
     isFlag(isMoving)
   );
+}
+
+/**
+ * An earlier build kept how many lines like its own a note had, which can't tell whether they were
+ * added. Such a session is asked about.
+ */
+function withState(saved: unknown): unknown {
+  const { seen } = (saved ?? {}) as { seen?: Partial<Record<keyof LineParts, unknown>> | null };
+  const isCount = Number.isInteger(seen?.study) && Number.isInteger(seen?.focus);
+  return isCount ? { ...(saved as object), seen: UNKNOWN_STATE } : saved;
 }
 
 /** Today's sessions while the note doesn't keep them. Yesterday's are gone, unless still `pending`. */
@@ -399,12 +466,13 @@ export interface FocusLog {
 /** Without a `day`, the lines are taken for whatever day they are from. */
 export function readFocusLog(saved: unknown, today: IsoDate, day: IsoDate | null = today): FocusLog {
   const { day: from, lines, pending } = (saved ?? {}) as Partial<FocusLog>;
-  const isKept = isDay(from) && from === (day ?? from) && Array.isArray(lines);
+  const isKept = isDate(from) && from === (day ?? from) && Array.isArray(lines);
   const known = new Set<string>();
   return {
     day: isKept ? from : today,
     lines: isKept ? lines.filter((line) => typeof line === 'string') : [],
     pending: (Array.isArray(pending) ? pending : [])
+      .map(withState)
       .filter(isPending)
       .filter(({ id }) => !known.has(id) && known.add(id)),
   };
@@ -444,7 +512,10 @@ export function placeTasks(tasks: readonly UncheckedTask[], day: IsoDate): OpenT
   return counted.map(({ task, key, nth }) => ({ ...task, day, nth, twins: counts.get(key)! }));
 }
 
-/** The very task that was pinned, or `null` when it isn't where it was, among as many like it. */
+/**
+ * The very task that was pinned, or `null` when it isn't where it was, among as many like it. Two
+ * that say the same can have traded places, and then only their dates tell them apart.
+ */
 export const findPinned = (open: readonly OpenTask[], text: string, place: TaskPlace): OpenTask | null =>
   open.find(
     ({ section, nth, twins, day, text: other }) =>
@@ -452,7 +523,7 @@ export const findPinned = (open: readonly OpenTask[], text: string, place: TaskP
       section === place.section &&
       nth === place.nth &&
       twins === place.twins &&
-      taskKey(other) === taskKey(text),
+      other === text,
   ) ?? null;
 
 /** The task a link means, which only has words to go by. `null` when it could be more than one. */

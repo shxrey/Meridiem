@@ -135,6 +135,16 @@ export function readSettings(saved: unknown): MeridiemSettings {
   return settings;
 }
 
+/** Changes to settings. Each section is a setting of its own, which the others don't go along with. */
+export type SettingsPatch = Partial<Omit<MeridiemSettings, 'sections'>> & {
+  sections?: Partial<MeridiemSettings['sections']>;
+};
+export const patchSettings = (settings: MeridiemSettings, { sections, ...rest }: SettingsPatch): MeridiemSettings => ({
+  ...settings,
+  ...rest,
+  sections: { ...settings.sections, ...sections },
+});
+
 type NumberKey =
   | 'weightGoal'
   | 'stepGoal'
@@ -197,9 +207,9 @@ export class MeridiemSettingTab extends PluginSettingTab {
     this.widgetUriSettings(containerEl);
   }
 
-  private save(change: Partial<MeridiemSettings>): void {
-    Object.assign(this.plugin.settings, change);
-    void this.plugin.saveSettings(change); // Again in its turn, after anything older that still waits.
+  private save(change: SettingsPatch): void {
+    Object.assign(this.plugin.settings, patchSettings(this.plugin.settings, change));
+    void this.plugin.changeSettings(change); // Again in its turn, after anything older that still waits.
   }
 
   private noteSettings(parent: HTMLElement): void {
@@ -266,7 +276,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
           .setDesc(desc)
           .addToggle((toggle) =>
             toggle.setValue(sections[id]).onChange((value) => {
-              this.save({ sections: { ...this.plugin.settings.sections, [id]: value } });
+              this.save({ sections: { [id]: value } });
               this.drawProfiles();
               redraw(box, draw);
               const toggles = box.findAll('.checkbox-container input');
@@ -687,7 +697,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
       .addToggle((control) =>
         control
           .setValue(settings.logFocusHistory)
-          .onChange((value) => void this.plugin.focus.keepInNote(value)),
+          .onChange((value) => void this.plugin.hear(this.plugin.focus.keepInNote(value))),
       );
 
     new Setting(parent).setName('Meals').setHeading();
@@ -801,9 +811,9 @@ export class MeridiemSettingTab extends PluginSettingTab {
             text.inputEl.toggleClass('mr-setting-invalid', !valid);
             if (valid) {
               const { settings } = this.plugin;
-              const change = { [key]: number };
               // The lengths of a focus cycle have limits, and are whole numbers.
-              this.save(nullable ? change : readFocusSettings({ ...settings, ...change }, settings));
+              const read = nullable ? { [key]: number } : readFocusSettings({ ...settings, [key]: number }, settings);
+              this.save({ [key]: read[key as keyof typeof read] });
             }
           });
       });

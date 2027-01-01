@@ -19,7 +19,7 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
 - **Something grows.** Each session grows from a seed into a small pixel tree. If you end one early you can **Keep going**, **Log** the minutes so far, or **Abandon** it, which leaves a withered plant in the garden and logs no time. Click a plant to see its time, length, task and subject.
 - **Today's tasks beside the timer.** Pin an open task from `## Big 3` or `## To-Do`, tick it off, or add a new one, all in your note. With the [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin on, ticking goes through it, so done dates and repeats work.
 - **Logged once.** A finished or logged session adds its hours to `deepWorkHours` on the day it ended. With a `#subject` and the **Study** section on, it also adds a line such as `- 50m #dsa Graphs` there. If you then tick off that same task and it has its own time, such as `1h #dsa Graphs`, the Review counts what was timed and not both. `deepWorkHours` goes in steps of 0.05 h (3 minutes), and a session counts for at least one step. So 50 minutes is 0.85 h there, off by a minute and a half at most, and a one-minute session counts as 3 minutes. The lines and the garden keep the exact minutes.
-- **Safe when Obsidian closes.** A session that can't be written down waits on your device and is finished later, once. While it is being written, the note briefly has a receipt: a `focusReceipt` property and a hidden `%%focus:…%%` at the end of its lines. Both are taken out right after, and only stay behind when Obsidian is cut off at that moment, until it is next opened on that device. If the note was changed in between so that Meridiem can't tell whether the session is in it, it asks you instead of guessing.
+- **Safe when Obsidian closes.** A session that can't be written down waits on your device and is finished later, once. While it is being written, the note briefly has a receipt: a `meridiemReceipt` property and a hidden `%%focus:…%%` at the end of its lines. Both are taken out right after, and only stay behind when Obsidian is cut off at that moment, until it is next opened on that device. If the note was changed in between so that Meridiem can't tell whether the session is in it, it asks you instead of guessing.
 - **Quiet sounds, off by default.** Rain, brown noise or a warm drone while the room is open, and a soft bell at the end of a session. They are made on your device, with no audio files and no downloads.
 - **Softer notes.** Cards, spacing and type are calmer in the daily note, the reviews, the sidebar and the dialogs, in dark and in Light Paper.
 
@@ -242,7 +242,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~282 KB, zero runtime dependencies)
+npm run build      # production main.js (~286 KB, zero runtime dependencies)
 ```
 
 ## License

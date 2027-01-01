@@ -11,12 +11,14 @@ import {
 import {
   clearReceipts,
   completeTask,
+  findReceipts,
   lineReceipt,
   logFocusLines,
   noteState,
+  partsFor,
   placeTasks,
-  readFocusLine,
   Unsure,
+  type LineParts,
   type OpenTask,
   type PendingSession,
   type TickProblem,
@@ -81,6 +83,8 @@ export class DailyNotes {
     private readonly app: App,
     private readonly settings: () => MeridiemSettings,
     private readonly store: FrontmatterStore<TFile>,
+    /** Called when other box marks mean done than before. */
+    private readonly onDoneMarks: () => void = () => undefined,
   ) {}
 
   path(date: IsoDate): string {
@@ -247,15 +251,22 @@ export class DailyNotes {
   }
 
   /** The statuses someone made for done in the Tasks plugin, looked up again after a while. */
-  private readDoneMarks(): Promise<string> {
+  readDoneMarks(): Promise<string> {
     if (!this.marksAreRead || Date.now() >= this.marksAreRead.until) {
+      const look = { until: Date.now() + DONE_FOR_MS, marks: Promise.resolve('') };
       const read = async (): Promise<string> => {
         const saved = await this.tasks()?.loadData?.();
         const statuses = saved?.statusSettings?.customStatuses ?? [];
         const isDone = statuses.filter(({ type }) => type === 'DONE').map(({ symbol }) => symbol);
-        return (this.doneMarks = isDone.filter((symbol) => typeof symbol === 'string').join(''));
+        const marks = isDone.filter((symbol) => typeof symbol === 'string').join('');
+        if (this.marksAreRead !== look) return this.marksAreRead!.marks; // A newer look says more.
+        const isNew = marks !== this.doneMarks;
+        this.doneMarks = marks;
+        if (isNew) this.onDoneMarks();
+        return marks;
       };
-      this.marksAreRead = { until: Date.now() + DONE_FOR_MS, marks: read().catch(() => this.doneMarks) };
+      this.marksAreRead = look;
+      look.marks = read().catch(() => this.doneMarks);
     }
     return this.marksAreRead.marks;
   }
@@ -284,28 +295,34 @@ export class DailyNotes {
   /**
    * Adds a session to the parts of a note that keep it, if there are any, and says whether it is
    * under Focus now. `parts` is asked right before the note changes. `begin` hears the note's state
-   * at that moment, and can still stop it by throwing. Throws `Unsure` when an earlier try, which
-   * left that state as `seen`, may have got through.
+   * at that moment, and which lines there will be, and can still stop it by throwing. A line that
+   * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
+   * and `to`, may have got through: each of its lines answers for itself.
    */
   async logFocus(
-    { id, day, entry, seen }: PendingSession,
-    parts: () => { study: boolean; focus: boolean },
-    begin: (seen: string) => void,
+    { id, day, entry, seen, to }: PendingSession,
+    parts: () => LineParts,
+    begin: (seen: string, to: LineParts) => void,
   ): Promise<boolean> {
-    if (seen === undefined && logFocusLines('', entry, parts()) === '') return false; // So no note either.
-    const receipt = lineReceipt(id);
+    const wanted = (): LineParts => partsFor(entry, parts());
+    const isNew = seen === undefined && to === undefined;
+    if (isNew && !wanted().study && !wanted().focus) return false; // So no note either.
     let isKept = false;
     await this.app.vault.process(await this.ensure(day), (text) => {
-      if (text.includes(receipt)) {
-        isKept = text.split(/\r?\n/).some((line) => line.includes(receipt) && readFocusLine(line));
-        return text;
+      const there = findReceipts(text, id);
+      const now = wanted();
+      if (seen !== undefined) {
+        const due = to ?? now;
+        isKept = there.focus;
+        const isAny = there.study || there.focus;
+        if (isAny && (there.study || !due.study) && (there.focus || !due.focus)) return text;
+        if (seen !== noteState(text)) throw new Unsure(null, there);
       }
-      const to = parts();
-      isKept = to.focus;
-      const state = noteState(text);
-      if (seen !== undefined && seen !== state) throw new Unsure();
-      begin(state);
-      return logFocusLines(text, entry, to, receipt);
+      isKept = there.focus || now.focus;
+      const add = { study: now.study && !there.study, focus: now.focus && !there.focus };
+      if (!add.study && !add.focus) return text;
+      begin(noteState(text), { study: there.study || add.study, focus: isKept });
+      return logFocusLines(text, entry, add, lineReceipt(id));
     });
     return isKept;
   }
@@ -482,9 +499,10 @@ export class DailyNotes {
         if (this.reads.get(file) === read) throw error;
         return null;
       });
-      // A slow read can come in after a newer one, which says more.
+      const done = await this.readDoneMarks();
+      // A slow read can come in after a newer one, which says more. Nothing is awaited after this.
       const latest = this.reads.get(file)!;
-      if (text !== null && latest === read) return this.detailsOf(file, text, await this.readDoneMarks());
+      if (text !== null && latest === read) return this.detailsOf(file, text, done);
       read = latest;
     }
   }

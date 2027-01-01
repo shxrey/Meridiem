@@ -377,7 +377,7 @@ export class MeridiemFocusView extends AlmanacView {
       for (const { name, ...preset } of PRESETS) {
         add(name, !isCustom && name === current, () => {
           this.isCustom = false;
-          void this.plugin.saveSettings(preset).then(() => this.refresh());
+          void this.plugin.changeSettings(preset).then(() => this.refresh());
         });
       }
       add('Custom', isCustom, () => {
@@ -408,7 +408,7 @@ export class MeridiemFocusView extends AlmanacView {
           const next = readFocusSettings({ ...now, [key]: typed }, now);
           input.value = String(next[key]);
           this.isCustom = true;
-          void this.plugin.saveSettings({ [key]: next[key] });
+          void this.plugin.changeSettings({ [key]: next[key] });
         });
       }
     });
@@ -502,7 +502,7 @@ export class MeridiemFocusView extends AlmanacView {
     const sounds = sound.createDiv({ cls: 'mr-segmented', attr: { role: 'group' } });
     nameControl(sounds, 'Sound while you focus');
     for (const { id, name } of SOUNDSCAPES) {
-      this.button(sounds, 'mr-segment', name, () => void this.plugin.saveSettings({ focusSound: id })).setAttribute(
+      this.button(sounds, 'mr-segment', name, () => void this.plugin.changeSettings({ focusSound: id })).setAttribute(
         'aria-pressed',
         String(settings.focusSound === id),
       );
@@ -517,16 +517,16 @@ export class MeridiemFocusView extends AlmanacView {
       button.createSpan({ cls: 'mr-room-knob', attr: { 'aria-hidden': 'true' } });
     };
     toggle('Bell', 'A soft bell when a session or a break ends.', settings.focusChime, () =>
-      void this.plugin.saveSettings({ focusChime: !settings.focusChime }),
+      void this.plugin.changeSettings({ focusChime: !settings.focusChime }),
     );
     toggle('Keep going by itself', 'Breaks and the next session start without a press.', settings.autoStartPhases, () =>
-      void this.plugin.saveSettings({ autoStartPhases: !settings.autoStartPhases }),
+      void this.plugin.changeSettings({ autoStartPhases: !settings.autoStartPhases }),
     );
     toggle(
       'Keep the garden in the note',
       'One line for each session under Focus. Off, the garden stays on this device for the day.',
       settings.logFocusHistory,
-      () => void this.desk.keepInNote(!settings.logFocusHistory),
+      () => void this.plugin.hear(this.desk.keepInNote(!settings.logFocusHistory)),
     );
   }
 

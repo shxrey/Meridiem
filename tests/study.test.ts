@@ -165,6 +165,18 @@ describe('totals', () => {
     }
   });
 
+  it('only goes by a date of completion that is a date, and that can be seen', () => {
+    for (const date of [
+      '[completion::]', '(completion:: soon)', '[completion:: 2027-01-04', '[completion:: 2027-01-04)', '✅ 2027-', '✅ 2027-01',
+      '✅ 2027-02-31', '✅ 2027-01-041', '%% ✅ 2027-01-04 %%', '<!-- [completion:: 2027-01-04] -->', '%% ✅ 2027-01-04', '<!-- ✅ 2027-01-04',
+    ]) {
+      expect(readStudy(`- [w] 1h #dsa Graphs ${date}`, 'todo-row'), date).toBeNull();
+    }
+    for (const date of ['✅ 2027-01-04', '✅\uFE0F 2028-02-29 ^id', '(completion::2027-01-04)', '%% a %% ✅ 2027-01-04', '✅ 2027-02-31 ✅ 2027-01-04']) {
+      expect(readStudy(`- [w] 1h #dsa Graphs ${date}`, 'todo-row'), date).toMatchObject({ subject: 'dsa', minutes: 60 });
+    }
+  });
+
   it('never counts what a comment hides, however many lines it has', () => {
     for (const [open, close] of [['<!--', '-->'], ['%%', '%%']] as const) {
       expect(total(`## Study\n- 1h Draft ${open} #secret\n  2h #secret ${close}\n`)).toEqual([]);
