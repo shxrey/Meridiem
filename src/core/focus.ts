@@ -496,8 +496,8 @@ function withState(saved: unknown): unknown {
 export interface FocusLog {
   day: IsoDate;
   lines: string[];
-  /** The notes that the sessions of those lines were written to, by line. */
-  paths?: Record<string, string>;
+  /** For each of those lines the note that its session was written to, if that is known. */
+  paths?: (string | null)[];
   pending: PendingSession[];
 }
 
@@ -506,11 +506,12 @@ export function readFocusLog(saved: unknown, today: IsoDate, day: IsoDate | null
   const { day: from, lines, paths, pending } = (saved ?? {}) as Partial<FocusLog>;
   const isKept = isDate(from) && from === (day ?? from) && Array.isArray(lines);
   const known = new Set<string>();
-  const homes = Object.entries(paths ?? {}).filter(([line, path]) => isKept && lines.includes(line) && isNotePath(path));
+  const homeOf = (path: unknown): string | null => (isNotePath(path) ? path : null);
+  const kept = (isKept ? lines : []).map((line, i) => ({ line, path: homeOf(paths?.[i]) })).filter(({ line }) => typeof line === 'string');
   return {
     day: isKept ? from : today,
-    lines: isKept ? lines.filter((line) => typeof line === 'string') : [],
-    ...(homes.length > 0 && { paths: Object.fromEntries(homes) }),
+    lines: kept.map(({ line }) => line),
+    ...(kept.some(({ path }) => path) && { paths: kept.map(({ path }) => path) }),
     pending: (Array.isArray(pending) ? pending : [])
       .map(withState)
       .filter(isPending)

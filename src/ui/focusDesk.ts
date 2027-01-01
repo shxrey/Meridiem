@@ -451,10 +451,10 @@ export class FocusDesk {
    */
   private moveLines(): void {
     const { day, lines, paths, pending } = this.log;
-    const moving = lines.flatMap((line) => {
+    const moving = lines.flatMap((line, i) => {
       const entry = readFocusLine(line);
       if (!entry) return [];
-      const home = paths?.[line];
+      const home = paths?.[i];
       // What had hours or a line under Study has a note already. One that was given up had neither.
       const isBlank = !home || entry.status === 'abandoned';
       return [{ id: newId(), day, path: home ?? this.pathFor(day), entry, hours: 0, isMoving: true, isBlank }];
@@ -479,7 +479,7 @@ export class FocusDesk {
     const pending = log.pending.map((item) => (item.id === id ? { ...item, ...change } : item));
     if (!line) return this.commit({ ...log, pending });
     const path = this.pending(id)?.path;
-    const paths = isNotePath(path) ? { ...log.paths, [line]: path } : log.paths;
+    const paths = [...log.lines.map((_, i) => log.paths?.[i] ?? null), isNotePath(path) ? path : null];
     return this.commit({ ...log, lines: [...log.lines, line], paths, pending });
   }
 
@@ -575,14 +575,16 @@ export class FocusDesk {
 
   /** Says that a session has to wait, once until it is answered, and lets someone let go of it. */
   private hold(id: string, problem: string, retry?: () => void): void {
-    const key = `${id} note`;
+    const state = (): string => JSON.stringify(this.pending(id));
+    const key = state(); // One about how it was before says something else.
     if (this.asked.has(key)) return;
     const answer = (run: () => void) => (): void => {
       this.asked.delete(key);
       run();
     };
-    // Not while it is being written.
-    const letGo = (): void => void this.track((this.queue = this.queue.then(() => this.drop(id))));
+    // Not while it is being written, nor when it has got further since: then that is said instead.
+    const drop = (): void => (state() === key ? this.drop(id) : this.remind());
+    const letGo = (): void => void this.track((this.queue = this.queue.then(drop)));
     const again: [string, () => void][] = retry ? [['Try again', answer(retry)]] : [];
     this.asked.set(key, offer(problem, [...again, ['Dismiss', answer(letGo)]]));
   }

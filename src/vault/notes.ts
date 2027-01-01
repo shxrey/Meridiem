@@ -315,7 +315,7 @@ export class DailyNotes {
    * at that moment, and which lines there will be, and can still stop it by throwing. A line that
    * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
    * and `to`, may have got through: each of its lines answers for itself. So does the one that it `keeps`.
-   * It is `null` when no part is to have the session. Then nobody looked at the note.
+   * It is `null` when no part is to have the session, and none of its lines is in the note.
    */
   async logFocus(
     item: PendingSession,
@@ -326,7 +326,7 @@ export class DailyNotes {
     const wanted = (): LineParts => partsFor(entry, parts());
     const isNew = seen === undefined && to === undefined;
     if (isNew && !wanted().study && !wanted().focus) return null;
-    let isKept = false;
+    let isKept: boolean | null = null;
     await this.app.vault.process(await this.ensureFor(item), (text) => {
       const there = findReceipts(text, id);
       const now = wanted();
@@ -338,10 +338,11 @@ export class DailyNotes {
         const isAsItWas = (seen === undefined || seen === noteState(text)) && (!keeps || there[keeps]);
         if (!isAsItWas) throw new Unsure(null, there);
       }
-      isKept = there.focus || now.focus;
-      const add = { study: now.study && !there.study, focus: now.focus && !there.focus };
+      const will = { study: there.study || now.study, focus: there.focus || now.focus };
+      isKept = will.study || will.focus ? will.focus : null;
+      const add = { study: will.study && !there.study, focus: will.focus && !there.focus };
       if (!add.study && !add.focus) return text;
-      begin(noteState(text), { study: there.study || add.study, focus: isKept }, whichIsThere(there));
+      begin(noteState(text), will, whichIsThere(there));
       return logFocusLines(text, entry, add, lineReceipt(id));
     });
     return isKept;

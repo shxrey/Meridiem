@@ -1011,6 +1011,28 @@ describe('the note of a session', () => {
     expect(pending(vault.saved)).toEqual([]);
   });
 
+  it('isn’t missed either when Focus history was turned off right before its line was written', async () => {
+    const vault = await open(JOURNAL, {}, { [OLD]: EMPTY });
+    const { plugin } = vault;
+    vi.spyOn(plugin, 'addFocusHours').mockRejectedValueOnce(new Error('Busy.'));
+    const ensure = plugin.notes.ensureFor.bind(plugin.notes);
+    vi.spyOn(plugin.notes, 'ensureFor').mockImplementationOnce(async (item) => {
+      const file = await ensure(item);
+      await plugin.saveSettings({ logFocusHistory: false });
+      return file;
+    });
+    vault.desk.press();
+    await pass(50);
+    expect(vault.text(OLD)).toBe(EMPTY);
+    expect(pending(vault.saved)).toMatchObject([{ hours: 0.85, isPlaced: true, isBlank: true }]);
+    expect(await vault.desk.garden()).toHaveLength(1);
+    vault.remove(OLD);
+    Notice.button!.fire('click');
+    await settle();
+    expect(vault.text(OLD)).toContain('deepWorkHours: 0.85\n');
+    expect(pending(vault.saved)).toEqual([]);
+  });
+
   it('isn’t missed by a session that was given up and has nothing in it', async () => {
     const vault = await open({ ...JOURNAL, logFocusHistory: false }, {}, {});
     vault.desk.press();
@@ -1093,6 +1115,78 @@ describe('the note of a session', () => {
       Notice.buttons.at(-1)!.fire('click');
       await settle();
       expect([vault.paths(), pending(vault.saved)]).toEqual([[], []]);
+    });
+
+    it('isn’t let go of by a notice from before its line was in it', async () => {
+      const vault = await later();
+      const { desk, plugin } = vault;
+      const text = vault.text(OLD)!;
+      vault.remove(OLD);
+      await plugin.saveSettings(JOURNAL);
+      await desk.flush();
+      const [older] = Notice.buttons.slice(-1);
+      // It is back, gets its line, and is gone again before the receipt is taken out.
+      await vault.add(OLD, text);
+      const clear = plugin.notes.clearReceipts.bind(plugin.notes);
+      let landed = '';
+      vi.spyOn(plugin.notes, 'clearReceipts').mockImplementationOnce((...args) => {
+        landed = vault.text(OLD)!;
+        vault.remove(OLD);
+        return clear(...args);
+      });
+      await desk.flush();
+      expect(landed).toContain('%%focus:');
+      const left = pending(vault.saved);
+      expect(left).toMatchObject([{ isPlaced: true }]);
+      expect(vault.notices.filter(isLeft)).toHaveLength(1);
+      older!.fire('click');
+      await settle();
+      expect(pending(vault.saved)).toEqual(left);
+      expect(vault.notices.filter(isLeft)).toHaveLength(2); // Here is how things stand now.
+      await vault.add(OLD, landed);
+      await desk.flush();
+      expectWhole(vault.text(OLD));
+      expect(pending(vault.saved)).toEqual([]);
+      const said = vault.notices.length;
+      Notice.buttons.at(-1)!.fire('click'); // By now there is nothing to let go of.
+      await settle();
+      expect(vault.notices).toHaveLength(said);
+    });
+
+    it('is the one in the settings if those had no real folder before', async () => {
+      const vault = await open({ ...JOURNAL, logFocusHistory: false, dailyFolder: '../Journal' }, {}, {});
+      vault.desk.update(graphs);
+      vi.spyOn(vault.plugin.notes, 'logFocus').mockResolvedValueOnce(null);
+      vault.desk.press();
+      await pass(50);
+      expect(vault.saved['meridiem-focus-log']).toMatchObject({ lines: [LINE], pending: [{ hours: 0.85 }] });
+      await vault.plugin.saveSettings(JOURNAL);
+      await vault.desk.flush();
+      expect(vault.paths()).toEqual([OLD]);
+      expect(vault.text(OLD)).toContain('deepWorkHours: 0.85\n');
+      expect(count(vault.text(OLD), `${LINE}\n`)).toBe(1);
+      expect(pending(vault.saved)).toEqual([]);
+    });
+
+    it('is its own for each of two sessions that read the same', async () => {
+      const off = { logFocusHistory: false };
+      const vault = await open({ ...JOURNAL, ...off }, {}, { [OLD]: EMPTY });
+      const log = { do: 'log-focus', minutes: '45', subject: 'dsa', task: 'Graphs' };
+      vault.link(log);
+      await settle();
+      await vault.plugin.saveSettings({ ...MOVED, ...off });
+      vault.link(log);
+      await settle();
+      const line = '- 09:15 45m #dsa Graphs';
+      expect(vault.saved['meridiem-focus-log']).toMatchObject({ lines: [line, line], paths: [OLD, MOVED_NOTE], pending: [] });
+      await vault.desk.keepInNote(true);
+      await settle();
+      expect(vault.paths().sort()).toEqual([OLD, MOVED_NOTE].sort());
+      for (const path of [OLD, MOVED_NOTE]) {
+        expect(vault.text(path)).toContain('deepWorkHours: 0.75\n');
+        expect(count(vault.text(path), '- 45m #dsa Graphs\n')).toBe(1);
+        expect(count(vault.text(path), `${line}\n`)).toBe(1);
+      }
     });
 
     it('is the one in the settings for a line that came from an earlier build', async () => {

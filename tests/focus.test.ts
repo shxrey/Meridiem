@@ -444,11 +444,15 @@ describe('lines about sessions', () => {
     for (const change of begun) expect(isBegun({ ...item, ...change })).toBe(true);
   });
 
-  it('keeps the note of a line on the device, if it is one and the line is there', () => {
-    const log = { day: DAY, lines: ['- 09:05 50m', '- 10:05 50m'], pending: [] };
-    const paths = { '- 09:05 50m': 'Daily/a.md', '- 10:05 50m': '../a.md', '- 11:05 50m': 'Daily/a.md' };
-    expect(readFocusLog({ ...log, paths }, DAY)).toEqual({ ...log, paths: { '- 09:05 50m': 'Daily/a.md' } });
-    for (const none of [undefined, null, 4, 'x', ['a.md']]) expect(readFocusLog({ ...log, paths: none }, DAY)).toEqual(log);
+  it('keeps the note of each line on the device, if it is one', () => {
+    const log = { day: DAY, lines: ['- 09:05 50m', '- 09:05 50m', '- 10:05 50m'], pending: [] };
+    const paths = ['Daily/a.md', 'New/a.md', '../a.md', 'Daily/b.md'];
+    const kept = { ...log, paths: ['Daily/a.md', 'New/a.md', null] };
+    expect(readFocusLog({ ...log, paths }, DAY)).toEqual(kept);
+    // One that isn’t a line takes its own path along, and no other.
+    const torn = { ...log, lines: [4, ...log.lines], paths: ['Daily/x.md', ...paths] };
+    expect(readFocusLog(torn, DAY)).toEqual(kept);
+    for (const none of [undefined, null, 4, 'x', [4], { '- 09:05 50m': 'a.md' }]) expect(readFocusLog({ ...log, paths: none }, DAY)).toEqual(log);
     expect(readFocusLog({ ...log, paths }, '2027-01-06')).toEqual({ day: '2027-01-06', lines: [], pending: [] });
   });
 
