@@ -11,8 +11,18 @@ export class TFile {
 
 export class Notice {
   static shown: string[] = [];
-  constructor(message: string) {
-    Notice.shown.push(message);
+  /** The buttons of the last notice that had any, and the first of them. */
+  static buttons: FakeEl[] = [];
+  static get button(): FakeEl | undefined {
+    return Notice.buttons[0];
+  }
+  isHidden = false;
+  constructor(message: string | FakeEl) {
+    if (typeof message !== 'string') Notice.buttons = message.all('button');
+    Notice.shown.push(typeof message === 'string' ? message : message.children[0]!.text);
+  }
+  hide(): void {
+    this.isHidden = true;
   }
 }
 
@@ -36,14 +46,18 @@ export class Plugin {
     const names = ['addClass', 'toggleClass', 'addEventListener', 'setText', 'show', 'hide'];
     return Object.fromEntries(names.map((name) => [name, nothing]));
   }
+  /** What the file has: what was saved last, or what another device put there. */
   loadData(): Promise<unknown> {
-    return Promise.resolve((this.manifest as { settings?: unknown }).settings);
+    const saved = this.data ?? (this.manifest as { settings?: unknown }).settings;
+    return Promise.resolve(structuredClone(saved));
   }
   /** What was saved last, unless saving goes wrong. */
   data: unknown = undefined;
-  saveData(data: unknown): Promise<void> {
+  /** How long saving takes from now on. */
+  delay: () => Promise<void> = () => Promise.resolve();
+  async saveData(data: unknown): Promise<void> {
+    await this.delay();
     this.data = data;
-    return Promise.resolve();
   }
   registerView(): void {}
   registerEditorExtension(): void {}
@@ -68,12 +82,23 @@ export class Component {
   load(): void {}
   unload(): void {}
 }
-export class ItemView {}
 export class MarkdownRenderChild {}
 export class MarkdownView {}
 /** The page that dialogs open in. */
 let page = new FakeDocument();
 export const newPage = (): FakeDocument => (page = new FakeDocument());
+export class ItemView extends Component {
+  readonly contentEl: FakeEl = page.body.createDiv();
+  readonly app: unknown;
+  constructor(readonly leaf: { app: unknown }) {
+    super();
+    this.app = leaf.app;
+  }
+  register(): void {}
+  registerDomEvent(el: FakeEl, type: string, run: (event: FakeEvent) => void): void {
+    el.addEventListener(type, run);
+  }
+}
 export class Modal {
   readonly containerEl: FakeEl = page.body.createDiv({ cls: 'modal-container' });
   readonly modalEl: FakeEl = this.containerEl.createDiv({ cls: 'modal' });

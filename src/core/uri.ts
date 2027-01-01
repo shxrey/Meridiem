@@ -1,4 +1,5 @@
 import { fitField, readDaily, readFinished } from './daily';
+import { cleanSubject } from './focus';
 import { plainNumber } from './metrics';
 import { PRIMARY_HABIT_ID, readMood, sanitizeHabitId } from './habits';
 import { oneLine } from './markdown';
@@ -14,7 +15,14 @@ export type MeridiemUriAction =
   | LogMetric
   | { kind: 'set-habit'; id: string; state: boolean | null }
   | { kind: 'set-mood'; value: MoodValue | null }
-  | { kind: 'start-focus'; minutes: number | null };
+  | ({ kind: 'start-focus'; minutes: number | null } & FocusTarget)
+  | ({ kind: 'log-focus'; minutes: number; status: 'completed' | 'abandoned' } & FocusTarget);
+
+/** What a session is for. Both can be blank. */
+interface FocusTarget {
+  task: string;
+  subject: string;
+}
 
 interface LogMetric {
   kind: 'log-metric';
@@ -36,8 +44,10 @@ const METRIC_FIELDS: readonly NumberField[] = [
   'fatG',
 ];
 
+const BAD_MINUTES = 'Focus minutes must be between 1 and 240.';
+
 /** Everything a link can carry besides the name of what to do. */
-const DETAILS = ['text', 'field', 'value', 'mode', 'id', 'state', 'minutes'];
+const DETAILS = ['text', 'field', 'value', 'mode', 'id', 'state', 'minutes', 'subject', 'task', 'status'];
 
 /**
  * Reads the parameters of an `obsidian://meridiem` link. The verb is called `do` because Obsidian
@@ -93,17 +103,36 @@ export function parseMeridiemUri(
     return { kind: 'set-mood', value: mood };
   }
 
-  if (action === 'start-focus') {
+  if (action === 'start-focus' || action === 'log-focus') {
     const raw = read('minutes');
-    if (raw === '') return { kind: 'start-focus', minutes: null };
-    const parsed = plainNumber(raw);
-    if (parsed === null || parsed < 1 || parsed > 240) {
-      return { error: 'Focus minutes must be between 1 and 240.' };
+    const parsed = raw === '' ? null : plainNumber(raw);
+    if (action === 'log-focus' ? parsed === null : raw !== '' && parsed === null) return { error: BAD_MINUTES };
+    if (parsed !== null && (parsed < 1 || parsed > 240)) return { error: BAD_MINUTES };
+    const subject = cleanSubject(read('subject'));
+    if (!subject && read('subject')) {
+      return { error: `"${read('subject')}" can't be a subject. Use a tag with letters, such as dsa.` };
     }
-    return { kind: 'start-focus', minutes: Math.round(parsed) };
+    const target = { task: oneLine(read('task')), subject };
+    const minutes = parsed && Math.round(parsed);
+    if (action === 'start-focus') return { kind: action, minutes, ...target };
+    const status = read('status').toLowerCase() || 'completed';
+    if (status !== 'completed' && status !== 'abandoned') {
+      return { error: `Unknown status "${status}". Use completed or abandoned.` };
+    }
+    return { kind: action, minutes: minutes!, status, ...target };
   }
 
   return { error: `Unknown Meridiem action "${action}".` };
+}
+
+/** There is something in the property that adding to it would replace. */
+export class NotANumber extends Error {}
+
+/** The number a property holds, or `null` for a blank one. Throws when it holds something else. */
+export function heldNumber(raw: Readonly<Record<string, unknown>>, field: NumberField): number | null {
+  const current = readDaily(raw)[field];
+  if (current === null && (raw[field] ?? '') !== '') throw new NotANumber(`The ${field} property is not a number`);
+  return current;
 }
 
 /**
@@ -115,9 +144,6 @@ export function metricPatch(
   { field, value, mode }: Pick<LogMetric, 'field' | 'value' | 'mode'>,
 ): Record<string, unknown> {
   if (mode === 'set') return { [field]: value };
-  const held = raw[field] ?? '';
-  const current = readDaily(raw)[field];
-  if (current === null && held !== '') throw new Error(`The ${field} property is not a number`);
-  const total = fitField((current ?? 0) + value, field);
+  const total = fitField((heldNumber(raw, field) ?? 0) + value, field);
   return total === null ? {} : { [field]: total };
 }

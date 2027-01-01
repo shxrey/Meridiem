@@ -1,7 +1,7 @@
 {
   "id": "meridiem",
   "name": "Meridiem",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "minAppVersion": "1.5.7",
   "description": "A quiet daily almanac: rotating wallpapers, inline HUD, focus timer, quick capture, rollups, and Year-in-Pixels.",
   "author": "Shrey",

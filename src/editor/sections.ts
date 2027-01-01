@@ -246,7 +246,7 @@ function build(state: EditorState, plugin: MeridiemPlugin): SectionDecorations {
         : role === 'expenses-heading' && sections.expenses
           ? 'expenses-row'
           : null;
-    const total = summed && isFirst ? sectionTotal(summed, rows(summed), currency) : '';
+    const total = summed && isFirst ? sectionTotal(summed, rows(summed), currency, plugin.notes.doneMarks) : '';
     if (total) {
       all.push(Decoration.widget({ widget: new TotalWidget(total), side: 1 }).range(line.to));
     }
@@ -411,7 +411,7 @@ export function decorateReading(
     if (timeline) el.prepend(timeline);
   }
   for (const [role, on] of [['study-row', sections.study], ['expenses-row', sections.expenses]] as const) {
-    const total = on ? sectionTotal(role, rows(role), currency) : '';
+    const total = on ? sectionTotal(role, rows(role), currency, plugin.notes.doneMarks) : '';
     if (total) el.createDiv(totalInfo(total));
   }
   const file = plugin.app.vault.getFileByPath(context.sourcePath);

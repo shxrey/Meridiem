@@ -40,7 +40,8 @@ export interface SectionDetails {
   pictures: Picture[];
 }
 
-export function extractSectionDetails(text: string): SectionDetails {
+/** `done` has the box marks that mean done besides `x`, from the Tasks plugin's settings. */
+export function extractSectionDetails(text: string, done = ''): SectionDetails {
   const lines = text.split(/\r?\n/);
   const roles = classifyLines(lines);
   let big3Done = 0;
@@ -92,7 +93,7 @@ export function extractSectionDetails(text: string): SectionDetails {
     schedule: lines.flatMap((line, index) =>
       roles[index] === 'schedule-row' ? (readBlock(line) ?? []) : [],
     ),
-    study: lines.flatMap((line, index) => readStudy(line, roles[index] ?? null) ?? []),
+    study: lines.flatMap((line, index) => readStudy(line, roles[index] ?? null, done) ?? []),
     journal: journal.filter(({ prompt, text: answer }) => taken.get(prompt.toLowerCase()) !== answer),
     pictures: readPictures(lines).pictures,
   };

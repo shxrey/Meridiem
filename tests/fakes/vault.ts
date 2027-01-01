@@ -4,7 +4,6 @@ import MeridiemPlugin from '../../src/main';
 import type { MeridiemSettings } from '../../src/types';
 import type { AlmanacHost } from '../../src/ui/almanacView';
 import type { CaptureHost } from '../../src/ui/captureModal';
-import type { FocusTimer } from '../../src/ui/timer';
 import { Notice, TFile, type Plugin } from './obsidian';
 
 type Values = Record<string, unknown>;
@@ -37,16 +36,22 @@ const writeValues = (text: string, before: Values, after: Values): string => {
  * Enough of a vault to run the whole plugin: files, properties, and a layout that gets ready.
  * Without settings it is a vault that never had any.
  */
-export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved: Values = {}) {
+export function fakeVault(
+  settings: Partial<MeridiemSettings> | null = {},
+  saved: Values = {},
+  /** Called whenever something reaches the disk, which is when everything can also end. */
+  onDisk: (files: Record<string, string>) => void = () => undefined,
+) {
   const files = new Map<string, { file: TFile; text: string }>();
   const folders = new Set<string>();
   const waiting: (() => void)[] = [];
-  /** What goes wrong from now on, as on a full disk. */
-  const broken = new Set<'photos' | 'notes'>();
+  /** What goes wrong from now on. A full `device` can still clear things, and a `locked` one can't. */
+  const broken = new Set<'photos' | 'notes' | 'device' | 'locked'>();
   const listeners = new Map<string, (...args: unknown[]) => void>();
   let ready = false;
   /** Like a real disk, every step takes a moment, so two callers can get in each other's way. */
   const moment = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
+  const dump = () => Object.fromEntries([...files].map(([path, { text }]) => [path, text]));
   const at = (file: TFile) => files.get(file.path)!;
   const process = async (file: TFile, change: (text: string) => string): Promise<string> => {
     await moment();
@@ -54,7 +59,12 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
     const entry = at(file);
     entry.text = change(entry.text);
     file.stat = { mtime: file.stat.mtime + 1 };
+    onDisk(dump());
     return entry.text;
+  };
+  const read = async (file: TFile): Promise<string> => {
+    await moment();
+    return at(file).text;
   };
   const create = async (path: string, text: string): Promise<TFile> => {
     await moment();
@@ -82,10 +92,8 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
       createFolder: async (path: string) => void folders.add(path),
       getMarkdownFiles: () =>
         [...files.values()].map(({ file }) => file).filter(({ path }) => path.endsWith('.md')),
-      cachedRead: async (file: TFile) => {
-        await moment();
-        return at(file).text;
-      },
+      read,
+      cachedRead: read,
     },
     fileManager: {
       getAvailablePathForAttachment: (name: string) => Promise.resolve(`Attachments/${name}`),
@@ -99,6 +107,9 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
     },
     metadataCache: { on, getFileCache: (file: TFile) => ({ frontmatter: readValues(at(file).text) }) },
     workspace: {
+      get layoutReady() {
+        return ready;
+      },
       on,
       containerEl: { doc: {} },
       iterateAllLeaves: () => undefined,
@@ -109,7 +120,12 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
       onLayoutReady: (run: () => void) => void (ready ? run() : waiting.push(run)),
     },
     loadLocalStorage: (key: string) => saved[key] ?? null,
-    saveLocalStorage: (key: string, value: unknown) => void (saved[key] = value),
+    saveLocalStorage: (key: string, value: unknown) => {
+      // Like Obsidian, which doesn't say that there was no space.
+      if (broken.has('locked') || (broken.has('device') && value !== null)) return;
+      saved[key] = JSON.parse(JSON.stringify(value));
+      onDisk(dump());
+    },
   };
   Notice.shown = [];
   const plugin = new MeridiemPlugin(app as unknown as App, { version: '0', id: 'm', settings } as never);
@@ -120,7 +136,7 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
     broken,
     paths: () => [...files.keys()],
     notices: Notice.shown,
-    timer: () => (plugin as unknown as { timer: FocusTimer }).timer,
+    timer: () => plugin.focus.timer,
     /** What the Review and the sidebar are given to work with. */
     host: (plugin as unknown as { buildAlmanacHost: () => AlmanacHost }).buildAlmanacHost(),
     /** What Quick capture saves with. */
@@ -138,6 +154,13 @@ export function fakeVault(settings: Partial<MeridiemSettings> | null = {}, saved
       for (const run of waiting.splice(0)) run();
     },
     add: create,
+    remove: (path: string) => files.delete(path),
+    /** What Obsidian waits for before it closes. */
+    quit: () => {
+      const waits: Promise<unknown>[] = [];
+      listeners.get('quit')!({ addPromise: (promise: Promise<unknown>) => waits.push(promise) });
+      return Promise.all(waits);
+    },
     text: (path: string) => files.get(path)?.text,
     /** What Obsidian says when a file changes on disk. */
     touch: (path: string) => listeners.get('modify')!(files.get(path)!.file),

@@ -4,21 +4,16 @@ import { addDays, clockTime, formatDate, localDay } from './core/dates';
 import { chooseBackend } from './core/estimate';
 import { toCsv, toJson } from './core/export';
 import { PRIMARY_HABIT_ID, buildHabitPatch, cycleHabit, moodLabel } from './core/habits';
+import { RECEIPT_KEY, Unsure, readReceipts, writeReceipts, type LineParts, type PendingSession } from './core/focus';
 import { formatNumber } from './core/metrics';
 import { addMealToDaily, loggedTotals } from './core/nutrition';
 import { hasEntry, periodRange, periodSlug, type DayRecord } from './core/rollups';
-import {
-  addDeepWork,
-  elapsedToHours,
-  formatCountdown,
-  type FocusResult,
-  type TimerSnapshot,
-} from './core/timer';
-import { metricPatch, parseMeridiemUri } from './core/uri';
+import { addDeepWork, createTimerState, formatCountdown, type TimerSnapshot } from './core/timer';
+import { heldNumber, metricPatch, parseMeridiemUri } from './core/uri';
 import { enterKeymap } from './editor/keymap';
 import { decorateReading, foldParts, nudgeEditor, sectionDecorations } from './editor/sections';
 import { profileSettings } from './core/profiles';
-import { DEFAULT_SETTINGS, MeridiemSettingTab, readSettings } from './settings';
+import { DEFAULT_SETTINGS, MeridiemSettingTab, patchSettings, readSettings, type SettingsPatch } from './settings';
 import type { IsoDate, MeridiemSettings, ReviewPeriod } from './types';
 import { AlmanacView, type AlmanacHost } from './ui/almanacView';
 import { Wallpapers } from './ui/banner';
@@ -26,6 +21,8 @@ import { QuickCaptureModal, type CaptureHost, type CaptureTab } from './ui/captu
 import { CheckinPanel, type TimerControls } from './ui/checkin';
 import { applyPalette } from './ui/dom';
 import { keepShortcutsOut } from './ui/fieldKeys';
+import { FocusDesk } from './ui/focusDesk';
+import { FOCUS_VIEW_TYPE, MeridiemFocusView } from './ui/focusView';
 import { NoteHeader } from './ui/header';
 import { Journals } from './ui/journals';
 import type { FieldActions } from './ui/hud';
@@ -34,12 +31,14 @@ import { Photos } from './ui/photos';
 import { MeridiemReviewView, REVIEW_VIEW_TYPE, type ReviewState } from './ui/reviewView';
 import { SetupModal, type SetupHost } from './ui/setupModal';
 import { MeridiemSidebarView, SIDEBAR_VIEW_TYPE } from './ui/sidebarView';
-import { FocusTimer } from './ui/timer';
 import { DeviceStorage } from './vault/device';
 import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
 
 const DIALOG_CHECK_MS = 400;
+
+/** The settings file is there, and nobody can say what is in it. So nothing may be written over it. */
+class Unreadable extends Error {}
 
 export default class MeridiemPlugin extends Plugin {
   override settings: MeridiemSettings = { ...DEFAULT_SETTINGS };
@@ -48,14 +47,14 @@ export default class MeridiemPlugin extends Plugin {
   device!: DeviceStorage;
   photos!: Photos;
   journals!: Journals;
+  focus!: FocusDesk;
   private store!: FrontmatterStore<TFile>;
-  private timer!: FocusTimer;
   private statusEl: HTMLElement | null = null;
   private readonly headers = new Map<MarkdownView, NoteHeader>();
   private readonly checkins = new Map<HTMLElement, { panel: CheckinPanel; file: TFile }>();
   private syncFrame = 0;
   /** Saves and settings reloads can still finish after the plugin is turned off. */
-  private unloaded = false;
+  unloaded = false;
   private today: IsoDate = localDay(new Date());
   /** What `checkPlans` last saw. */
   private study = '';
@@ -64,10 +63,20 @@ export default class MeridiemPlugin extends Plugin {
   private pluginDir = '';
   /** Whether there were no settings yet, which a new install and one nobody ever changed have in common. */
   private hasNoSettings = false;
+  /** Settings are saved one after another, each on top of the one before. */
+  private saveChain: Promise<void> = Promise.resolve();
+  /** Changes to the settings that aren't saved yet, or are on their way. */
+  private readonly unsaved = new Set<SettingsPatch>();
+  /** What the settings file has, as far as this device knows. */
+  committed = readSettings(null);
+  /** What it is to have, while that is being saved. */
+  private draft: MeridiemSettings | null = null;
+  /** Whether these are someone's own. Until then sessions stay on the device: their note can be elsewhere. */
+  isRead = false;
   /** A year of notes is too much to look through on every keystroke. */
   private readonly refreshViews = debounce(
     () => {
-      for (const type of [REVIEW_VIEW_TYPE, SIDEBAR_VIEW_TYPE]) {
+      for (const type of [REVIEW_VIEW_TYPE, SIDEBAR_VIEW_TYPE, FOCUS_VIEW_TYPE]) {
         for (const { view } of this.app.workspace.getLeavesOfType(type)) {
           if (view instanceof AlmanacView) void view.refresh();
         }
@@ -80,30 +89,32 @@ export default class MeridiemPlugin extends Plugin {
   override async onload(): Promise<void> {
     this.device = new DeviceStorage(this.app);
     this.pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
-    await this.loadSettings();
+    try {
+      await this.takeSettings(await this.readFile());
+      this.isRead = true;
+    } catch (error) {
+      this.settingsFailed(error); // They are the standard ones until the file can be read.
+    }
     const settings = (): MeridiemSettings => this.settings;
 
     this.store = new FrontmatterStore<TFile>({
       write: (file, change) => this.app.fileManager.processFrontMatter(file, change),
       onError: (file, error) => this.saveFailed(file, error),
     });
-    this.notes = new DailyNotes(this.app, settings, this.store);
+    this.notes = new DailyNotes(this.app, settings, () => this.committed, this.store, () => this.redrawSections());
     this.photos = new Photos(this);
     this.journals = new Journals(this);
     this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, this.pluginDir);
 
-    this.timer = new FocusTimer({
-      defaultMinutes: () => this.settings.defaultFocusMinutes,
-      save: (session) => this.device.set('focus-session', session),
-      onTick: (state) => this.onTimerTick(state),
-      onComplete: (result) => void this.logFocus(result),
-    });
+    this.focus = new FocusDesk(this);
+    this.focus.watch((state) => this.onTimerTick(state));
     // Before anything else can start a session, which would overwrite the saved one.
-    this.timer.restore(this.device.get('focus-session'));
+    this.focus.restore();
 
     const almanacHost = this.buildAlmanacHost();
     this.registerView(REVIEW_VIEW_TYPE, (leaf) => new MeridiemReviewView(leaf, almanacHost));
     this.registerView(SIDEBAR_VIEW_TYPE, (leaf) => new MeridiemSidebarView(leaf, almanacHost));
+    this.registerView(FOCUS_VIEW_TYPE, (leaf) => new MeridiemFocusView(leaf, almanacHost, this));
 
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass('mr-status-item');
@@ -135,7 +146,7 @@ export default class MeridiemPlugin extends Plugin {
     this.unloaded = true;
     window.cancelAnimationFrame(this.syncFrame);
     this.refreshViews.cancel();
-    this.timer.destroy();
+    this.focus.destroy();
     this.closeModal();
     void this.store.flushAll();
     for (const view of [...this.headers.keys()]) this.removeHeader(view);
@@ -147,25 +158,38 @@ export default class MeridiemPlugin extends Plugin {
 
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
-    await this.loadSettings();
+    // Read at once: a save that is on its way has the old settings in it, and can land on these.
+    const external = this.readFile();
+    external.catch(() => undefined); // That is heard below, once it has its turn.
+    const mine = [...this.unsaved];
+    try {
+      await this.inTurn(async () => {
+        // A file that is being written can't be read for a moment.
+        const saved = await external.catch(() => this.readFile());
+        // With nothing of its own to add, this device goes by what the file has by now.
+        if (mine.length === 0) await this.takeSettings(await this.readFile());
+        else if (saved) await this.merge(saved, mine);
+      });
+    } catch (error) {
+      this.settingsFailed(error);
+    }
     if (this.modal instanceof SetupModal) {
       // Settings from another device came in: this isn't a new vault after all.
       if (this.modal.isFirstRun) this.closeModal();
       else this.modal.refresh();
     }
-    this.redrawSections();
-    this.sync();
-    await this.repaint();
+    await this.showSettings();
   }
 
-  /** What the settings change about how a note's sections are drawn. */
+  /** What changes how a note's sections are drawn: settings, and which box marks mean done. */
   sectionLook(): string {
     const { sections, currency } = this.settings;
-    return JSON.stringify([sections, currency]);
+    return JSON.stringify([sections, currency, this.notes.doneMarks]);
   }
 
   /** Brings open notes in line after a section was turned on or off. */
   private redrawSections(): void {
+    if (this.unloaded) return;
     const look = this.sectionLook();
     if (look === this.drawnLook) return;
     this.drawnLook = look;
@@ -188,14 +212,135 @@ export default class MeridiemPlugin extends Plugin {
     }
   }
 
-  /** Changes given here only count once they are saved, so none of them can be left half done. */
-  async saveSettings(changes: Partial<MeridiemSettings> = {}): Promise<void> {
-    await this.saveData({ ...this.settings, ...changes });
-    Object.assign(this.settings, changes);
-    this.hasNoSettings = false;
+  /**
+   * Changes given here only count once they are saved, so none of them can be left half done. They go
+   * on top of what the file has by then, which can be more than this device knows of.
+   */
+  async saveSettings(changes: SettingsPatch): Promise<void> {
+    const mine = { ...changes };
+    this.unsaved.add(mine);
+    try {
+      await this.inTurn(async () => {
+        try {
+          await this.merge(await this.readFile(), [mine]);
+        } catch (error) {
+          // Nor are they to go on top of what another device saved meanwhile.
+          for (const key of Object.keys(mine)) delete mine[key as keyof SettingsPatch];
+          throw error;
+        } finally {
+          this.unsaved.delete(mine);
+          this.recompute();
+        }
+      });
+    } finally {
+      await this.showSettings();
+    }
+  }
+
+  /**
+   * Saves changes on top of what the file had. Until the file has both, neither counts as saved: it
+   * can still go wrong, and then the file says what does.
+   */
+  private async merge(saved: object | null, changes: readonly SettingsPatch[]): Promise<void> {
+    this.moveOldKey(saved);
+    this.draft = changes.reduce(patchSettings, saved ? readSettings(saved) : this.committed);
+    this.recompute();
+    try {
+      await this.saveData(this.draft);
+      this.committed = this.draft;
+      this.hasNoSettings = false;
+      this.known();
+    } catch (error) {
+      const now = await this.readFile().catch(() => null);
+      if (now) {
+        this.committed = readSettings(now);
+        this.known();
+      }
+      throw error;
+    } finally {
+      this.draft = null;
+      this.recompute();
+    }
+  }
+
+  /** For what someone changes with a switch or in a field: they hear of it when it can't be saved. */
+  changeSettings(changes: SettingsPatch): Promise<void> {
+    return this.hear(this.saveSettings(changes));
+  }
+
+  hear(saving: Promise<void>): Promise<void> {
+    return saving.catch((error) => this.settingsFailed(error));
+  }
+
+  private settingsFailed(error: unknown): void {
+    console.error('Meridiem: could not read or save the settings', error);
+    new Notice(
+      error instanceof Unreadable
+        ? 'Meridiem can’t read its settings in data.json. It leaves that file as it is, so no change to a setting is saved. Restore the file, or delete it to start over.' +
+            (this.isRead ? '' : ' Focus sessions wait on this device until then.')
+        : 'Meridiem couldn’t save that setting. Try again.',
+    );
+  }
+
+  /**
+   * What counts now is always the file's settings with every change on top that still waits for its
+   * turn. This works that out again, so a change that failed leaves nothing behind.
+   */
+  private recompute(): void {
+    Object.assign(this.settings, [...this.unsaved].reduce(patchSettings, this.draft ?? this.committed));
+  }
+
+  /** The parts of a note that sessions go to: only what is saved as on, and isn't being turned off. */
+  get sessionParts(): LineParts {
+    const all: SettingsPatch[] = [this.committed, this.draft ?? {}, ...this.unsaved];
+    return {
+      study: all.every(({ sections }) => sections?.study !== false),
+      focus: all.every(({ logFocusHistory }) => logFocusHistory !== false),
+    };
+  }
+
+  /** What waited for the settings can go on. */
+  private known(): void {
+    if (this.isRead) return;
+    this.isRead = true;
+    void this.focus.flush();
+  }
+
+  /** Tries again to read settings that couldn't be read at the start, and says whether they are known. */
+  async knowSettings(): Promise<boolean> {
+    if (this.isRead) return true;
+    try {
+      await this.inTurn(async () => {
+        const saved = await this.readFile();
+        if (saved) await this.takeSettings(saved);
+      });
+      await this.showSettings();
+    } catch {
+      // It was said at the start, and is tried again with the next session.
+    }
+    return this.isRead;
+  }
+
+  private async showSettings(): Promise<void> {
     this.redrawSections();
     this.sync();
     await this.repaint();
+  }
+
+  /** The settings file, or `null` when there is none. Throws for one that is there but can't be read. */
+  private async readFile(): Promise<object | null> {
+    const saved: unknown = await this.loadData().catch((error: unknown) => {
+      throw new Unreadable(String(error));
+    });
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    if (await this.app.vault.adapter.exists(`${this.pluginDir}/data.json`)) throw new Unreadable();
+    return null;
+  }
+
+  private inTurn(run: () => Promise<void>): Promise<void> {
+    const done = this.saveChain.then(run);
+    this.saveChain = done.catch(() => undefined);
+    return done;
   }
 
   /** Reloads wallpapers and accents in every open daily note. */
@@ -225,6 +370,15 @@ export default class MeridiemPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
     // Revealing alone leaves the keyboard, and the next day opened, in the tab behind it.
     this.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }
+
+  async openFocusRoom(): Promise<void> {
+    const { workspace } = this.app;
+    const existing = workspace.getLeavesOfType(FOCUS_VIEW_TYPE)[0];
+    const leaf = existing ?? workspace.getLeaf('tab');
+    if (!existing) await leaf.setViewState({ type: FOCUS_VIEW_TYPE, active: true });
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   async openSidebar(): Promise<void> {
@@ -337,16 +491,7 @@ export default class MeridiemPlugin extends Plugin {
         this.refresh();
         return saved;
       },
-      savePresets: async (presets) => {
-        const before = this.settings.mealPresets;
-        this.settings.mealPresets = presets;
-        try {
-          await this.saveSettings();
-        } catch (error) {
-          this.settings.mealPresets = before;
-          throw error;
-        }
-      },
+      savePresets: (presets) => this.saveSettings({ mealPresets: presets }),
     };
     this.openModal(new MealModal(this.app, host));
   }
@@ -460,19 +605,29 @@ export default class MeridiemPlugin extends Plugin {
           return;
         }
         case 'start-focus': {
-          this.timer.completeIfDue();
-          // Starting over would throw away focus that hasn't been logged yet.
-          const { status, remainingSeconds } = this.timer.getState();
-          if (status === 'idle') {
-            this.timer.start(action.minutes ?? undefined);
-            new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
+          const { focus } = this;
+          const { timer } = focus;
+          timer.completeIfDue();
+          // Starting over would throw away focus that hasn't been logged yet. A break can go.
+          if (!focus.isFocusing) {
+            const hasStarted = await focus.startFrom(action);
+            if (this.unloaded) return;
+            new Notice(
+              hasStarted
+                ? `Focus timer started (${timer.getState().durationSeconds / 60} min).`
+                : 'The timer changed while that link was opening, so it was left as it is.',
+            );
             return;
           }
-          this.timer.resume();
+          const { status, remainingSeconds } = timer.getState();
+          timer.resume();
           const verb = status === 'paused' ? 'resumed' : 'is already running';
           new Notice(`Focus timer ${verb} (${formatCountdown(remainingSeconds)} left).`);
           return;
         }
+        case 'log-focus':
+          await this.focus.logElsewhere(action);
+          return;
       }
     } catch (error) {
       console.error('Meridiem: URI action failed', action, error);
@@ -492,15 +647,14 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   mountCheckin(file: TFile): HTMLElement {
+    const { focus } = this;
     const controls: TimerControls = {
-      getState: () => this.timer.getState(),
-      start: () => this.timer.start(),
-      pause: () => this.timer.pause(),
-      resume: () => this.timer.resume(),
-      finishEarly: () => {
-        if (!this.timer.finishEarly()) new Notice('Less than a minute, so nothing was logged.');
-      },
-      cancel: () => this.timer.cancel(),
+      getState: () => this.checkinTimer(),
+      start: () => focus.startFocus(),
+      pause: () => focus.pause(),
+      resume: () => focus.timer.resume(),
+      end: () => (focus.isFocusing ? focus.confirmEnd() : focus.skipBreak()),
+      openRoom: () => void this.openFocusRoom(),
     };
     const panel = new CheckinPanel(createFragment(), this.actionsFor(file), controls);
     panel.update(this.notes.read(file), this.settings);
@@ -512,22 +666,31 @@ export default class MeridiemPlugin extends Plugin {
     this.checkins.delete(el);
   }
 
-  private whenReady(): Promise<void> {
+  /** The check-in and the command only ever start focus. A break that is due waits in the focus room. */
+  private checkinTimer(state = this.focus.timer.getState()): TimerSnapshot {
+    return state.status === 'idle' ? createTimerState(this.settings.defaultFocusMinutes) : state;
+  }
+
+  /** Resolves once the vault knows its files. */
+  whenReady(): Promise<void> {
     return new Promise((resolve) => this.app.workspace.onLayoutReady(resolve));
   }
 
-  private async loadSettings(): Promise<void> {
-    const saved: unknown = await this.loadData();
-    // A file that can't be read, or not yet, also comes back as nothing.
-    this.hasNoSettings = !saved && !(await this.app.vault.adapter.exists(`${this.pluginDir}/data.json`));
-    this.settings = readSettings(saved);
+  private async takeSettings(saved: object | null): Promise<void> {
+    this.hasNoSettings = !saved;
+    this.committed = readSettings(saved);
+    this.recompute();
+    if (saved && this.focus) this.known(); // At the start nothing waits yet.
+    if (this.moveOldKey(saved)) await this.saveData(this.committed);
+  }
+
+  /** An early build kept the key in this file, which sync services copy around. Says if it was there. */
+  private moveOldKey(saved: object | null): boolean {
     const oldKey = (saved as { geminiApiKey?: unknown } | null)?.geminiApiKey;
-    if (oldKey === undefined) return;
-    // An early build kept the key in this file, which sync services copy around. Move it out.
     if (typeof oldKey === 'string' && oldKey !== '' && this.device.geminiKey === '') {
       this.device.setGeminiKey(oldKey);
     }
-    await this.saveData(this.settings);
+    return oldKey !== undefined;
   }
 
   private buildAlmanacHost(): AlmanacHost {
@@ -538,6 +701,7 @@ export default class MeridiemPlugin extends Plugin {
       loadRange: (dates) => this.notes.loadRange(dates),
       getStreak: (date) => this.notes.streak(date),
       openCapture: () => this.openCapture('todo'),
+      openFocusRoom: () => this.openFocusRoom(),
       openReview: (period, anchor) => this.openReview(period, anchor),
       saveSnapshot: async (summary) => {
         try {
@@ -630,31 +794,44 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private onTimerTick(state: TimerSnapshot): void {
-    for (const { panel } of this.checkins.values()) panel.updateTimer(state);
+    for (const { panel } of this.checkins.values()) panel.updateTimer(this.checkinTimer(state));
     this.updateStatusBar(state);
   }
 
-  /** Adds focused time to the day it ended on, which after a night's sleep isn't today. */
-  private async logFocus({ seconds, endedAt }: FocusResult): Promise<void> {
-    const hours = elapsedToHours(seconds);
-    const day = localDay(new Date(endedAt));
-    try {
-      // A session that ran out while Obsidian was closed is logged as soon as its note can be found.
-      await this.whenReady();
-      const file = await this.notes.ensure(day);
-      const { deepWorkHours } = await this.store.amend(file, (now) => ({
-        deepWorkHours: addDeepWork(readDaily(now).deepWorkHours, hours),
-      }));
-      this.refresh();
-      const when = day === localDay(new Date()) ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
-      new Notice(`Focus complete: +${hours} h logged (${deepWorkHours} h ${when}).`);
-    } catch (error) {
-      console.error('Meridiem: could not log focus time', error);
-      new Notice(`Meridiem couldn't log ${hours} h of focus. Add it to Deep work by hand.`, 0);
-    }
+  /**
+   * Adds focused time to the day it ended on, with a receipt, and says what that day comes to and how
+   * much of it was added: a day has no more than 24 hours. `begin` hears what it was right before it
+   * changes, and can still stop it by throwing. Throws `Unsure` when an earlier try, which found
+   * `from`, may have got through.
+   */
+  async addFocusHours(
+    item: PendingSession,
+    begin: (from: number | null) => void,
+  ): Promise<{ total: number; added: number }> {
+    const { id, hours, from } = item;
+    const file = await this.notes.ensureFor(item);
+    const add = (held: number | null): number => Math.max(held ?? 0, addDeepWork(held, hours));
+    const since = (held: number | null): number => Math.round((add(held) - (held ?? 0)) * 100) / 100;
+    let done = { total: 0, added: 0 };
+    await this.store.amend(file, (now) => {
+      const receipts = readReceipts(now[RECEIPT_KEY]);
+      if (receipts?.includes(id)) {
+        done = { total: readDaily(now).deepWorkHours ?? 0, added: since(from ?? null) };
+        return {};
+      }
+      const held = heldNumber(now, 'deepWorkHours');
+      if (from !== undefined && held !== from) throw new Unsure(held);
+      begin(held);
+      done = { total: add(held), added: since(held) };
+      // Someone else's property of that name stays as it is. Without a receipt, a crash right here
+      // only means that they are asked.
+      const receipt = receipts && { [RECEIPT_KEY]: writeReceipts([...receipts, id]) };
+      return { deepWorkHours: done.total, ...receipt };
+    });
+    return done;
   }
 
-  private updateStatusBar(timerState: TimerSnapshot = this.timer.getState()): void {
+  private updateStatusBar(timerState: TimerSnapshot = this.focus.timer.getState()): void {
     if (!this.statusEl) return;
     if (!this.settings.showStatusBar) {
       this.statusEl.hide();
@@ -662,7 +839,8 @@ export default class MeridiemPlugin extends Plugin {
     }
     this.statusEl.show();
     if (timerState.status !== 'idle') {
-      const prefix = timerState.status === 'paused' ? 'Paused ' : 'Focus ';
+      const what = timerState.phase === 'focus' ? 'Focus ' : 'Break ';
+      const prefix = timerState.status === 'paused' ? 'Paused ' : what;
       this.statusEl.setText(`${prefix}${formatCountdown(timerState.remainingSeconds)}`);
       this.statusEl.toggleClass('is-timer', true);
       return;
@@ -686,6 +864,12 @@ export default class MeridiemPlugin extends Plugin {
     const today = (): IsoDate => localDay(new Date());
     this.addRibbonIcon('sunset', "Open today's note", (event) => {
       void this.openDay(today(), event.ctrlKey || event.metaKey);
+    });
+    this.addRibbonIcon('sprout', 'Open focus room', () => void this.openFocusRoom());
+    this.addCommand({
+      id: 'open-focus-room',
+      name: 'Open focus room',
+      callback: () => void this.openFocusRoom(),
     });
     this.addCommand({
       id: 'open-today',
@@ -767,16 +951,15 @@ export default class MeridiemPlugin extends Plugin {
       id: 'toggle-focus-timer',
       name: 'Start or pause focus timer',
       callback: () => {
-        this.timer.completeIfDue();
-        const state = this.timer.getState();
-        if (state.status === 'idle') {
-          this.timer.start();
-          new Notice(`Focus timer started (${this.timer.getState().durationSeconds / 60} min).`);
-        } else if (state.status === 'running') {
-          this.timer.pause();
-          new Notice('Focus timer paused.');
+        const { timer } = this.focus;
+        timer.completeIfDue();
+        if (!this.focus.isFocusing) {
+          this.focus.startFocus();
+          new Notice(`Focus timer started (${timer.getState().durationSeconds / 60} min).`);
+        } else if (timer.getState().status === 'running') {
+          if (this.focus.pause()) new Notice('Focus timer paused.');
         } else {
-          this.timer.resume();
+          timer.resume();
           new Notice('Focus timer resumed.');
         }
       },
@@ -848,7 +1031,7 @@ export default class MeridiemPlugin extends Plugin {
   }
 
   private async saveAll(): Promise<void> {
-    await Promise.all([this.store.flushAll(), this.journals.flushAll()]);
+    await Promise.all([this.focus.settled(), this.saveChain, this.store.flushAll(), this.journals.flushAll()]);
   }
 
   /** Moves "today" along at midnight: the status bar, the calendar and the rollover prompt. */
@@ -877,6 +1060,7 @@ export default class MeridiemPlugin extends Plugin {
   /** Makes every open view match its file: a header on daily notes, nothing anywhere else. */
   private sync(): void {
     if (this.unloaded) return;
+    void this.notes.readDoneMarks(); // The editor's totals go by them, and can't wait for them.
     const current = new Set<MarkdownView>();
     const isLight = this.settings.theme === 'light-paper';
     for (const { view } of this.app.workspace.getLeavesOfType('markdown')) {
@@ -906,7 +1090,8 @@ export default class MeridiemPlugin extends Plugin {
     this.refresh();
   }
 
-  private refresh(): void {
+  /** Brings everything on screen in line with the notes. */
+  refresh(): void {
     if (this.unloaded) return;
     for (const header of this.headers.values()) header.update();
     for (const { panel, file } of this.checkins.values()) {

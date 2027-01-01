@@ -1,7 +1,7 @@
 import { Scope, type App, type Plugin } from 'obsidian';
 
-/** In a note, and in a part of it that is ours. Other plugins can have fields with these names. */
-const FIELDS = ['.mr-alias', '.mr-input', '.mr-answer-input']
+/** In a note, in a part of it that is ours, and in the focus room. Other plugins can have fields with these names. */
+const FIELDS = ['.mr-alias', '.mr-input', '.mr-answer-input', '.mr-room-input']
   .map((field) => `.workspace-leaf .mr-scope ${field}`)
   .join();
 /** Obsidian's own shortcuts for getting around, which leave the note as it is. */

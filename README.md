@@ -1,6 +1,6 @@
 # Meridiem
 
-**A complete daily almanac for Obsidian.** Rotating pixel-art wallpapers, one inline-edit HUD, a focus timer, quick capture, additive meal logging, Week/Month/Year reviews, a 365-day Year-in-Pixels heatmap, and a sleek calendar sidebar — while your notes stay pure Markdown.
+**A complete daily almanac for Obsidian.** Rotating pixel-art wallpapers, one inline-edit HUD, a focus room with a garden, quick capture, additive meal logging, Week/Month/Year reviews, a 365-day Year-in-Pixels heatmap, and a sleek calendar sidebar — while your notes stay pure Markdown.
 
 ![A daily note in Meridiem](docs/screenshots/desktop.png)
 
@@ -12,7 +12,36 @@ Most daily-journal setups glue five or six plugins together and paste a hundred 
 
 Meridiem is one self-contained plugin with zero runtime dependencies. Every view, chart, modal, and timer runs cleanly around your files — uninstall it and you still have crisp, readable Markdown.
 
-## New in `0.3.1`
+## New in `0.4.0`
+
+- **A focus room.** Run **Meridiem: Open focus room**, click the sprout in the ribbon, or use the button in the Check-in or the sidebar. It has the countdown, today's open tasks and today's garden on one page.
+- **Focus and breaks in turn.** Pick `25 / 5`, `50 / 10` or `90 / 20`, or set your own lengths from 1 to 240 minutes and how many sessions come before a long break. The timer goes by the clock, so it stays right through sleep, a reload or a restart. Nothing starts by itself unless you turn that on.
+- **Something grows.** Each session grows from a seed into a small pixel tree. If you end one early you can **Keep going**, **Log** the minutes so far, or **Abandon** it, which leaves a withered plant in the garden and logs no time. Click a plant to see its time, length, task and subject.
+- **Today's tasks beside the timer.** Pin an open task from `## Big 3` or `## To-Do`, tick it off, or add a new one, all in your note. With the [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin on, ticking goes through it, so done dates and repeats work.
+- **Logged once.** A finished or logged session adds its hours to `deepWorkHours` on the day it ended. With a `#subject` and the **Study** section on, it also adds a line such as `- 50m #dsa Graphs` there. If you then tick off that same task and it has its own time, such as `1h #dsa Graphs`, the Review counts what was timed and not both. `deepWorkHours` goes in steps of 0.05 h (3 minutes), and a session counts for at least one step. So 50 minutes is 0.85 h there, off by a minute and a half at most, and a one-minute session counts as 3 minutes. The lines and the garden keep the exact minutes.
+- **Safe when Obsidian closes.** A session that can't be written down waits on your device and is finished later, once. While it is being written, the note briefly has a receipt: a `meridiemReceipt` property and a hidden `%%focus:…%%` at the end of its lines. Both are taken out right after, and only stay behind when Obsidian is cut off at that moment, until it is next opened on that device. If the note was changed in between so that Meridiem can't tell whether the session is in it, it asks you instead of guessing. A session keeps to the note it was for when it ended, even if you change the daily notes folder before it is all written. If that note was renamed or deleted halfway, Meridiem doesn't make a new one. It tells you, and the rest waits on your device until the note is back.
+- **Quiet sounds, off by default.** Rain, brown noise or a warm drone while the room is open, and a soft bell at the end of a session. They are made on your device, with no audio files and no downloads.
+- **Softer notes.** Cards, spacing and type are calmer in the daily note, the reviews, the sidebar and the dialogs, in dark and in Light Paper.
+
+The garden is kept on your device for the day, and your note stays as it is. Turn on **Keep the garden in the note** to add a plain line per session under `## Focus`, which syncs, stays, and draws the same plants on your other devices:
+
+```markdown
+## Focus
+- 14:05 50m #dsa Graphs
+- 16:00 20/50m #os Paging
+- 17:10 abandoned 12/50m #os Paging
+```
+
+| | |
+| :---: | :---: |
+| ![The focus room, dark](docs/screenshots/v04-focus-room-dark.png) | ![The focus room in Light Paper](docs/screenshots/v04-focus-room-light-paper.png) |
+| ![A daily note before and after, dark](docs/screenshots/v04-note-dark-before-after.png) | ![A daily note before and after, in Light Paper](docs/screenshots/v04-note-light-paper-before-after.png) |
+
+![Today's garden with finished sessions and an abandoned one](docs/screenshots/v04-garden.png)
+
+![The focus room on a phone, dark and in Light Paper](docs/screenshots/v04-focus-room-phone.png)
+
+## What was new in `0.3.1`
 
 - **A card for the journal.** The morning and evening prompts under `## Journal` show as one card that matches the Check-in, in Live Preview and in Reading view. Click an answer to write it, fold **Morning** or **Evening** away, and undo as usual. The note keeps plain `- **Prompt:** answer` lines. If a list has anything else in it, such as a nested line, that part stays an ordinary list.
 - **A setup guide** for new vaults: pick a starter profile, dark or Light Paper, and download the wallpapers. It never opens by itself if you already have Meridiem settings or daily notes. **Settings → Re-open setup guide** brings it back.
@@ -72,8 +101,10 @@ Meridiem is one self-contained plugin with zero runtime dependencies. Every view
   - `obsidian://meridiem?do=set-habit&id=primary&state=clean`
   - `obsidian://meridiem?do=set-mood&value=locked-in`
   - `obsidian://meridiem?do=start-focus&minutes=50`
+  - `obsidian://meridiem?do=start-focus&subject=dsa&task=Graphs` (new in `0.4.0`)
+  - `obsidian://meridiem?do=log-focus&minutes=45&subject=dsa&task=Graphs` (new in `0.4.0`)
 
-  Write a space as `%20`. `field` can be `weight`, `steps`, `waterL`, `sleepHours`, `deepWorkHours`, `caloriesIn`, `caloriesTarget`, `proteinG`, `carbsG` or `fatG`; without `mode=add` the value replaces the day's total. A habit's `id` is shown next to it in Settings. Links act on the vault you used last, so add `&vault=My%20vault` if you have more than one.
+  Write a space as `%20`. `field` can be `weight`, `steps`, `waterL`, `sleepHours`, `deepWorkHours`, `caloriesIn`, `caloriesTarget`, `proteinG`, `carbsG` or `fatG`; without `mode=add` the value replaces the day's total. A habit's `id` is shown next to it in Settings. `log-focus` is for time you focused somewhere else that ended just now. It needs `minutes` from 1 to 240, and `status=abandoned` plants a withered one and logs no time. Links act on the vault you used last, so add `&vault=My%20vault` if you have more than one.
 
 | | |
 | :---: | :---: |
@@ -189,7 +220,7 @@ dayRating:
 ## Pictures
 ```
 
-`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## Schedule`, `## Study`, `## Expenses` and `## Journal` are ordinary lists too, and only there if you turn them on. `## Pictures` holds ordinary image links, with the strip on or off. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
+`carbsG`, `fatG`, `waterL` and `sleepHours` are added only once logged, and so is the `## Meals` table. `## Schedule`, `## Study`, `## Expenses`, `## Journal` and `## Focus` are ordinary lists too, and only there if you turn them on. `## Pictures` holds ordinary image links, with the strip on or off. `## To-Do` stays an ordinary task list, so phone widgets, shortcuts, and scripts can append lines safely.
 
 ## Privacy
 
@@ -203,6 +234,10 @@ Meal photos are shrunk in memory before they are sent, and are never saved in yo
 
 Photos you add under `## Pictures` are saved in your vault and go nowhere else. If a note links to a picture on the web, the strip loads it from there, just as Obsidian does without it. The Photo Wall never does.
 
+## Settings on more than one device
+
+Your settings sync as one file, `data.json`. Meridiem reads it again before each save and only changes what you changed, so different settings changed on two devices are normally both kept. Obsidian has no way to save a file only if nobody else changed it meanwhile, though. If two devices change the same setting at the same moment, the last one saved counts, and a change that arrives in the instant another is being saved can be lost. Likewise, if another device turns off **Study** or **Keep the garden in the note** at the very moment a session ends on this one, that session can still land in the note. If a setting isn't what you chose, set it again once both devices have synced.
+
 ## Development
 
 ```bash
@@ -211,7 +246,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~237 KB, zero runtime dependencies)
+npm run build      # production main.js (~289 KB, zero runtime dependencies)
 ```
 
 ## License

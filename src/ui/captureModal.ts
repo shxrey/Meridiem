@@ -1,5 +1,5 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { CaptureQueue, putBack } from '../core/capture';
+import { CaptureQueue } from '../core/capture';
 import { isDecimalField, parseInput } from '../core/daily';
 import { clockTime, formatDate, localDay } from '../core/dates';
 import { formatMoney, readExpense } from '../core/expenses';
@@ -12,7 +12,7 @@ import type {
   MeridiemSettings,
   NumberField,
 } from '../types';
-import { ChoiceRow, nameControl, offerRetry } from './dom';
+import { ChoiceRow, nameControl, sendField } from './dom';
 
 export interface CaptureHost {
   getSettings(): MeridiemSettings;
@@ -275,29 +275,11 @@ export class QuickCaptureModal extends Modal {
     button.addEventListener('click', submit);
   }
 
-  /**
-   * Clears the field at once, so the next thought can be typed while this one is saved. If saving
-   * fails the text goes back, or stays in a notice when there is something new in the field.
-   * Resolves with whether it was saved.
-   */
   private submit(
     field: HTMLInputElement | HTMLTextAreaElement,
     add: (text: string, day: IsoDate) => Promise<string>,
   ): Promise<boolean> {
-    const text = oneLine(field.value);
-    field.value = '';
-    field.focus();
-    if (text === '') return Promise.resolve(true);
-    return this.captures.send(
-      localDay(new Date()),
-      async (day) => void new Notice(await add(text, day)),
-      (error, retry) => {
-        console.error('Meridiem: quick capture failed', error);
-        const problem = `Meridiem couldn't add “${text}”.`;
-        if (putBack(field, text)) new Notice(`${problem} Try again.`, 0);
-        else offerRetry(problem, retry);
-      },
-    );
+    return sendField(this.captures, field, async (text, day) => void new Notice(await add(text, day)));
   }
 
   private renderMetricsTab(parent: HTMLElement): void {

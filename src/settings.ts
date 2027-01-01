@@ -3,6 +3,7 @@ import { FALLBACK_ACCENT, parseHex } from './core/color';
 import { dailyNotePath, localDay, patternProblem } from './core/dates';
 import { chatEndpoint } from './core/estimate';
 import { readCurrency } from './core/expenses';
+import { SOUNDSCAPES, readFocusSettings, readSoundscape, type FocusSettings } from './core/focus';
 import {
   MAX_EXTRA_HABITS,
   PRIMARY_HABIT_ID,
@@ -49,6 +50,13 @@ export const DEFAULT_SETTINGS: Readonly<MeridiemSettings> = {
   showRolloverPrompt: true,
   reviewFolder: 'Reviews',
   defaultFocusMinutes: 50,
+  shortBreakMinutes: 10,
+  longBreakMinutes: 20,
+  longBreakEvery: 4,
+  autoStartPhases: false,
+  logFocusHistory: false,
+  focusSound: 'off',
+  focusChime: false,
   mealPresets: [],
   logMealHistory: true,
   visionProvider: 'gemini',
@@ -104,6 +112,11 @@ export function readSettings(saved: unknown): MeridiemSettings {
   const settings: MeridiemSettings = {
     ...DEFAULT_SETTINGS,
     ...partial,
+    ...readFocusSettings(partial, DEFAULT_SETTINGS),
+    autoStartPhases: partial.autoStartPhases === true,
+    logFocusHistory: partial.logFocusHistory === true,
+    focusSound: readSoundscape(partial.focusSound),
+    focusChime: partial.focusChime === true,
     mealPresets: readPresets(partial.mealPresets),
     logMealHistory: partial.logMealHistory !== false,
     visionProvider: readProvider(partial.visionProvider),
@@ -122,6 +135,16 @@ export function readSettings(saved: unknown): MeridiemSettings {
   return settings;
 }
 
+/** Changes to settings. Each section is a setting of its own, which the others don't go along with. */
+export type SettingsPatch = Partial<Omit<MeridiemSettings, 'sections'>> & {
+  sections?: Partial<MeridiemSettings['sections']>;
+};
+export const patchSettings = (settings: MeridiemSettings, { sections, ...rest }: SettingsPatch): MeridiemSettings => ({
+  ...settings,
+  ...rest,
+  sections: { ...settings.sections, ...sections },
+});
+
 type NumberKey =
   | 'weightGoal'
   | 'stepGoal'
@@ -129,7 +152,7 @@ type NumberKey =
   | 'waterGoalL'
   | 'sleepGoalH'
   | 'monthlyBudget'
-  | 'defaultFocusMinutes';
+  | keyof FocusSettings;
 
 /** One saved item: its name, a quieter second line and a button. Returns the name's element. */
 function listRow(
@@ -184,9 +207,9 @@ export class MeridiemSettingTab extends PluginSettingTab {
     this.widgetUriSettings(containerEl);
   }
 
-  private save(change: Partial<MeridiemSettings>): void {
-    Object.assign(this.plugin.settings, change);
-    void this.plugin.saveSettings();
+  private save(change: SettingsPatch): void {
+    Object.assign(this.plugin.settings, patchSettings(this.plugin.settings, change));
+    void this.plugin.changeSettings(change); // Again in its turn, after anything older that still waits.
   }
 
   private noteSettings(parent: HTMLElement): void {
@@ -253,7 +276,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
           .setDesc(desc)
           .addToggle((toggle) =>
             toggle.setValue(sections[id]).onChange((value) => {
-              this.save({ sections: { ...this.plugin.settings.sections, [id]: value } });
+              this.save({ sections: { [id]: value } });
               this.drawProfiles();
               redraw(box, draw);
               const toggles = box.findAll('.checkbox-container input');
@@ -616,6 +639,8 @@ export class MeridiemSettingTab extends PluginSettingTab {
       'Mark habit clean': `set-habit&id=${encodeURIComponent(habit)}&state=clean`,
       'Set mood': 'set-mood&value=locked-in',
       'Start focus timer': 'start-focus&minutes=50',
+      'Start focus on a task': 'start-focus&minutes=50&subject=dsa&task=Graphs',
+      'Log focus done elsewhere': 'log-focus&minutes=45&subject=dsa&task=Graphs&status=completed',
     };
     for (const [label, rest] of Object.entries(examples)) {
       const link = LINK + rest;
@@ -634,15 +659,48 @@ export class MeridiemSettingTab extends PluginSettingTab {
   }
 
   private focusAndMealsSettings(parent: HTMLElement): void {
-    new Setting(parent).setName('Focus timer and meals').setHeading();
-    this.numberSetting(
-      parent,
-      'defaultFocusMinutes',
-      'Default focus timer (minutes)',
-      'Countdown length started from the check-in panel or command palette.',
-      false,
-    );
     const { device, settings } = this.plugin;
+    new Setting(parent)
+      .setName('Focus room')
+      .setDesc('These can be changed in the focus room too. Lengths are for whatever starts next.')
+      .setHeading();
+    const length = (key: keyof FocusSettings, name: string, desc: string): void =>
+      this.numberSetting(parent, key, name, desc, false);
+    length('defaultFocusMinutes', 'Focus (minutes)', 'Also for the timer in the check-in and the command.');
+    length('shortBreakMinutes', 'Short break (minutes)', 'After each session.');
+    length('longBreakMinutes', 'Long break (minutes)', 'After a number of sessions, in place of a short one.');
+    length('longBreakEvery', 'Sessions before a long break', 'From 1 to 12.');
+    const toggle = (key: 'autoStartPhases' | 'focusChime', name: string, desc: string): void => {
+      new Setting(parent)
+        .setName(name)
+        .setDesc(desc)
+        .addToggle((control) =>
+          control.setValue(settings[key]).onChange((value) => this.save({ [key]: value })),
+        );
+    };
+    toggle('autoStartPhases', 'Start what comes next by itself', 'Breaks, and the session after them.');
+    toggle('focusChime', 'Bell', 'A soft bell when a session or a break ends.');
+    new Setting(parent)
+      .setName('Sound while you focus')
+      .setDesc('Made on your device while the focus room is open. Nothing is downloaded.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions(Object.fromEntries(SOUNDSCAPES.map(({ id, name }) => [id, name])))
+          .setValue(settings.focusSound)
+          .onChange((value) => this.save({ focusSound: readSoundscape(value) })),
+      );
+    new Setting(parent)
+      .setName('Keep the garden in the note')
+      .setDesc(
+        'Adds one line for each session under Focus in the day’s note, such as “14:05 50m #dsa Graphs”, so it syncs and stays. Off, today’s garden is kept on this device only, and is gone the next day.',
+      )
+      .addToggle((control) =>
+        control
+          .setValue(settings.logFocusHistory)
+          .onChange((value) => void this.plugin.hear(this.plugin.focus.keepInNote(value))),
+      );
+
+    new Setting(parent).setName('Meals').setHeading();
     new Setting(parent)
       .setName('Log meal history table')
       .setDesc('Adds every meal as a row in a plain Markdown table, under “Meals” in that day’s note.')
@@ -739,7 +797,7 @@ export class MeridiemSettingTab extends PluginSettingTab {
       .addText((text) => {
         text.inputEl.inputMode = 'decimal';
         text
-          .setPlaceholder(nullable ? 'None' : '50')
+          .setPlaceholder(nullable ? 'None' : String(DEFAULT_SETTINGS[key]))
           .setValue(String(this.plugin.settings[key] ?? ''))
           .onChange((value) => {
             const trimmed = value.trim();
@@ -752,8 +810,10 @@ export class MeridiemSettingTab extends PluginSettingTab {
             const valid = trimmed !== '' && Number.isFinite(number) && number > 0;
             text.inputEl.toggleClass('mr-setting-invalid', !valid);
             if (valid) {
-              const minutes = Math.min(240, Math.max(1, Math.round(number)));
-              this.save({ [key]: key === 'defaultFocusMinutes' ? minutes : number });
+              const { settings } = this.plugin;
+              // The lengths of a focus cycle have limits, and are whole numbers.
+              const read = nullable ? { [key]: number } : readFocusSettings({ ...settings, [key]: number }, settings);
+              this.save({ [key]: read[key as keyof typeof read] });
             }
           });
       });

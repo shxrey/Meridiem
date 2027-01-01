@@ -34,6 +34,7 @@ const ORDER = [
   'schedule',
   'todo',
   'study',
+  'focus',
   'scratchpad',
   'expenses',
   'journal',
@@ -102,9 +103,9 @@ export function addSections(text: string, plan: NotePlan): { text: string; added
 }
 
 /** What a section's lines come to, such as `₹340`, or `''` when there is nothing to add up. */
-export function sectionTotal(role: LineRole, rows: readonly string[], currency: string): string {
+export function sectionTotal(role: LineRole, rows: readonly string[], currency: string, done = ''): string {
   if (role === 'study-row') {
-    const minutes = rows.reduce((sum, row) => sum + (readStudy(row, role)?.minutes ?? 0), 0);
+    const minutes = rows.reduce((sum, row) => sum + (readStudy(row, role, done)?.minutes ?? 0), 0);
     return minutes > 0 ? `${toHours(minutes)} h` : '';
   }
   if (role !== 'expenses-row') return '';

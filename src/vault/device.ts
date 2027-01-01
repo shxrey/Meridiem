@@ -2,7 +2,13 @@ import { requireApiVersion, type App } from 'obsidian';
 
 const GEMINI_SECRET = 'meridiem-gemini-api-key';
 
-type DeviceKey = 'focus-session' | 'rollover-handled' | 'setup-seen';
+type DeviceKey = 'focus-session' | 'focus-room' | 'focus-log' | 'rollover-handled' | 'setup-seen';
+
+/** The same text for the same value, in whatever order its keys are. */
+const plain = (value: unknown): string =>
+  JSON.stringify(value, (_key, part: unknown) =>
+    part && typeof part === 'object' && !Array.isArray(part) ? Object.fromEntries(Object.entries(part).sort()) : part,
+  );
 
 /**
  * What belongs to this device and must never reach the vault's own files, where a sync service or a
@@ -21,8 +27,11 @@ export class DeviceStorage {
     return this.app.loadLocalStorage(`meridiem-${key}`);
   }
 
-  set(key: DeviceKey, value: unknown): void {
-    if (requireApiVersion('1.8.7')) this.app.saveLocalStorage(`meridiem-${key}`, value);
+  /** Says whether that is kept now. Obsidian keeps quiet when there is no space for it, so this looks. */
+  set(key: DeviceKey, value: unknown): boolean {
+    if (!requireApiVersion('1.8.7')) return true;
+    this.app.saveLocalStorage(`meridiem-${key}`, value);
+    return plain(this.get(key)) === plain(value);
   }
 
   /** Whether this app has a secret storage at all. Without one there is no meal estimator. */

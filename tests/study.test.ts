@@ -46,6 +46,9 @@ describe('readStudy', () => {
     expect(readStudy('- [x] #task Paging 1h #os', 'todo-row')).toMatchObject({ subject: 'os' });
     expect(readStudy('- [x] #tasks 1h', 'todo-row')).toMatchObject({ subject: 'tasks' });
     expect(readStudy('- [x] #TASK, Paging 1h #os', 'todo-row')).toMatchObject({ subject: 'os' });
+    // A comment isn't there to be read.
+    expect(readStudy('- [x] Graphs %%2h #secret%% 1h #dsa', 'todo-row')).toMatchObject({ subject: 'dsa', minutes: 60 });
+    expect(readStudy('- [x] 1h Graphs %%#secret%%', 'todo-row')).toBeNull();
     for (const tag of ['#task,', '#TASK', '#Task.', '#task/']) {
       expect(readStudy(`- [x] 1h ${tag} Paging`, 'todo-row')).toBeNull();
     }
@@ -126,6 +129,72 @@ describe('totals', () => {
     expect(day('', '- [x] 1h #os Graphs', '- 1h #dsa Graphs')).toEqual([['dsa', 60], ['os', 60]]);
     expect(day('', '- [x] 1h #dsa', '- 1h #dsa\n- 1h #dsa')).toEqual([['dsa', 120]]);
     expect(day('', '- [x] 1h #dsa\n- [x] 1h #dsa', '- 1h #dsa')).toEqual([['dsa', 120]]);
+  });
+
+  it('goes by what was timed for a task, and not by the time in the task as well', () => {
+    const day = (todo: string, ...study: string[]) =>
+      total(`## To-Do\n- [x] ${todo}\n\n## Study\n${study.map((row) => `- ${row}\n`).join('')}`);
+    expect(day('1h #dsa Graphs', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
+    expect(day('2h #dsa Graphs', '50m #dsa Graphs – BFS', '20m #dsa Graphs')).toEqual([['dsa', 70]]);
+    // A task that only starts with the same words is another one.
+    expect(day('1h #dsa Set 3', '25m #dsa Set 3 extensions')).toEqual([['dsa', 85]]);
+    expect(day('25m #dsa Set 3', '25m #dsa Set 3 extensions')).toEqual([['dsa', 50]]);
+    expect(day('25m #dsa Set 3', '25m #dsa Set 3 – extensions')).toEqual([['dsa', 25]]);
+    for (const note of [' – extensions', ' — extensions', ' - extensions', ': extensions']) {
+      expect(day('1h #dsa Set 3', `25m #dsa Set 3${note}`)).toEqual([['dsa', 25]]);
+    }
+    expect(day('1h #dsa Read – part 2', '25m #dsa Read – part 2 – slowly')).toEqual([['dsa', 25]]);
+    expect(day('1h #dsa Read – part 2', '25m #dsa Read')).toEqual([['dsa', 85]]);
+    // Whatever plugins and links add to it, on either side.
+    expect(day('Graphs (1h) #dsa 🔁 every week ⏫ 📅 2027-01-09 ✅ 2027-01-04 ^g1', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
+    expect(day('[[Notes/Graphs|Graphs]] 1h #dsa [priority:: high] %% 3h #os %%', '50m #dsa Graphs')).toEqual([['dsa', 50]]);
+    // Another task, another subject, or no words to know it by.
+    expect(day('1h #dsa Trees', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
+    expect(day('1h #os Graphs', '50m #dsa Graphs')).toEqual([['os', 60], ['dsa', 50]]);
+    expect(day('1h #dsa', '50m #dsa Graphs')).toEqual([['dsa', 110]]);
+  });
+
+  it('takes a status of someone’s own for done when the Tasks plugin does', () => {
+    const entry = { subject: 'dsa', minutes: 60 };
+    expect(readStudy('- [d] 1h #dsa ✅ 2027-01-04', 'todo-row')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa [completion:: 2027-01-04]', 'todo-row')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa', 'todo-row', '✓d')).toMatchObject(entry);
+    expect(readStudy('- [d] 1h #dsa', 'todo-row')).toBeNull();
+    for (const status of [' ', '/', '-', '<', '>']) {
+      expect(readStudy(`- [${status}] 1h #dsa ✅ 2027-01-04`, 'todo-row', status)).toBeNull();
+    }
+  });
+
+  it('only goes by a date of completion that is a date, and that can be seen', () => {
+    for (const date of [
+      '[completion::]', '(completion:: soon)', '[completion:: 2027-01-04', '[completion:: 2027-01-04)', '✅ 2027-', '✅ 2027-01',
+      '✅ 2027-02-31', '✅ 2027-01-041', '%% ✅ 2027-01-04 %%', '<!-- [completion:: 2027-01-04] -->', '%% ✅ 2027-01-04', '<!-- ✅ 2027-01-04',
+    ]) {
+      expect(readStudy(`- [w] 1h #dsa Graphs ${date}`, 'todo-row'), date).toBeNull();
+    }
+    for (const date of ['✅ 2027-01-04', '✅\uFE0F 2028-02-29 ^id', '(completion::2027-01-04)', '%% a %% ✅ 2027-01-04', '✅ 2027-02-31 ✅ 2027-01-04']) {
+      expect(readStudy(`- [w] 1h #dsa Graphs ${date}`, 'todo-row'), date).toMatchObject({ subject: 'dsa', minutes: 60 });
+    }
+  });
+
+  it('never counts what a comment hides, however many lines it has', () => {
+    for (const [open, close] of [['<!--', '-->'], ['%%', '%%']] as const) {
+      expect(total(`## Study\n- 1h Draft ${open} #secret\n  2h #secret ${close}\n`)).toEqual([]);
+      expect(total(`## Study\n- Draft ${open} #secret\n2h #secret ${close}\n- 30m #os\n`)).toEqual([['os', 30]]);
+      expect(total(`## Study\n- 1h #law\n\n${open}\n- 2h #secret\n${close}\n\n- 30m #os\n`)).toEqual([['law', 60], ['os', 30]]);
+      expect(total(`## To-Do\n- [x] 1h #law Draft ${open} 5h #secret\n`)).toEqual([['law', 60]]);
+    }
+  });
+
+  it('reads a line with a thousand dashes without keeping every part of it', () => {
+    const line = (count: number): string => `- 25m #dsa Set${' – a'.repeat(count)}`;
+    const ends = [...readStudy(line(1000), 'study-row')!.taskEnds!];
+    expect(ends).toHaveLength(1001);
+    expect(ends.slice(0, 3)).toEqual([5, 7, 9]); // Just how long each one is.
+    const start = performance.now();
+    expect(readStudy(line(50_000), 'study-row')!.taskEnds!.size).toBe(50_001); // Gigabytes, as text.
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(total(`## To-Do\n- [x] 1h #dsa Set${' – a'.repeat(999)}\n\n## Study\n${line(1000)}\n`)).toEqual([['dsa', 25]]);
   });
 
   it('tells sessions apart by the order of their words, and by dates that are part of them', () => {
