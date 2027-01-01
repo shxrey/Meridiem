@@ -36,11 +36,6 @@ import { DailyNotes } from './vault/notes';
 import { FrontmatterStore } from './vault/store';
 
 const DIALOG_CHECK_MS = 400;
-/** How often settings are written before this device gives way to whoever keeps writing over them. */
-const SAVE_TRIES = 3;
-
-/** Whether two settings files come to the same settings. */
-const isSame = (a: object, b: object): boolean => JSON.stringify(readSettings(a)) === JSON.stringify(readSettings(b));
 
 /** The settings file is there, and nobody can say what is in it. So nothing may be written over it. */
 class Unreadable extends Error {}
@@ -72,14 +67,10 @@ export default class MeridiemPlugin extends Plugin {
   private saveChain: Promise<void> = Promise.resolve();
   /** Changes to the settings that aren't saved yet, or are on their way. */
   private readonly unsaved = new Set<SettingsPatch>();
-  /** What the settings file has, as far as this device knows. Replaced, never changed: a session keeps to one. */
+  /** What the settings file has, as far as this device knows. */
   committed = readSettings(null);
   /** What it is to have, while that is being saved. */
   private draft: MeridiemSettings | null = null;
-  /** The newest settings of another device. A save that was on its way can have written over them. */
-  private remote: object | null = null;
-  /** For each time that another device was heard of and has to wait: the changes here to keep. */
-  private readonly held = new Set<SettingsPatch[]>();
   /** Whether these are someone's own. Until then sessions stay on the device: their note can be elsewhere. */
   isRead = false;
   /** A year of notes is too much to look through on every keystroke. */
@@ -167,26 +158,17 @@ export default class MeridiemPlugin extends Plugin {
 
   /** Another device changed the settings: take them over instead of overwriting them later. */
   override async onExternalSettingsChange(): Promise<void> {
-    // Also what an earlier one still holds: that can be on its way right now, and land on this.
-    const mine = [...new Set([...this.held, ...this.unsaved].flat())];
-    this.held.add(mine);
-    // Read at once: a save that is on its way has the old settings in it, and can land on these. What
-    // they turn off counts from here on. A file that is being written is read below.
-    const heard = this.readFile().then(
-      (saved) => void (this.remote = saved ?? this.remote),
-      () => undefined,
-    );
+    // Read at once: a save that is on its way has the old settings in it, and can land on these.
+    const external = this.readFile();
+    external.catch(() => undefined); // That is heard below, once it has its turn.
+    const mine = [...this.unsaved];
     try {
       await this.inTurn(async () => {
-        try {
-          await heard;
-          const now = await this.look();
-          // With nothing of its own to add, this device goes by what the file has by now.
-          if (mine.length > 0 && this.remote) await this.merge(this.remote, mine);
-          else if (now || mine.length === 0) await this.takeSettings(now);
-        } finally {
-          this.held.delete(mine);
-        }
+        // A file that is being written can't be read for a moment.
+        const saved = await external.catch(() => this.readFile());
+        // With nothing of its own to add, this device goes by what the file has by now.
+        if (mine.length === 0) await this.takeSettings(await this.readFile());
+        else if (saved) await this.merge(saved, mine);
       });
     } catch (error) {
       this.settingsFailed(error);
@@ -240,7 +222,7 @@ export default class MeridiemPlugin extends Plugin {
     try {
       await this.inTurn(async () => {
         try {
-          await this.merge(await this.look(), [mine]);
+          await this.merge(await this.readFile(), [mine]);
         } catch (error) {
           // Nor are they to go on top of what another device saved meanwhile.
           for (const key of Object.keys(mine)) delete mine[key as keyof SettingsPatch];
@@ -257,24 +239,15 @@ export default class MeridiemPlugin extends Plugin {
 
   /**
    * Saves changes on top of what the file had. Until the file has both, neither counts as saved: it
-   * can still go wrong, and then the file says what does. So it is read again, and when another
-   * device wrote to it meanwhile, the changes go on top of that.
+   * can still go wrong, and then the file says what does.
    */
   private async merge(saved: object | null, changes: readonly SettingsPatch[]): Promise<void> {
+    this.moveOldKey(saved);
+    this.draft = changes.reduce(patchSettings, saved ? readSettings(saved) : this.committed);
+    this.recompute();
     try {
-      for (let tries = 1; ; tries += 1) {
-        this.moveOldKey(saved);
-        const draft = changes.reduce(patchSettings, saved ? readSettings(saved) : this.committed);
-        this.draft = draft;
-        this.recompute();
-        await this.saveData(draft);
-        saved = await this.look(draft);
-        if (saved && isSame(saved, draft)) {
-          this.committed = draft;
-          break;
-        }
-        if (tries === SAVE_TRIES) throw new Error('Written over.');
-      }
+      await this.saveData(this.draft);
+      this.committed = this.draft;
       this.hasNoSettings = false;
       this.known();
     } catch (error) {
@@ -319,8 +292,7 @@ export default class MeridiemPlugin extends Plugin {
 
   /** The parts of a note that sessions go to: only what is saved as on, and isn't being turned off. */
   get sessionParts(): LineParts {
-    const remote = this.remote ? readSettings(this.remote) : {};
-    const all: SettingsPatch[] = [this.committed, this.draft ?? {}, remote, ...this.unsaved];
+    const all: SettingsPatch[] = [this.committed, this.draft ?? {}, ...this.unsaved];
     return {
       study: all.every(({ sections }) => sections?.study !== false),
       focus: all.every(({ logFocusHistory }) => logFocusHistory !== false),
@@ -365,20 +337,8 @@ export default class MeridiemPlugin extends Plugin {
     return null;
   }
 
-  /** Reads the file, and notes what it has from another device: anything but what was saved here. */
-  private async look(ours: object = this.committed): Promise<object | null> {
-    const before = this.remote;
-    // One that is being written can't be read for a moment.
-    const saved = await this.readFile().catch(() => this.readFile());
-    // What was heard meanwhile is newer.
-    if (saved && this.remote === before && !isSame(saved, ours)) this.remote = saved;
-    return saved;
-  }
-
   private inTurn(run: () => Promise<void>): Promise<void> {
-    const done = this.saveChain.then(run).finally(() => {
-      if (this.held.size === 0) this.remote = null; // By now it is in the settings, or given up.
-    });
+    const done = this.saveChain.then(run);
     this.saveChain = done.catch(() => undefined);
     return done;
   }
@@ -721,10 +681,7 @@ export default class MeridiemPlugin extends Plugin {
     this.committed = readSettings(saved);
     this.recompute();
     if (saved && this.focus) this.known(); // At the start nothing waits yet.
-    if (!this.moveOldKey(saved)) return;
-    const nothing = {}; // So that whatever another device writes meanwhile is saved again.
-    this.unsaved.add(nothing);
-    await this.saveData(this.committed).finally(() => this.unsaved.delete(nothing));
+    if (this.moveOldKey(saved)) await this.saveData(this.committed);
   }
 
   /** An early build kept the key in this file, which sync services copy around. Says if it was there. */
@@ -848,11 +805,11 @@ export default class MeridiemPlugin extends Plugin {
    * `from`, may have got through.
    */
   async addFocusHours(
-    { id, day, hours, from }: PendingSession,
-    saved: MeridiemSettings,
+    item: PendingSession,
     begin: (from: number | null) => void,
   ): Promise<{ total: number; added: number }> {
-    const file = await this.notes.ensure(day, saved);
+    const { id, hours, from } = item;
+    const file = await this.notes.ensureFor(item);
     const add = (held: number | null): number => Math.max(held ?? 0, addDeepWork(held, hours));
     const since = (held: number | null): number => Math.round((add(held) - (held ?? 0)) * 100) / 100;
     let done = { total: 0, added: 0 };

@@ -154,6 +154,7 @@ export function fakeVault(
       for (const run of waiting.splice(0)) run();
     },
     add: create,
+    remove: (path: string) => files.delete(path),
     /** What Obsidian waits for before it closes. */
     quit: () => {
       const waits: Promise<unknown>[] = [];

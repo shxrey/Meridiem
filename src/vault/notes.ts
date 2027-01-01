@@ -12,6 +12,8 @@ import {
   clearReceipts,
   completeTask,
   findReceipts,
+  isBegun,
+  isNotePath,
   lineReceipt,
   logFocusLines,
   noteState,
@@ -59,6 +61,9 @@ interface TasksPlugin {
   loadData?: () => Promise<{ statusSettings?: { customStatuses?: { symbol?: unknown; type?: unknown }[] } } | null>;
   apiV1?: { executeToggleTaskDoneCommand?: (line: string, path: string) => string };
 }
+
+/** A session's note was there, and now it is gone or has another name. */
+export class NoteGone extends Error {}
 
 /** Long enough for all the notes of a year to be read with the same statuses. */
 const DONE_FOR_MS = 5000;
@@ -207,7 +212,16 @@ export class DailyNotes {
   }
 
   async ensure(date: IsoDate, from = this.settings()): Promise<TFile> {
-    return this.find(date, from) ?? (await this.create(date, from));
+    return this.find(date, from) ?? (await this.create(this.path(date, from), date, from));
+  }
+
+  /** A session's own note. One that it was begun in is never made again: someone moved or deleted it. */
+  async ensureFor(item: PendingSession): Promise<TFile> {
+    const { path } = item;
+    if (!isNotePath(path)) throw new Error(path);
+    const file = this.app.vault.getFileByPath(path);
+    if (!file && isBegun(item)) throw new NoteGone(path);
+    return file ?? this.create(path, item.day, this.saved());
   }
 
   async appendTodos(date: IsoDate, items: readonly string[]): Promise<TFile> {
@@ -301,19 +315,18 @@ export class DailyNotes {
    * at that moment, and which lines there will be, and can still stop it by throwing. A line that
    * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
    * and `to`, may have got through: each of its lines answers for itself. So does the one that it `keeps`.
-   * `saved` says where the note is, and is the same for every step of a session.
    */
   async logFocus(
-    { id, day, entry, seen, to, keeps }: PendingSession,
-    saved: MeridiemSettings,
+    item: PendingSession,
     parts: () => LineParts,
     begin: (seen: string, to: LineParts, keeps?: keyof LineParts) => void,
   ): Promise<boolean> {
+    const { id, entry, seen, to, keeps } = item;
     const wanted = (): LineParts => partsFor(entry, parts());
     const isNew = seen === undefined && to === undefined;
     if (isNew && !wanted().study && !wanted().focus) return false; // So no note either.
     let isKept = false;
-    await this.app.vault.process(await this.ensure(day, saved), (text) => {
+    await this.app.vault.process(await this.ensureFor(item), (text) => {
       const there = findReceipts(text, id);
       const now = wanted();
       if (seen !== undefined || keeps) {
@@ -334,13 +347,9 @@ export class DailyNotes {
   }
 
   /** Takes a session's receipts out of its note, for the steps this device knows are done. */
-  async clearReceipts(
-    { id, day }: PendingSession,
-    saved: MeridiemSettings,
-    done: { hours: boolean; lines: boolean },
-  ): Promise<void> {
-    const file = this.find(day, saved);
-    if (!file) return;
+  async clearReceipts({ id, path }: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
+    const file = this.app.vault.getFileByPath(path!);
+    if (!file) return; // A note that is gone took them with it.
     const clear = (text: string): string => clearReceipts(text, id, done);
     const text = await this.app.vault.read(file);
     if (clear(text) !== text) await this.app.vault.process(file, clear);
@@ -436,8 +445,7 @@ export class DailyNotes {
     return added;
   }
 
-  private create(date: IsoDate, from: MeridiemSettings): Promise<TFile> {
-    const path = this.path(date, from);
+  private create(path: string, date: IsoDate, from: MeridiemSettings): Promise<TFile> {
     // Two quick clicks share one creation instead of racing for the same path.
     let creation = this.creating.get(path);
     if (!creation) {

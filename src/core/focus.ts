@@ -399,6 +399,8 @@ export class Unsure extends Error {
 export interface PendingSession {
   id: string;
   day: IsoDate;
+  /** Its note, from the settings at the time. Every step goes there, whatever they say later. */
+  path?: string;
   entry: FocusEntry;
   /** Still to be added to the day's deep work. */
   hours: number;
@@ -415,6 +417,16 @@ export interface PendingSession {
   /** Logged earlier. Only its line under Focus is on its way, from this device to the note. */
   isMoving?: boolean;
 }
+
+/** Whether something was written to its note, or may have been. So that note was there. */
+export const isBegun = ({ entry, hours, isMoving, from, seen, to }: PendingSession): boolean =>
+  from !== undefined || seen !== undefined || !!to || (hours === 0 && entry.status !== 'abandoned' && !isMoving);
+
+/** Whether this is a plain path to a note inside the vault, in no hidden folder. */
+export const isNotePath = (path: unknown): path is string =>
+  typeof path === 'string' &&
+  /\.md$/i.test(path) &&
+  !/^\w:|(^|\/)[.\s/]|\s\/|[\\\p{Cc}]/u.test(path);
 
 /** Whether hours are none, because they were added, or what a session of so many minutes comes to. */
 const isHoursOf = (hours: unknown, minutes: number): boolean =>

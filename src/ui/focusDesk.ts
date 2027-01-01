@@ -8,6 +8,7 @@ import {
   findPinned,
   focusLine,
   isLive,
+  isNotePath,
   loggedElsewhere,
   newCycle,
   phaseMinutes,
@@ -40,7 +41,8 @@ import {
 } from '../core/timer';
 import { NotANumber, type MeridiemUriAction } from '../core/uri';
 import type MeridiemPlugin from '../main';
-import type { IsoDate, MeridiemSettings } from '../types';
+import type { IsoDate } from '../types';
+import { NoteGone } from '../vault/notes';
 import { offer, offerRetry } from './dom';
 import { EndFocusModal } from './endFocus';
 import { ringBell } from './sound';
@@ -416,7 +418,7 @@ export class FocusDesk {
     const log = this.todaysLog();
     if (!log.pending.some((item) => item.id === id)) {
       const isAbandoned = entry.status === 'abandoned';
-      const item = { id, day, entry, hours: isAbandoned ? 0 : elapsedToHours(seconds) };
+      const item = { id, day, path: this.pathFor(day), entry, hours: isAbandoned ? 0 : elapsedToHours(seconds) };
       if (!this.commit({ ...log, pending: [...log.pending, item] })) return false;
       if (isAbandoned) new Notice(`Session abandoned after ${entry.minutes} min. It stands withered in the garden.`);
     }
@@ -450,11 +452,17 @@ export class FocusDesk {
     const { day, lines, pending } = this.log;
     const moving = lines.flatMap((line) => {
       const entry = readFocusLine(line);
-      return entry ? [{ id: newId(), day, entry, hours: 0, isMoving: true }] : [];
+      return entry ? [{ id: newId(), day, path: this.pathFor(day), entry, hours: 0, isMoving: true }] : [];
     });
     if (moving.length === 0) return;
     this.log = { day, lines: [], pending: [...moving, ...pending] };
     this.store('focus-log', this.log);
+  }
+
+  /** The note of a new session. Until the settings are known nobody can say which that is. */
+  private pathFor(day: IsoDate): string | undefined {
+    const { notes, committed, isRead } = this.plugin;
+    return isRead ? notes.path(day, committed) : undefined;
   }
 
   private pending(id: string): PendingSession | undefined {
@@ -485,11 +493,12 @@ export class FocusDesk {
    */
   private async write(id: string): Promise<void> {
     const { plugin } = this;
-    const item = this.pending(id);
-    if (!item) return;
+    const waiting = this.pending(id);
+    if (!waiting) return;
+    // One from before the settings were known gets its note now, and so does one without a real path.
+    if (!isNotePath(waiting.path)) this.change(id, { path: this.pathFor(waiting.day) });
+    const item = this.pending(id)!;
     const { day, entry, hours } = item;
-    // Another folder can be saved between two steps. All of them go to the same note.
-    const saved = plugin.committed;
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
     let problem: unknown = null;
     /** Nothing was written now. What an earlier try got done is still to be found out. */
@@ -501,7 +510,7 @@ export class FocusDesk {
     };
     if (hours > 0) {
       try {
-        const { total, added } = await plugin.addFocusHours(item, saved, (from) => this.note(id, { from }));
+        const { total, added } = await plugin.addFocusHours(item, (from) => this.note(id, { from }));
         this.note(id, { hours: 0, from: undefined });
         const what = entry.status === 'completed' ? 'Focus complete' : 'Focus logged';
         new Notice(
@@ -519,7 +528,7 @@ export class FocusDesk {
         focus: this.isInNote,
       });
       try {
-        const isKept = await plugin.notes.logFocus(item, saved, parts, (seen, to, keeps) => this.note(id, { seen, to, keeps }));
+        const isKept = await plugin.notes.logFocus(this.pending(id)!, parts, (seen, to, keeps) => this.note(id, { seen, to, keeps }));
         if (!this.place(id, item, isKept)) throw new Error(CANT_SAVE);
       } catch (error) {
         failed(error, { seen: item.seen, to: item.to, keeps: item.keeps });
@@ -527,7 +536,7 @@ export class FocusDesk {
     }
     if (plugin.unloaded) return;
     try {
-      await this.finish(id, saved);
+      await this.finish(id);
     } catch (error) {
       problem ??= error;
     }
@@ -536,16 +545,16 @@ export class FocusDesk {
     offerRetry(
       problem instanceof NotANumber
         ? `Deep work isn’t a number in the note ${when}, so ${hours} h of focus wasn’t added. Correct it there first.`
-        : `Meridiem couldn't write all of a session down: ${focusLine(entry)}. It isn’t lost, and will be tried again.`,
+        : `Meridiem couldn't write all of a session down: ${focusLine(entry)}. It isn’t lost, and will be tried again${problem instanceof NoteGone ? ` once ${problem.message} is back` : ''}.`,
       () => void this.flush(),
     );
   }
 
   /** Takes the receipts of what is done out of the note, and lets go of a session that is all done. */
-  private async finish(id: string, saved: MeridiemSettings): Promise<void> {
+  private async finish(id: string): Promise<void> {
     const item = this.pending(id)!;
     const done = { hours: item.hours === 0, lines: item.isPlaced === true };
-    await this.plugin.notes.clearReceipts(item, saved, done);
+    await this.plugin.notes.clearReceipts(item, done);
     if (!done.hours || !done.lines) return;
     // A countdown that couldn't be cleared would start over once nobody knows that it ended.
     const isLeft = readSession(this.plugin.device.get('focus-session'))?.id === id;

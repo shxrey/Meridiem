@@ -16,6 +16,8 @@ import {
   phaseMinutes,
   readCycle,
   readFocusLine,
+  isBegun,
+  isNotePath,
   readFocusLog,
   placeTasks,
   findByWords,
@@ -420,6 +422,22 @@ describe('lines about sessions', () => {
     const item = { id: 'a', day: DAY, entry: entry(), hours: 0.85 };
     expect(readFocusLog({ pending: [item] }, DAY).pending).toHaveLength(1);
     expect(readFocusLog({ pending: [null, 'x', { ...item, ...damage }] }, DAY).pending).toEqual([]);
+  });
+
+  it('takes only the path of a note in the vault for one', () => {
+    for (const path of ['2027-01-05.md', 'Daily/2027/Day #1 (v1.2).MD', 'Journal/Jänner 5.md']) expect(isNotePath(path)).toBe(true);
+    const bad = ['', 4, null, ['a.md'], 'a', 'a.txt', '/a.md', '//a/b.md', 'a//b.md', '../a.md', 'a/../b.md', './a.md'];
+    const worse = ['.obsidian/a.md', 'a/.md', 'C:/a.md', 'c:a.md', 'a\\b.md', 'a\n.md', 'a\0.md', ' a.md', 'a /b.md', 'a/ b.md', 'a.md '];
+    for (const path of [...bad, ...worse]) expect(isNotePath(path)).toBe(false);
+  });
+
+  it('knows whether a session’s note was there', () => {
+    const item = { id: 'a', day: DAY, entry: entry(), hours: 0.85 };
+    const withered = { ...item, entry: entry({ minutes: 9, status: 'abandoned' }), hours: 0 };
+    const moving = { ...item, hours: 0, isMoving: true };
+    for (const fresh of [item, withered, moving]) expect(isBegun(fresh)).toBe(false);
+    const begun = [{ hours: 0 }, { from: null }, { seen: '' }, { to: { study: true, focus: false } }];
+    for (const change of begun) expect(isBegun({ ...item, ...change })).toBe(true);
   });
 
   it('keeps every length of a session with the hours it comes to', () => {
