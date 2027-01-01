@@ -40,7 +40,7 @@ import {
 } from '../core/timer';
 import { NotANumber, type MeridiemUriAction } from '../core/uri';
 import type MeridiemPlugin from '../main';
-import type { IsoDate } from '../types';
+import type { IsoDate, MeridiemSettings } from '../types';
 import { offer, offerRetry } from './dom';
 import { EndFocusModal } from './endFocus';
 import { ringBell } from './sound';
@@ -488,6 +488,8 @@ export class FocusDesk {
     const item = this.pending(id);
     if (!item) return;
     const { day, entry, hours } = item;
+    // Another folder can be saved between two steps. All of them go to the same note.
+    const saved = plugin.committed;
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
     let problem: unknown = null;
     /** Nothing was written now. What an earlier try got done is still to be found out. */
@@ -499,7 +501,7 @@ export class FocusDesk {
     };
     if (hours > 0) {
       try {
-        const { total, added } = await plugin.addFocusHours(item, (from) => this.note(id, { from }));
+        const { total, added } = await plugin.addFocusHours(item, saved, (from) => this.note(id, { from }));
         this.note(id, { hours: 0, from: undefined });
         const what = entry.status === 'completed' ? 'Focus complete' : 'Focus logged';
         new Notice(
@@ -517,7 +519,7 @@ export class FocusDesk {
         focus: this.isInNote,
       });
       try {
-        const isKept = await plugin.notes.logFocus(item, parts, (seen, to, keeps) => this.note(id, { seen, to, keeps }));
+        const isKept = await plugin.notes.logFocus(item, saved, parts, (seen, to, keeps) => this.note(id, { seen, to, keeps }));
         if (!this.place(id, item, isKept)) throw new Error(CANT_SAVE);
       } catch (error) {
         failed(error, { seen: item.seen, to: item.to, keeps: item.keeps });
@@ -525,7 +527,7 @@ export class FocusDesk {
     }
     if (plugin.unloaded) return;
     try {
-      await this.finish(id);
+      await this.finish(id, saved);
     } catch (error) {
       problem ??= error;
     }
@@ -540,10 +542,10 @@ export class FocusDesk {
   }
 
   /** Takes the receipts of what is done out of the note, and lets go of a session that is all done. */
-  private async finish(id: string): Promise<void> {
+  private async finish(id: string, saved: MeridiemSettings): Promise<void> {
     const item = this.pending(id)!;
     const done = { hours: item.hours === 0, lines: item.isPlaced === true };
-    await this.plugin.notes.clearReceipts(item, done);
+    await this.plugin.notes.clearReceipts(item, saved, done);
     if (!done.hours || !done.lines) return;
     // A countdown that couldn't be cleared would start over once nobody knows that it ended.
     const isLeft = readSession(this.plugin.device.get('focus-session'))?.id === id;

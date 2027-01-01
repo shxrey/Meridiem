@@ -58,7 +58,10 @@ export class Plugin {
   async saveData(data: unknown): Promise<void> {
     await this.delay();
     this.data = data;
+    this.landed();
   }
+  /** What else happens to the file once it is written, before Obsidian says that it is. */
+  landed: () => void = () => undefined;
   registerView(): void {}
   registerEditorExtension(): void {}
   registerMarkdownPostProcessor(): void {}

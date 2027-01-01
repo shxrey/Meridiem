@@ -301,9 +301,11 @@ export class DailyNotes {
    * at that moment, and which lines there will be, and can still stop it by throwing. A line that
    * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
    * and `to`, may have got through: each of its lines answers for itself. So does the one that it `keeps`.
+   * `saved` says where the note is, and is the same for every step of a session.
    */
   async logFocus(
     { id, day, entry, seen, to, keeps }: PendingSession,
+    saved: MeridiemSettings,
     parts: () => LineParts,
     begin: (seen: string, to: LineParts, keeps?: keyof LineParts) => void,
   ): Promise<boolean> {
@@ -311,7 +313,7 @@ export class DailyNotes {
     const isNew = seen === undefined && to === undefined;
     if (isNew && !wanted().study && !wanted().focus) return false; // So no note either.
     let isKept = false;
-    await this.app.vault.process(await this.ensure(day, this.saved()), (text) => {
+    await this.app.vault.process(await this.ensure(day, saved), (text) => {
       const there = findReceipts(text, id);
       const now = wanted();
       if (seen !== undefined || keeps) {
@@ -332,8 +334,12 @@ export class DailyNotes {
   }
 
   /** Takes a session's receipts out of its note, for the steps this device knows are done. */
-  async clearReceipts({ id, day }: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
-    const file = this.find(day, this.saved());
+  async clearReceipts(
+    { id, day }: PendingSession,
+    saved: MeridiemSettings,
+    done: { hours: boolean; lines: boolean },
+  ): Promise<void> {
+    const file = this.find(day, saved);
     if (!file) return;
     const clear = (text: string): string => clearReceipts(text, id, done);
     const text = await this.app.vault.read(file);

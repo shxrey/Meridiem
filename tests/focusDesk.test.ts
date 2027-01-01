@@ -1325,24 +1325,34 @@ describe('settings', () => {
     });
   });
 
-  it.each([{ logFocusHistory: false }, { sections: readSections({ study: false }) }])('from another device that turn something off count at once: %j', async (off) => {
-    const both = { logFocusHistory: true, sections: readSections({ study: true }) };
-    const { desk, plugin, text } = await open(both);
-    desk.update({ task: 'Graphs #dsa', subject: 'dsa' });
-    desk.press();
-    await vi.advanceTimersByTimeAsync(49 * MIN);
-    const base = baseOf(plugin);
-    const waits = [after(10), after(20 * MIN)];
-    base.delay = () => waits.shift()!();
-    const mine = plugin.saveSettings({ focusChime: false });
-    await settle();
-    base.data = { ...((await base.loadData()) as object), ...off };
-    const other = plugin.onExternalSettingsChange();
-    await pass(2);
-    expect(text(NOTE)!.match(/^- .*50m.*$/gm)).toEqual(['sections' in off ? '- 10:00 50m #dsa Graphs' : '- 50m #dsa Graphs']);
-    await pass(20);
-    await Promise.all([mine, other]);
-    expect(base.data).toMatchObject({ ...both, ...off, focusChime: false });
+  describe.each(['what was changed here', 'both together'])('from another device that turn something off count at once, while %s is being saved', (pending) => {
+    it.each([{ logFocusHistory: false }, { sections: readSections({ study: false }) }])('%j', async (off) => {
+      const both = { logFocusHistory: true, sections: readSections({ study: true }) };
+      const { desk, plugin, text } = await open(both);
+      desk.update({ task: 'Graphs #dsa', subject: 'dsa' });
+      desk.press();
+      await vi.advanceTimersByTimeAsync(49 * MIN);
+      const base = baseOf(plugin);
+      const waits = pending === 'both together' ? [after(10), after(20 * MIN)] : [after(20 * MIN), after(10)];
+      base.delay = () => waits.shift()!();
+      const mine = plugin.saveSettings({ focusChime: false });
+      await settle();
+      base.data = { ...((await base.loadData()) as object), ...off };
+      const other = plugin.onExternalSettingsChange();
+      await pass(2);
+      expect(waits).toHaveLength(pending === 'both together' ? 0 : 1);
+      expect(text(NOTE)!.match(/^- .*50m.*$/gm)).toEqual(['sections' in off ? '- 10:00 50m #dsa Graphs' : '- 50m #dsa Graphs']);
+      await pass(20);
+      await Promise.all([mine, other]);
+      expect(base.data).toMatchObject({ ...both, ...off, focusChime: false });
+      expect(plugin.settings).toMatchObject(off);
+      // And no longer than that is so.
+      base.delay = after(0);
+      const on = plugin.saveSettings(both);
+      await settle();
+      await on;
+      expect(plugin.sessionParts).toEqual({ study: true, focus: true });
+    });
   });
 
   it('from an early build hand over its key, also while something else is saved', async () => {
@@ -1420,7 +1430,7 @@ describe('settings', () => {
 
     it('are not the standard ones because the file is gone for a moment', async () => {
       const vault = await start();
-      vault.load.mockResolvedValue(null);
+      vault.load.mockImplementation(() => Promise.resolve(baseOf(vault.plugin).data ?? null)); // Until it is saved.
       vi.spyOn(vault.plugin.app.vault.adapter, 'exists').mockResolvedValue(false);
       await ready(vault);
       await vault.plugin.onExternalSettingsChange();
@@ -1506,6 +1516,105 @@ describe('settings', () => {
     await Promise.all([mine, external]);
     expect((base.data as MeridiemSettings).sections).toMatchObject({ study: true, expenses: true, journal: true });
     expect(plugin.settings.sections).toMatchObject({ study: true, expenses: true, journal: true });
+  });
+
+  it.each([{ dailyFolder: 'Days' }, { logFocusHistory: true }])('keep a second change from another device, made while the first is saved with ours: %j', async (later) => {
+    const { plugin } = await open({ logFocusHistory: true, focusChime: false });
+    const base = baseOf(plugin);
+    const saved = (await base.loadData()) as MeridiemSettings;
+    base.delay = after(20);
+    const mine = plugin.saveSettings({ focusChime: true });
+    await settle();
+    const first = { ...saved, logFocusHistory: false, shortBreakMinutes: 7 };
+    base.data = first;
+    const one = plugin.onExternalSettingsChange();
+    await vi.advanceTimersByTimeAsync(30);
+    await mine; // And now both together are on their way.
+    base.data = { ...first, ...later };
+    const two = plugin.onExternalSettingsChange();
+    await vi.advanceTimersByTimeAsync(100);
+    await Promise.all([one, two]);
+    const expected = { ...first, ...later, focusChime: true };
+    expect(base.data).toMatchObject(expected);
+    expect(plugin.settings).toMatchObject(expected);
+  });
+
+  it('keep what another device writes while an old key is taken out of the file', async () => {
+    const { plugin } = await open();
+    const base = baseOf(plugin);
+    vi.spyOn(plugin.device, 'setGeminiKey').mockReturnValue(true);
+    vi.spyOn(plugin.device, 'geminiKey', 'get').mockReturnValue('');
+    const saved = (await base.loadData()) as object;
+    base.delay = after(20);
+    base.data = { ...saved, geminiApiKey: 'test-key' };
+    const one = plugin.onExternalSettingsChange();
+    await vi.advanceTimersByTimeAsync(5);
+    base.data = { ...saved, dailyFolder: 'Days' };
+    const two = plugin.onExternalSettingsChange();
+    await vi.advanceTimersByTimeAsync(100);
+    await Promise.all([one, two]);
+    expect(base.data).toMatchObject({ dailyFolder: 'Days' });
+    expect(base.data).not.toHaveProperty('geminiApiKey');
+    expect(plugin.settings.dailyFolder).toBe('Days');
+  });
+
+  it('are saved again when another device writes the file before they count as saved', async () => {
+    const { plugin, notices } = await open({ focusChime: false });
+    const base = baseOf(plugin);
+    const saved = (await base.loadData()) as object;
+    let writes = 0;
+    base.landed = () => {
+      writes += 1;
+      if (writes === 1) base.data = { ...saved, dailyFolder: 'Days' };
+    };
+    await plugin.changeSettings({ focusChime: true });
+    expect(writes).toBe(2);
+    expect(base.data).toMatchObject({ dailyFolder: 'Days', focusChime: true });
+    expect(plugin.settings).toMatchObject({ dailyFolder: 'Days', focusChime: true });
+    // Hearing of it afterwards changes nothing more.
+    await plugin.onExternalSettingsChange();
+    expect(writes).toBe(2);
+    expect(plugin.settings).toMatchObject({ dailyFolder: 'Days', focusChime: true });
+    expect(notices).toEqual([]);
+  });
+
+  it('don’t count as saved when the file never has them', async () => {
+    const { desk, plugin, text, notices } = await open({ logFocusHistory: false });
+    const base = baseOf(plugin);
+    const other = { ...((await base.loadData()) as object), dailyFolder: 'Days' };
+    base.landed = () => void (base.data = other);
+    await plugin.changeSettings({ logFocusHistory: true, dailyFolder: 'New' });
+    expect(notices).toEqual(['Meridiem couldn’t save that setting. Try again.']);
+    expect(plugin.settings).toMatchObject({ logFocusHistory: false, dailyFolder: 'Days' });
+    desk.startFocus(25);
+    await pass(25);
+    expect(text(`New/${TODAY}.md`)).toBeUndefined();
+    expect(text(`Days/${TODAY}.md`)).toContain('deepWorkHours: 0.4');
+    expect(text(`Days/${TODAY}.md`)).not.toContain('## Focus');
+  });
+
+  it.each(['logFocus', 'clearReceipts'] as const)('with another folder keep a session in one note, also when saved right before %s', async (step) => {
+    const { desk, plugin, text, saved } = await open({ logFocusHistory: true });
+    const { notes } = plugin;
+    const go = notes[step].bind(notes) as (...args: unknown[]) => Promise<never>;
+    vi.spyOn(notes, step).mockImplementationOnce(async (...args: unknown[]) => {
+      await plugin.saveSettings({ dailyFolder: 'New' });
+      return go(...args);
+    });
+    desk.update({ task: 'Graphs #dsa', subject: 'dsa' });
+    desk.startFocus(50);
+    await pass(50);
+    expect(plugin.settings.dailyFolder).toBe('New');
+    expect(text(`New/${TODAY}.md`)).toBeUndefined();
+    expect(text(NOTE)).toContain('deepWorkHours: 0.85\n');
+    expect(text(NOTE)).toContain('## Study\n- 50m #dsa Graphs\n');
+    expect(text(NOTE)).toContain('## Focus\n- 10:00 50m #dsa Graphs\n');
+    expect(text(NOTE)).not.toMatch(/Receipt|%%focus/);
+    expect(saved['meridiem-focus-log']).toMatchObject({ lines: [], pending: [] });
+    desk.startFocus(10);
+    await pass(10);
+    expect(text(`New/${TODAY}.md`)).toContain('deepWorkHours: 0.15\n');
+    expect(count(text(NOTE), '10m')).toBe(0);
   });
 
   it.each([
