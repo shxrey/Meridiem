@@ -236,7 +236,7 @@ Photos you add under `## Pictures` are saved in your vault and go nowhere else. 
 
 ## Settings on more than one device
 
-Your settings sync as one file, `data.json`. Meridiem reads it again before each save and only changes what you changed, so different settings changed on two devices are normally both kept. Obsidian has no way to save a file only if nobody else changed it meanwhile, though. If two devices change the same setting at the same moment, the last one saved counts, and a change that arrives in the instant another is being saved can be lost. If a setting isn't what you chose, set it again once both devices have synced.
+Your settings sync as one file, `data.json`. Meridiem reads it again before each save and only changes what you changed, so different settings changed on two devices are normally both kept. Obsidian has no way to save a file only if nobody else changed it meanwhile, though. If two devices change the same setting at the same moment, the last one saved counts, and a change that arrives in the instant another is being saved can be lost. Likewise, if another device turns off **Study** or **Keep the garden in the note** at the very moment a session ends on this one, that session can still land in the note. If a setting isn't what you chose, set it again once both devices have synced.
 
 ## Development
 
@@ -246,7 +246,7 @@ npm run dev        # rebuild on change
 npm run typecheck
 npm run lint
 npm test           # Vitest, 100% coverage enforced on src/core/ + store.ts
-npm run build      # production main.js (~287 KB, zero runtime dependencies)
+npm run build      # production main.js (~289 KB, zero runtime dependencies)
 ```
 
 ## License

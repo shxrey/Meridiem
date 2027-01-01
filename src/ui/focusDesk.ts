@@ -7,6 +7,7 @@ import {
   findByWords,
   findPinned,
   focusLine,
+  isBegun,
   isLive,
   isNotePath,
   loggedElsewhere,
@@ -449,10 +450,14 @@ export class FocusDesk {
    * nothing else saved, without all that waits being saved with it.
    */
   private moveLines(): void {
-    const { day, lines, pending } = this.log;
+    const { day, lines, paths, pending } = this.log;
     const moving = lines.flatMap((line) => {
       const entry = readFocusLine(line);
-      return entry ? [{ id: newId(), day, path: this.pathFor(day), entry, hours: 0, isMoving: true }] : [];
+      if (!entry) return [];
+      const home = paths?.[line];
+      // What had hours or a line under Study has a note already. One that was given up had neither.
+      const isBlank = !home || entry.status === 'abandoned';
+      return [{ id: newId(), day, path: home ?? this.pathFor(day), entry, hours: 0, isMoving: true, isBlank }];
     });
     if (moving.length === 0) return;
     this.log = { day, lines: [], pending: [...moving, ...pending] };
@@ -469,10 +474,13 @@ export class FocusDesk {
     return this.log.pending.find((item) => item.id === id);
   }
 
-  private change(id: string, change: Partial<PendingSession>, lines: readonly string[] = []): boolean {
+  private change(id: string, change: Partial<PendingSession>, line?: string): boolean {
     const log = this.todaysLog();
     const pending = log.pending.map((item) => (item.id === id ? { ...item, ...change } : item));
-    return this.commit({ ...log, lines: [...log.lines, ...lines], pending });
+    if (!line) return this.commit({ ...log, pending });
+    const path = this.pending(id)?.path;
+    const paths = isNotePath(path) ? { ...log.paths, [line]: path } : log.paths;
+    return this.commit({ ...log, lines: [...log.lines, line], paths, pending });
   }
 
   /** Notes how far a session has got. Throws when that can't be saved, which stops the next step. */
@@ -481,9 +489,10 @@ export class FocusDesk {
   }
 
   /** Its lines are done. A plant that the note doesn't keep stays here for the day. */
-  private place(id: string, { day, entry }: PendingSession, isKept: boolean): boolean {
+  private place(id: string, { day, entry }: PendingSession, isKept: boolean | null): boolean {
     const isHere = !isKept && day === this.todaysLog().day;
-    return this.change(id, { isPlaced: true, seen: undefined, to: undefined, keeps: undefined }, isHere ? [`- ${focusLine(entry)}`] : []);
+    const done = { isPlaced: true, isBlank: isKept === null, seen: undefined, to: undefined, keeps: undefined };
+    return this.change(id, done, isHere ? `- ${focusLine(entry)}` : undefined);
   }
 
   /**
@@ -495,8 +504,15 @@ export class FocusDesk {
     const { plugin } = this;
     const waiting = this.pending(id);
     if (!waiting) return;
-    // One from before the settings were known gets its note now, and so does one without a real path.
-    if (!isNotePath(waiting.path)) this.change(id, { path: this.pathFor(waiting.day) });
+    if (!isNotePath(waiting.path)) {
+      // In another note it could count twice.
+      if (isBegun(waiting)) {
+        const problem = `Meridiem can’t tell which note a session was being written to: ${focusLine(waiting.entry)}. It waits on this device, and nothing more is added. Dismiss it once the note has what it should.`;
+        return this.hold(id, problem);
+      }
+      // One from before the settings were known gets its note now.
+      this.change(id, { path: this.pathFor(waiting.day) });
+    }
     const item = this.pending(id)!;
     const { day, entry, hours } = item;
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
@@ -542,12 +558,33 @@ export class FocusDesk {
     }
     if (!problem || plugin.unloaded) return;
     console.error('Meridiem: could not write a session down', problem);
-    offerRetry(
+    const isGone = problem instanceof NoteGone;
+    const left = this.pending(id)!;
+    const retry = (): void => void this.flush();
+    if (isGone && left.isPlaced && left.hours === 0) {
+      return this.hold(id, `${item.path} was renamed or deleted before Meridiem took its hidden receipt out of it: ${focusLine(entry)}. The session was logged there. This is tidied up once the note is back. If it is gone for good, dismiss this.`, retry);
+    }
+    const message =
       problem instanceof NotANumber
         ? `Deep work isn’t a number in the note ${when}, so ${hours} h of focus wasn’t added. Correct it there first.`
-        : `Meridiem couldn't write all of a session down: ${focusLine(entry)}. It isn’t lost, and will be tried again${problem instanceof NoteGone ? ` once ${problem.message} is back` : ''}.`,
-      () => void this.flush(),
-    );
+        : `Meridiem couldn't write all of a session down: ${focusLine(entry)}. It isn’t lost, and will be tried again${isGone ? ` once ${item.path} is back` : ''}.`;
+    // Only a line for the garden is left of one that moves, and no time.
+    if (isGone && item.isMoving) this.hold(id, message, retry);
+    else offerRetry(message, retry);
+  }
+
+  /** Says that a session has to wait, once until it is answered, and lets someone let go of it. */
+  private hold(id: string, problem: string, retry?: () => void): void {
+    const key = `${id} note`;
+    if (this.asked.has(key)) return;
+    const answer = (run: () => void) => (): void => {
+      this.asked.delete(key);
+      run();
+    };
+    // Not while it is being written.
+    const letGo = (): void => void this.track((this.queue = this.queue.then(() => this.drop(id))));
+    const again: [string, () => void][] = retry ? [['Try again', answer(retry)]] : [];
+    this.asked.set(key, offer(problem, [...again, ['Dismiss', answer(letGo)]]));
   }
 
   /** Takes the receipts of what is done out of the note, and lets go of a session that is all done. */
@@ -555,7 +592,10 @@ export class FocusDesk {
     const item = this.pending(id)!;
     const done = { hours: item.hours === 0, lines: item.isPlaced === true };
     await this.plugin.notes.clearReceipts(item, done);
-    if (!done.hours || !done.lines) return;
+    if (done.hours && done.lines) this.drop(id);
+  }
+
+  private drop(id: string): void {
     // A countdown that couldn't be cleared would start over once nobody knows that it ended.
     const isLeft = readSession(this.plugin.device.get('focus-session'))?.id === id;
     if (isLeft && !this.store('focus-session', null)) return;
@@ -600,7 +640,7 @@ export class FocusDesk {
     // Without the settings nobody knows which it is.
     if (this.log.day !== today() && this.plugin.isRead) {
       if (this.isInNote) this.moveLines();
-      this.log = { ...this.log, day: today(), lines: [] };
+      this.log = { day: today(), lines: [], pending: this.log.pending };
     }
     return this.log;
   }

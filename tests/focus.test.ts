@@ -418,6 +418,7 @@ describe('lines about sessions', () => {
     ['all of its hours', { hours: 0.8 }],
     ['a yes or no', { isPlaced: {} }],
     ['a yes or no here, too', { isMoving: 1 }],
+    ['a yes or no about its note', { isBlank: 1 }],
   ])('drops a session on the device that has not %s', (_what, damage) => {
     const item = { id: 'a', day: DAY, entry: entry(), hours: 0.85 };
     expect(readFocusLog({ pending: [item] }, DAY).pending).toHaveLength(1);
@@ -428,7 +429,9 @@ describe('lines about sessions', () => {
     for (const path of ['2027-01-05.md', 'Daily/2027/Day #1 (v1.2).MD', 'Journal/Jänner 5.md']) expect(isNotePath(path)).toBe(true);
     const bad = ['', 4, null, ['a.md'], 'a', 'a.txt', '/a.md', '//a/b.md', 'a//b.md', '../a.md', 'a/../b.md', './a.md'];
     const worse = ['.obsidian/a.md', 'a/.md', 'C:/a.md', 'c:a.md', 'a\\b.md', 'a\n.md', 'a\0.md', ' a.md', 'a /b.md', 'a/ b.md', 'a.md '];
-    for (const path of [...bad, ...worse]) expect(isNotePath(path)).toBe(false);
+    const names = [':', '?', '*', '|', '<', '>', '"', '\u007f'].flatMap((mark) => [`a${mark}b.md`, `a${mark}/b.md`]);
+    const ends = ['a./b.md', 'a/b /c.md', 'a/b./c.md', '..md'];
+    for (const path of [...bad, ...worse, ...names, ...ends]) expect(isNotePath(path)).toBe(false);
   });
 
   it('knows whether a session’s note was there', () => {
@@ -436,8 +439,17 @@ describe('lines about sessions', () => {
     const withered = { ...item, entry: entry({ minutes: 9, status: 'abandoned' }), hours: 0 };
     const moving = { ...item, hours: 0, isMoving: true };
     for (const fresh of [item, withered, moving]) expect(isBegun(fresh)).toBe(false);
-    const begun = [{ hours: 0 }, { from: null }, { seen: '' }, { to: { study: true, focus: false } }];
+    const begun = [{ hours: 0 }, { from: null }, { seen: '' }, { to: { study: true, focus: false } }, { keeps: 'study' }, { isPlaced: true }, { isBlank: false }] as const;
+    expect(isBegun({ ...item, isPlaced: true, isBlank: true })).toBe(false); // No line was wanted.
     for (const change of begun) expect(isBegun({ ...item, ...change })).toBe(true);
+  });
+
+  it('keeps the note of a line on the device, if it is one and the line is there', () => {
+    const log = { day: DAY, lines: ['- 09:05 50m', '- 10:05 50m'], pending: [] };
+    const paths = { '- 09:05 50m': 'Daily/a.md', '- 10:05 50m': '../a.md', '- 11:05 50m': 'Daily/a.md' };
+    expect(readFocusLog({ ...log, paths }, DAY)).toEqual({ ...log, paths: { '- 09:05 50m': 'Daily/a.md' } });
+    for (const none of [undefined, null, 4, 'x', ['a.md']]) expect(readFocusLog({ ...log, paths: none }, DAY)).toEqual(log);
+    expect(readFocusLog({ ...log, paths }, '2027-01-06')).toEqual({ day: '2027-01-06', lines: [], pending: [] });
   });
 
   it('keeps every length of a session with the hours it comes to', () => {

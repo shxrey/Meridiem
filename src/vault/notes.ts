@@ -315,16 +315,17 @@ export class DailyNotes {
    * at that moment, and which lines there will be, and can still stop it by throwing. A line that
    * has its receipt is never written again. Throws `Unsure` when an earlier try, which left `seen`
    * and `to`, may have got through: each of its lines answers for itself. So does the one that it `keeps`.
+   * It is `null` when no part is to have the session. Then nobody looked at the note.
    */
   async logFocus(
     item: PendingSession,
     parts: () => LineParts,
     begin: (seen: string, to: LineParts, keeps?: keyof LineParts) => void,
-  ): Promise<boolean> {
+  ): Promise<boolean | null> {
     const { id, entry, seen, to, keeps } = item;
     const wanted = (): LineParts => partsFor(entry, parts());
     const isNew = seen === undefined && to === undefined;
-    if (isNew && !wanted().study && !wanted().focus) return false; // So no note either.
+    if (isNew && !wanted().study && !wanted().focus) return null;
     let isKept = false;
     await this.app.vault.process(await this.ensureFor(item), (text) => {
       const there = findReceipts(text, id);
@@ -346,10 +347,15 @@ export class DailyNotes {
     return isKept;
   }
 
-  /** Takes a session's receipts out of its note, for the steps this device knows are done. */
-  async clearReceipts({ id, path }: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
-    const file = this.app.vault.getFileByPath(path!);
-    if (!file) return; // A note that is gone took them with it.
+  /**
+   * Takes a session's receipts out of its note, for the steps this device knows are done. One that is
+   * gone can have them under another name.
+   */
+  async clearReceipts(item: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
+    const { id, path } = item;
+    const file = isNotePath(path) ? this.app.vault.getFileByPath(path) : null;
+    if (!file && isBegun(item)) throw new NoteGone(path);
+    if (!file) return;
     const clear = (text: string): string => clearReceipts(text, id, done);
     const text = await this.app.vault.read(file);
     if (clear(text) !== text) await this.app.vault.process(file, clear);

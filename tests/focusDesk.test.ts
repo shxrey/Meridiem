@@ -836,6 +836,8 @@ describe('the note of a session', () => {
   const pending = (saved: Saved): PendingSession[] => (saved['meridiem-focus-log'] as { pending: PendingSession[] }).pending;
   const isGone = (notice: string): boolean => notice.startsWith('Meridiem couldn') && notice.endsWith(`10:00 50m #dsa Graphs. It isn’t lost, and will be tried again once ${OLD} is back.`);
 
+  const isLeft = (notice: string): boolean => notice.includes(OLD) && notice.includes('receipt') && notice.includes('10:00 50m #dsa Graphs');
+
   /** What is on the disk at every moment of writing a session down: Obsidian can close at each. */
   async function moments(files: Files = { [OLD]: EMPTY }): Promise<{ saved: Saved; files: Files }[]> {
     const steps: { saved: Saved; files: Files }[] = [];
@@ -905,7 +907,14 @@ describe('the note of a session', () => {
       }
       expect(vault.paths()).toEqual([]);
       if (item!.isPlaced) {
-        expect([pending(vault.saved), vault.notices]).toEqual([[], []]); // Only its receipts were left.
+        // Only its receipts were left. Those are still looked for, for as long as nobody lets go of it.
+        expect(vault.notices).toEqual([expect.toSatisfy(isLeft)]);
+        expect(pending(vault.saved)).toMatchObject([{ path: OLD, hours: 0, isPlaced: true }]);
+        await vault.add(OLD, files[OLD]!);
+        Notice.buttons[0]!.fire('click');
+        await settle();
+        expectWhole(vault.text(OLD));
+        expect(pending(vault.saved)).toEqual([]);
         continue;
       }
       expect(vault.notices).toEqual([expect.toSatisfy(isGone)]);
@@ -930,8 +939,168 @@ describe('the note of a session', () => {
     desk.press();
     await pass(50);
     expect(vault.paths()).toEqual([]);
-    expect(vault.notices.filter(isGone)).toHaveLength(step === 'logFocus' ? 1 : 0);
-    expect(pending(vault.saved)).toHaveLength(step === 'logFocus' ? 1 : 0);
+    expect(vault.notices.filter(step === 'logFocus' ? isGone : isLeft)).toHaveLength(1);
+    expect(pending(vault.saved)).toHaveLength(1);
+  });
+
+  it('can be gone for good: then someone lets go of its receipts, and is told only once before', async () => {
+    const steps = await moments();
+    const { saved } = steps.find((step) => pending(step.saved)[0]!.isPlaced)!;
+    const vault = await open(JOURNAL, copy(saved), {});
+    void vault.desk.flush();
+    await settle();
+    expect(vault.notices).toEqual([expect.toSatisfy(isLeft)]);
+    Notice.buttons[0]!.fire('click'); // Try again: it is still gone.
+    await settle();
+    expect(vault.notices.filter(isLeft)).toHaveLength(2);
+    Notice.buttons.at(-1)!.fire('click');
+    await settle();
+    expect(pending(vault.saved)).toEqual([]);
+    void vault.desk.flush();
+    await settle();
+    expect(vault.notices).toHaveLength(2);
+    expect(vault.paths()).toEqual([]);
+  });
+
+  it('can come back right before someone lets go of it, and then all of it is done first', async () => {
+    const steps = await moments();
+    const { saved, files } = steps.find((step) => pending(step.saved)[0]!.isPlaced)!;
+    const vault = await open(JOURNAL, copy(saved), {});
+    await vault.add(OLD, files[OLD]!);
+    const dismiss = Notice.buttons.at(-1)!;
+    const flushed = vault.desk.flush();
+    dismiss.fire('click');
+    await settle();
+    await flushed;
+    expectWhole(vault.text(OLD));
+    expect(pending(vault.saved)).toEqual([]);
+    expect(console.error).toHaveBeenCalledTimes(1); // Only that it was gone.
+  });
+
+  it('is never made again when only its lines are in it, and its hours could not be', async () => {
+    const vault = await open(JOURNAL, {}, { [OLD]: EMPTY.replace('deepWorkHours:', 'deepWorkHours: bogus') });
+    vault.desk.update(graphs);
+    vault.desk.press();
+    await pass(50);
+    const text = vault.text(OLD)!;
+    expect(text).toContain('- 50m #dsa Graphs');
+    expect(pending(vault.saved)).toMatchObject([{ path: OLD, hours: 0.85, isPlaced: true }]);
+    vault.remove(OLD);
+    Notice.button!.fire('click');
+    await settle();
+    expect(vault.paths()).toEqual([]);
+    expect(vault.notices.at(-1)).toSatisfy(isGone);
+    expect(pending(vault.saved)).toHaveLength(1);
+    await vault.add(OLD, text.replace('bogus', '1'));
+    Notice.button!.fire('click');
+    await settle();
+    expect(vault.text(OLD)).toContain('deepWorkHours: 1.85\n');
+    expect(count(vault.text(OLD), '- 50m #dsa Graphs\n')).toBe(1);
+    expect(pending(vault.saved)).toEqual([]);
+  });
+
+  it('is still made when none of it was wanted there yet but its hours', async () => {
+    const vault = await open({ ...JOURNAL, logFocusHistory: false }, {}, {});
+    vi.spyOn(vault.plugin, 'addFocusHours').mockRejectedValueOnce(new Error('Busy.'));
+    vault.desk.press();
+    await pass(50);
+    expect([vault.paths(), pending(vault.saved)]).toMatchObject([[], [{ hours: 0.85, isPlaced: true }]]);
+    Notice.button!.fire('click');
+    await settle();
+    expect(vault.text(OLD)).toContain('deepWorkHours: 0.85\n');
+    expect(pending(vault.saved)).toEqual([]);
+  });
+
+  it('isn’t missed by a session that was given up and has nothing in it', async () => {
+    const vault = await open({ ...JOURNAL, logFocusHistory: false }, {}, {});
+    vault.desk.press();
+    await pass(12);
+    vault.desk.end('abandoned');
+    await settle();
+    expect([vault.paths(), pending(vault.saved)]).toEqual([[], []]);
+    expect(vault.notices).toEqual([expect.stringMatching(/^Session abandoned after 12 min/)]);
+  });
+
+  it.each([undefined, '../Elsewhere.md', 'Jour?nal/a.md'])('is never guessed once a session was begun, when the device has %s for it', async (path) => {
+    for (const { saved, files } of await moments()) {
+      const [item] = pending(saved);
+      if (path === undefined) delete item!.path;
+      else item!.path = path;
+      const isStarted = item!.from !== undefined || item!.hours === 0;
+      const vault = await open(MOVED, copy(saved), files);
+      if (!isStarted) {
+        expectWhole(vault.text(MOVED_NOTE));
+        continue;
+      }
+      expect(vault.paths()).toEqual([OLD]);
+      expect(vault.text(OLD)).toBe(files[OLD]);
+      expect(vault.notices).toEqual([expect.stringMatching(/^Meridiem can’t tell which note .*10:00 50m #dsa Graphs/)]);
+      expect(pending(vault.saved)).toEqual([JSON.parse(JSON.stringify(item))]);
+      void vault.desk.flush();
+      await settle();
+      expect(vault.notices).toHaveLength(1);
+      Notice.button!.fire('click');
+      await settle();
+      expect(pending(vault.saved)).toEqual([]);
+      expect(vault.text(OLD)).toBe(files[OLD]);
+    }
+  });
+
+  it('is only looked for inside the vault, also to clean up', async () => {
+    const { plugin } = await open(JOURNAL);
+    const look = vi.spyOn(plugin.app.vault, 'getFileByPath');
+    const entry = { at: '10:00', minutes: 50, planned: 50, status: 'completed', subject: '', text: '' } as const;
+    const item = { id: 'a', day: TODAY, path: '../Journal/a.md', entry, hours: 0, isPlaced: true };
+    await expect(plugin.notes.clearReceipts(item, { hours: true, lines: true })).rejects.toThrow();
+    expect(look).not.toHaveBeenCalled();
+  });
+
+  describe('that Focus history is turned on for later', () => {
+    const LINE = '- 10:00 50m #dsa Graphs';
+    async function later() {
+      const vault = await open({ ...JOURNAL, logFocusHistory: false }, {}, { [OLD]: EMPTY });
+      vault.desk.update(graphs);
+      vault.desk.press();
+      await pass(50);
+      expect(vault.saved['meridiem-focus-log']).toMatchObject({ lines: [LINE], pending: [] });
+      return vault;
+    }
+
+    it.each(['at once', 'after a restart'])('gets its line too, whatever the folder is then: %s', async (when) => {
+      let vault = await later();
+      if (when === 'after a restart') {
+        vault.plugin.onunload();
+        const files = { [OLD]: vault.text(OLD)! };
+        vault = await open({ ...MOVED, logFocusHistory: false }, copy(vault.saved), files);
+      }
+      await vault.plugin.saveSettings(MOVED);
+      void vault.desk.flush();
+      await settle();
+      expect(vault.paths()).toEqual([OLD]);
+      expectWhole(vault.text(OLD));
+      expect(vault.saved['meridiem-focus-log']).toMatchObject({ lines: [], pending: [] });
+    });
+
+    it('isn’t made again for that, and can be let go of', async () => {
+      const vault = await later();
+      vault.remove(OLD);
+      await vault.plugin.saveSettings(MOVED);
+      void vault.desk.flush();
+      await settle();
+      expect(vault.paths()).toEqual([]);
+      expect(vault.notices.at(-1)).toSatisfy(isGone);
+      expect(pending(vault.saved)).toHaveLength(1);
+      Notice.buttons.at(-1)!.fire('click');
+      await settle();
+      expect([vault.paths(), pending(vault.saved)]).toEqual([[], []]);
+    });
+
+    it('is the one in the settings for a line that came from an earlier build', async () => {
+      const log = { day: TODAY, lines: [LINE], pending: [] };
+      const vault = await open(MOVED, { 'meridiem-focus-log': log }, {});
+      expect(vault.paths()).toEqual([MOVED_NOTE]);
+      expect(vault.text(MOVED_NOTE)).toContain(`## Focus\n${LINE}\n`);
+    });
   });
 
   it('is looked up again when the path on the device isn’t one in the vault', async () => {

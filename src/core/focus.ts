@@ -416,17 +416,22 @@ export interface PendingSession {
   isPlaced?: boolean;
   /** Logged earlier. Only its line under Focus is on its way, from this device to the note. */
   isMoving?: boolean;
+  /** Whether its note has none of its lines, because none was wanted there. */
+  isBlank?: boolean;
 }
 
 /** Whether something was written to its note, or may have been. So that note was there. */
-export const isBegun = ({ entry, hours, isMoving, from, seen, to }: PendingSession): boolean =>
-  from !== undefined || seen !== undefined || !!to || (hours === 0 && entry.status !== 'abandoned' && !isMoving);
+export const isBegun = (item: PendingSession): boolean => {
+  const { entry, hours, from, seen, to, keeps, isPlaced, isMoving, isBlank } = item;
+  if (from !== undefined || seen !== undefined || to || keeps || isBlank === false) return true;
+  return (isPlaced && !isBlank) || (hours === 0 && entry.status !== 'abandoned' && !isMoving);
+};
 
-/** Whether this is a plain path to a note inside the vault, in no hidden folder. */
+/** Whether this is a plain path to a note inside the vault, in no hidden folder, that any device can have. */
 export const isNotePath = (path: unknown): path is string =>
   typeof path === 'string' &&
   /\.md$/i.test(path) &&
-  !/^\w:|(^|\/)[.\s/]|\s\/|[\\\p{Cc}]/u.test(path);
+  !/(^|\/)[.\s/]|[.\s]\/|[\\:?*|<>"\p{Cc}]/u.test(path);
 
 /** Whether hours are none, because they were added, or what a session of so many minutes comes to. */
 const isHoursOf = (hours: unknown, minutes: number): boolean =>
@@ -458,7 +463,8 @@ function isEntry(saved: unknown): saved is FocusEntry {
 
 /** Every part has to be what it should be, or writing it down could go wrong in ways of its own. */
 function isPending(saved: unknown): saved is PendingSession {
-  const { id, day, entry, hours, from, seen, to, keeps, isPlaced, isMoving } = (saved ?? {}) as Partial<PendingSession>;
+  const { id, day, entry, hours, from, seen, to, keeps, isPlaced, isMoving, isBlank } = (saved ??
+    {}) as Partial<PendingSession>;
   return (
     typeof id === 'string' &&
     /^[\w-]+$/.test(id) &&
@@ -471,7 +477,8 @@ function isPending(saved: unknown): saved is PendingSession {
     (to === undefined || isParts(to)) &&
     (keeps === undefined || keeps === 'study' || keeps === 'focus') &&
     isFlag(isPlaced) &&
-    isFlag(isMoving)
+    isFlag(isMoving) &&
+    isFlag(isBlank)
   );
 }
 
@@ -489,17 +496,21 @@ function withState(saved: unknown): unknown {
 export interface FocusLog {
   day: IsoDate;
   lines: string[];
+  /** The notes that the sessions of those lines were written to, by line. */
+  paths?: Record<string, string>;
   pending: PendingSession[];
 }
 
 /** Without a `day`, the lines are taken for whatever day they are from. */
 export function readFocusLog(saved: unknown, today: IsoDate, day: IsoDate | null = today): FocusLog {
-  const { day: from, lines, pending } = (saved ?? {}) as Partial<FocusLog>;
+  const { day: from, lines, paths, pending } = (saved ?? {}) as Partial<FocusLog>;
   const isKept = isDate(from) && from === (day ?? from) && Array.isArray(lines);
   const known = new Set<string>();
+  const homes = Object.entries(paths ?? {}).filter(([line, path]) => isKept && lines.includes(line) && isNotePath(path));
   return {
     day: isKept ? from : today,
     lines: isKept ? lines.filter((line) => typeof line === 'string') : [],
+    ...(homes.length > 0 && { paths: Object.fromEntries(homes) }),
     pending: (Array.isArray(pending) ? pending : [])
       .map(withState)
       .filter(isPending)
