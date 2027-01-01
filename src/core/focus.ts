@@ -277,6 +277,10 @@ export interface LineParts {
   focus: boolean;
 }
 
+/** The line that is there already, when only the other one is still to be added. */
+export const whichIsThere = ({ study, focus }: LineParts): keyof LineParts | undefined =>
+  study ? 'study' : focus ? 'focus' : undefined;
+
 /** Which of them a session goes to. Study only takes time that has a subject. */
 export const partsFor = ({ subject, status }: FocusEntry, { study, focus }: LineParts): LineParts => ({
   study: study && subject !== '' && status !== 'abandoned',

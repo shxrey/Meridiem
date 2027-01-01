@@ -18,6 +18,7 @@ import {
   partsFor,
   placeTasks,
   Unsure,
+  whichIsThere,
   type LineParts,
   type OpenTask,
   type PendingSession,
@@ -82,18 +83,20 @@ export class DailyNotes {
   constructor(
     private readonly app: App,
     private readonly settings: () => MeridiemSettings,
+    /** Without changes that are still being saved. Sessions go by these, as nobody sees them go. */
+    private readonly saved: () => MeridiemSettings,
     private readonly store: FrontmatterStore<TFile>,
     /** Called when other box marks mean done than before. */
     private readonly onDoneMarks: () => void = () => undefined,
   ) {}
 
-  path(date: IsoDate): string {
-    const { dailyFolder, notePathPattern } = this.settings();
+  path(date: IsoDate, from = this.settings()): string {
+    const { dailyFolder, notePathPattern } = from;
     return normalizePath(dailyNotePath(date, dailyFolder, notePathPattern));
   }
 
-  find(date: IsoDate): TFile | null {
-    return this.app.vault.getFileByPath(this.path(date));
+  find(date: IsoDate, from = this.settings()): TFile | null {
+    return this.app.vault.getFileByPath(this.path(date, from));
   }
 
   isDaily(file: TFile): boolean {
@@ -203,8 +206,8 @@ export class DailyNotes {
     return isNew ? items.length : this.addMissingTasks(file, items);
   }
 
-  async ensure(date: IsoDate): Promise<TFile> {
-    return this.find(date) ?? (await this.create(date));
+  async ensure(date: IsoDate, from = this.settings()): Promise<TFile> {
+    return this.find(date, from) ?? (await this.create(date, from));
   }
 
   async appendTodos(date: IsoDate, items: readonly string[]): Promise<TFile> {
@@ -288,7 +291,7 @@ export class DailyNotes {
 
   /** The lines under a note's Focus heading. */
   async focusLines(date: IsoDate): Promise<string[]> {
-    const file = this.find(date);
+    const file = this.find(date, this.saved());
     return file ? readSection(await this.app.vault.cachedRead(file), 'focus') : [];
   }
 
@@ -302,13 +305,13 @@ export class DailyNotes {
   async logFocus(
     { id, day, entry, seen, to, keeps }: PendingSession,
     parts: () => LineParts,
-    begin: (seen: string, to: LineParts) => void,
+    begin: (seen: string, to: LineParts, keeps?: keyof LineParts) => void,
   ): Promise<boolean> {
     const wanted = (): LineParts => partsFor(entry, parts());
     const isNew = seen === undefined && to === undefined;
     if (isNew && !wanted().study && !wanted().focus) return false; // So no note either.
     let isKept = false;
-    await this.app.vault.process(await this.ensure(day), (text) => {
+    await this.app.vault.process(await this.ensure(day, this.saved()), (text) => {
       const there = findReceipts(text, id);
       const now = wanted();
       if (seen !== undefined || keeps) {
@@ -316,13 +319,13 @@ export class DailyNotes {
         isKept = there.focus;
         const isAny = there.study || there.focus;
         if (isAny && (there.study || !due.study) && (there.focus || !due.focus)) return text;
-        const isAsItWas = seen === undefined ? there[keeps!] : seen === noteState(text);
+        const isAsItWas = (seen === undefined || seen === noteState(text)) && (!keeps || there[keeps]);
         if (!isAsItWas) throw new Unsure(null, there);
       }
       isKept = there.focus || now.focus;
       const add = { study: now.study && !there.study, focus: now.focus && !there.focus };
       if (!add.study && !add.focus) return text;
-      begin(noteState(text), { study: there.study || add.study, focus: isKept });
+      begin(noteState(text), { study: there.study || add.study, focus: isKept }, whichIsThere(there));
       return logFocusLines(text, entry, add, lineReceipt(id));
     });
     return isKept;
@@ -330,7 +333,7 @@ export class DailyNotes {
 
   /** Takes a session's receipts out of its note, for the steps this device knows are done. */
   async clearReceipts({ id, day }: PendingSession, done: { hours: boolean; lines: boolean }): Promise<void> {
-    const file = this.find(day);
+    const file = this.find(day, this.saved());
     if (!file) return;
     const clear = (text: string): string => clearReceipts(text, id, done);
     const text = await this.app.vault.read(file);
@@ -427,12 +430,12 @@ export class DailyNotes {
     return added;
   }
 
-  private create(date: IsoDate): Promise<TFile> {
-    const path = this.path(date);
+  private create(date: IsoDate, from: MeridiemSettings): Promise<TFile> {
+    const path = this.path(date, from);
     // Two quick clicks share one creation instead of racing for the same path.
     let creation = this.creating.get(path);
     if (!creation) {
-      creation = this.write(path, date).finally(() => this.creating.delete(path));
+      creation = this.write(path, date, from).finally(() => this.creating.delete(path));
       this.creating.set(path, creation);
     }
     return creation;
@@ -453,9 +456,8 @@ export class DailyNotes {
     }
   }
 
-  private async write(path: string, date: IsoDate): Promise<TFile> {
+  private async write(path: string, date: IsoDate, settings: MeridiemSettings): Promise<TFile> {
     await this.ensureFolders(path);
-    const settings = this.settings();
     const { defaultCalorieTarget, recurringTasks } = settings;
     const text = noteContent(date, defaultCalorieTarget, settings);
     return this.app.vault.create(path, insertTodoLines(text, recurringTasksForDate(recurringTasks, date)));

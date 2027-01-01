@@ -17,6 +17,7 @@ import {
   taskLabel,
   toEntry,
   Unsure,
+  whichIsThere,
   type FocusCycle,
   type FocusEntry,
   type FocusLabel,
@@ -490,7 +491,7 @@ export class FocusDesk {
     const when = day === today() ? 'today' : `on ${formatDate(day, 'dddd, MMMM D')}`;
     let problem: unknown = null;
     /** Nothing was written now. What an earlier try got done is still to be found out. */
-    const failed = (error: unknown, before: Pick<PendingSession, 'from'> | Pick<PendingSession, 'seen' | 'to'>): void => {
+    const failed = (error: unknown, before: Pick<PendingSession, 'from'> | Pick<PendingSession, 'seen' | 'to' | 'keeps'>): void => {
       if (plugin.unloaded) return;
       if (error instanceof Unsure) return this.ask(item, 'from' in before, error, when);
       problem = error;
@@ -516,10 +517,10 @@ export class FocusDesk {
         focus: this.isInNote,
       });
       try {
-        const isKept = await plugin.notes.logFocus(item, parts, (seen, to) => this.note(id, { seen, to }));
+        const isKept = await plugin.notes.logFocus(item, parts, (seen, to, keeps) => this.note(id, { seen, to, keeps }));
         if (!this.place(id, item, isKept)) throw new Error(CANT_SAVE);
       } catch (error) {
-        failed(error, { seen: item.seen, to: item.to });
+        failed(error, { seen: item.seen, to: item.to, keeps: item.keeps });
       }
     }
     if (plugin.unloaded) return;
@@ -555,7 +556,7 @@ export class FocusDesk {
   private ask({ id, entry, hours }: PendingSession, isHours: boolean, { held, there }: Unsure, when: string): void {
     const key = `${id} ${isHours ? 'hours' : 'lines'}`;
     if (this.asked.has(key)) return;
-    const keeps = there.study ? 'study' : there.focus ? 'focus' : undefined;
+    const keeps = whichIsThere(there);
     const answer = (isThere: boolean) => (): void => {
       const now = this.pending(id);
       const isOpen = isHours ? now?.from !== undefined : now?.seen !== undefined || now?.keeps;

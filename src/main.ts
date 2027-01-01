@@ -69,6 +69,8 @@ export default class MeridiemPlugin extends Plugin {
   private readonly unsaved = new Set<SettingsPatch>();
   /** What the settings file has, as far as this device knows. */
   private committed = readSettings(null);
+  /** What it is to have, while that is being saved. */
+  private draft: MeridiemSettings | null = null;
   /** Whether these are someone's own. Until then sessions stay on the device: their note can be elsewhere. */
   isRead = false;
   /** A year of notes is too much to look through on every keystroke. */
@@ -99,7 +101,7 @@ export default class MeridiemPlugin extends Plugin {
       write: (file, change) => this.app.fileManager.processFrontMatter(file, change),
       onError: (file, error) => this.saveFailed(file, error),
     });
-    this.notes = new DailyNotes(this.app, settings, this.store, () => this.redrawSections());
+    this.notes = new DailyNotes(this.app, settings, () => this.committed, this.store, () => this.redrawSections());
     this.photos = new Photos(this);
     this.journals = new Journals(this);
     this.wallpapers = new Wallpapers(this.app, settings, this.manifest.version, this.pluginDir);
@@ -164,12 +166,9 @@ export default class MeridiemPlugin extends Plugin {
       await this.inTurn(async () => {
         // A file that is being written can't be read for a moment.
         const saved = await external.catch(() => this.readFile());
-        if (saved || mine.length === 0) await this.takeSettings(saved);
-        if (!saved || mine.length === 0) return;
-        const next = mine.reduce(patchSettings, this.committed);
-        await this.saveData(next);
-        this.committed = next;
-        this.recompute();
+        // With nothing of its own to add, this device goes by what the file has by now.
+        if (mine.length === 0) await this.takeSettings(await this.readFile());
+        else if (saved) await this.merge(saved, mine);
       });
     } catch (error) {
       this.settingsFailed(error);
@@ -222,15 +221,8 @@ export default class MeridiemPlugin extends Plugin {
     this.unsaved.add(mine);
     try {
       await this.inTurn(async () => {
-        let isKnown = false;
         try {
-          const saved = await this.readFile();
-          if (saved) this.committed = readSettings(saved);
-          isKnown = saved !== null;
-          const next = patchSettings(this.committed, mine);
-          await this.saveData(next);
-          this.committed = next;
-          isKnown = true;
+          await this.merge(await this.readFile(), [mine]);
         } catch (error) {
           // Nor are they to go on top of what another device saved meanwhile.
           for (const key of Object.keys(mine)) delete mine[key as keyof SettingsPatch];
@@ -238,12 +230,36 @@ export default class MeridiemPlugin extends Plugin {
         } finally {
           this.unsaved.delete(mine);
           this.recompute();
-          if (isKnown) this.known();
         }
       });
-      this.hasNoSettings = false;
     } finally {
       await this.showSettings();
+    }
+  }
+
+  /**
+   * Saves changes on top of what the file had. Until the file has both, neither counts as saved: it
+   * can still go wrong, and then the file says what does.
+   */
+  private async merge(saved: object | null, changes: readonly SettingsPatch[]): Promise<void> {
+    this.moveOldKey(saved);
+    this.draft = changes.reduce(patchSettings, saved ? readSettings(saved) : this.committed);
+    this.recompute();
+    try {
+      await this.saveData(this.draft);
+      this.committed = this.draft;
+      this.hasNoSettings = false;
+      this.known();
+    } catch (error) {
+      const now = await this.readFile().catch(() => null);
+      if (now) {
+        this.committed = readSettings(now);
+        this.known();
+      }
+      throw error;
+    } finally {
+      this.draft = null;
+      this.recompute();
     }
   }
 
@@ -271,12 +287,12 @@ export default class MeridiemPlugin extends Plugin {
    * turn. This works that out again, so a change that failed leaves nothing behind.
    */
   private recompute(): void {
-    Object.assign(this.settings, [...this.unsaved].reduce(patchSettings, this.committed));
+    Object.assign(this.settings, [...this.unsaved].reduce(patchSettings, this.draft ?? this.committed));
   }
 
   /** The parts of a note that sessions go to: only what is saved as on, and isn't being turned off. */
   get sessionParts(): LineParts {
-    const all: SettingsPatch[] = [this.committed, ...this.unsaved];
+    const all: SettingsPatch[] = [this.committed, this.draft ?? {}, ...this.unsaved];
     return {
       study: all.every(({ sections }) => sections?.study !== false),
       focus: all.every(({ logFocusHistory }) => logFocusHistory !== false),
@@ -665,13 +681,16 @@ export default class MeridiemPlugin extends Plugin {
     this.committed = readSettings(saved);
     this.recompute();
     if (saved && this.focus) this.known(); // At the start nothing waits yet.
+    if (this.moveOldKey(saved)) await this.saveData(this.committed);
+  }
+
+  /** An early build kept the key in this file, which sync services copy around. Says if it was there. */
+  private moveOldKey(saved: object | null): boolean {
     const oldKey = (saved as { geminiApiKey?: unknown } | null)?.geminiApiKey;
-    if (oldKey === undefined) return;
-    // An early build kept the key in this file, which sync services copy around. Move it out.
     if (typeof oldKey === 'string' && oldKey !== '' && this.device.geminiKey === '') {
       this.device.setGeminiKey(oldKey);
     }
-    await this.saveData(this.committed);
+    return oldKey !== undefined;
   }
 
   private buildAlmanacHost(): AlmanacHost {
@@ -789,7 +808,7 @@ export default class MeridiemPlugin extends Plugin {
     { id, day, hours, from }: PendingSession,
     begin: (from: number | null) => void,
   ): Promise<{ total: number; added: number }> {
-    const file = await this.notes.ensure(day);
+    const file = await this.notes.ensure(day, this.committed);
     const add = (held: number | null): number => Math.max(held ?? 0, addDeepWork(held, hours));
     const since = (held: number | null): number => Math.round((add(held) - (held ?? 0)) * 100) / 100;
     let done = { total: 0, added: 0 };
